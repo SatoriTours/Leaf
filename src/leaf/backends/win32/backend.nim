@@ -363,7 +363,7 @@ proc retireBinding(win: Win32Backend, entry: ResEntry) =
 
 proc newMeasurement(win: Win32Backend): NativeMeasure =
   newNativeMeasure(win.host.windowHandle,win.calls,win.theme != systemTheme,
-    standardFonts=win.theme.isShadcn)
+    standardFonts=win.theme.isShadcn or win.theme.isWorkbench)
 
 proc fontRole(win: Win32Backend, entity: MountedEntity): NativeFontRole =
   if entity.props.standardUi.isSome:
@@ -378,6 +378,16 @@ proc fontRole(win: Win32Backend, entity: MountedEntity): NativeFontRole =
         UiRole.radioGroupItem: return labelFont
     of UiRole.alertDescription,UiRole.fieldDescription, UiRole.fieldError, UiRole.inputGroupText: return hintFont
     else: return defaultFont
+  case entity.props.control.readingRole
+  of ReadingRole.title: return readingTitleFont
+  of ReadingRole.heading: return readingHeadingFont
+  of ReadingRole.paragraph, ReadingRole.listItem, ReadingRole.quote: return readingFont
+  of ReadingRole.none: discard
+  if win.theme.isWorkbench:
+    if entity.kind == NodeKind.button: return defaultFont
+    if entity.kind == NodeKind.input and entity.props.control.multiline.get(false): return readingFont
+    if entity.kind == NodeKind.text and entity.props.control.variant.get(variantDefault) == variantPrimary:
+      return cardTitleFont
   if win.theme != systemTheme and entity.kind == NodeKind.button: return captionFont
   if win.theme != systemTheme and entity.kind in {NodeKind.text, NodeKind.input}:
     case entity.props.control.variant.get(variantDefault)
@@ -3162,6 +3172,10 @@ proc captureControl(win: Win32Backend, control: NativeControl, message: UINT,
       discard PostMessageW(win.host.windowHandle,WM_HOST_TICK,0,0)
     if message == 0x0007: win.syncFocusedListTraversal(control.window) # WM_SETFOCUS
     elif message == 0x0008: win.syncFocusedListTraversal(cast[HWND](wp)) # WM_KILLFOCUS
+    if control.entity.kind == NodeKind.text and readingTextMessage(win.theme,
+        control.window, message, wp, control.entity.props.control.readingRole): return 0
+    if control.entity.kind == NodeKind.separator and
+        workbenchSeparatorMessage(win.theme, control.window, message, wp): return 0
     var paintReply: LRESULT
     if skinMessage(win.theme, control.window, message, wp, lp, paintReply): return paintReply
     if win.captureNavigation(message, wp, lp):
@@ -3495,6 +3509,9 @@ proc attachParkedRow(win: Win32Backend, root: NodeHandle): bool =
   inc win.reusedBorrows
   true
 
+const SingleLineLabel = 0x0c'u32 or 0x0200'u32 or 0x4000'u32
+  # SS_LEFTNOWORDWRAP | SS_CENTERIMAGE | SS_ENDELLIPSIS.
+
 proc makeControl(win: Win32Backend, entity: MountedEntity): NativeControl =
   if win.prepared.hasKey(entity.handle): return win.prepared[entity.handle]
   var className = "STATIC"
@@ -3513,7 +3530,9 @@ proc makeControl(win: Win32Backend, entity: MountedEntity): NativeControl =
   of NodeKind.canvasHost:
     style = style or 0x100'u32 # SS_NOTIFY: receive physical mouse input, not HTTRANSPARENT.
     if entity.canvas.isSome and entity.canvas.get.focusable: style = style or WS_TABSTOP
-  of NodeKind.text, NodeKind.tag: style = style or SS_NOPREFIX
+  of NodeKind.text, NodeKind.tag:
+    style = style or SS_NOPREFIX
+    if entity.props.control.singleLine: style = style or SingleLineLabel
   of NodeKind.button: className = "BUTTON"; style = style or WS_TABSTOP
   of NodeKind.input:
     className = "EDIT"
@@ -3538,7 +3557,7 @@ proc makeControl(win: Win32Backend, entity: MountedEntity): NativeControl =
   of NodeKind.progress: className = "msctls_progress32"
   of NodeKind.spinner: className = "msctls_progress32"; style = style or PBS_MARQUEE
   of NodeKind.separator:
-    if entity.props.standardUi.isNone: style = style or SS_ETCHEDHOR
+    if entity.props.standardUi.isNone and not win.theme.isWorkbench: style = style or SS_ETCHEDHOR
   if entity.props.standardUi.isSome and entity.props.standardUi.get.role in UiGroupRoles:
     className = "BUTTON"
     style = style or 7'u32 # BS_GROUPBOX: stock UIA Group, retaining native child hierarchy.
@@ -3597,6 +3616,14 @@ proc makeControl(win: Win32Backend, entity: MountedEntity): NativeControl =
   if control.window == nil: nativeError("CreateWindowExW control")
   setEntryWindow(entry, cast[pointer](control.window), cast[pointer](parent))
   inc win.stats.creates
+  if win.theme.isWorkbench and entity.kind == NodeKind.button:
+    # Initial entity equality is intentional: creation already installed the
+    # native caption and input value. Install button visuals here rather than
+    # changing the recycled-control freshness contract for every kind.
+    let props = entity.props.control
+    if (props.buttonIcon != ButtonIcon.none or props.buttonLeading) and
+        setButtonPresentation(control.window, props.buttonIcon, props.buttonLeading) == 0:
+      nativeError("SetPropW initial button presentation")
   if entity.isScrollRole(UiRole.scrollArea):
     win.scrolls[entity.handle] = newScrollArea(win.calls, control.window)
   if entity.kind == NodeKind.virtualList:
@@ -3646,9 +3673,10 @@ proc properties(win: Win32Backend, control: NativeControl, entity: MountedEntity
       entity.props.standardUi.get.role in {UiRole.emptyTitle,UiRole.emptyDescription}
     let wasCentered=old.props.standardUi.isSome and
       old.props.standardUi.get.role in {UiRole.emptyTitle,UiRole.emptyDescription}
-    if centered or wasCentered:
+    if centered or wasCentered or old.props.control.singleLine != entity.props.control.singleLine:
       let current=GetWindowLongW(control.window,GWL_STYLE)
-      let desired=(current and not 0x1f'i32) or (if centered:1'i32 else:0'i32)
+      let desired=(current and not int32(0x1f'u32 or SingleLineLabel)) or
+        (if entity.props.control.singleLine: int32(SingleLineLabel) elif centered: 1'i32 else: 0'i32)
       if current!=desired:
         setLastError(0)
         if win.calls.setWindowData(control.window,GWL_STYLE,int(desired))==0 and lastError()!=0:
@@ -3656,6 +3684,10 @@ proc properties(win: Win32Backend, control: NativeControl, entity: MountedEntity
         if win.calls.invalidate(control.window,nil,1)==0:nativeError("InvalidateRect Empty text")
   inc control.setterDepth
   defer: dec control.setterDepth
+  if old.props.control.readingRole != entity.props.control.readingRole:
+    discard win.calls.send(control.window, WM_SETFONT,
+      cast[WPARAM](win.measurement.ensureFont(win.fontRole(entity))), 0)
+    discard refreshSkin(control.window)
   if old.props.standardUi != entity.props.standardUi or
       standardRole(control.window) != (if entity.props.standardUi.isSome:
         some(entity.props.standardUi.get.role) else: none(UiRole)):
@@ -3696,6 +3728,17 @@ proc properties(win: Win32Backend, control: NativeControl, entity: MountedEntity
       nativeError("SetPropW surface variant")
     if old.props.control.variant != entity.props.control.variant or control.fresh:
       discard refreshSkin(control.window)
+  if win.theme.isWorkbench and entity.kind == NodeKind.button:
+    let before = old.props.control
+    let after = entity.props.control
+    # The recycled HWND may retain a previous row's metadata, including
+    # when the new binding has the default (empty) presentation.
+    if control.fresh or before.buttonIcon != after.buttonIcon or
+        before.buttonLeading != after.buttonLeading:
+      if setButtonPresentation(control.window, after.buttonIcon, after.buttonLeading) == 0:
+        nativeError("SetPropW button presentation")
+      if win.calls.invalidate(control.window, nil, 1) == 0:
+        nativeError("InvalidateRect button presentation")
   if win.theme != systemTheme and entity.kind in {NodeKind.text, NodeKind.input, NodeKind.button}:
     let variant = entity.props.control.variant.get(variantDefault)
     if semanticVariant(control.window) != variant:
@@ -3781,6 +3824,10 @@ proc measureControl*(win: Win32Backend, entity: MountedEntity, available: DipSiz
   if win.measurement == nil:
     win.measurement = win.newMeasurement()
   let label = entity.label
+  let reading = entity.props.control.readingRole
+  if reading != ReadingRole.none:
+    inc win.stats.measures
+    return win.measurement.measureReading(label, available.width, reading, win.fontRole(entity))
   if entity.props.standardUi.isSome:
     # Standard roles/font/size are not encoded into the legacy byte-sized key.
     # Keep this bounded path uncached rather than aliasing different metrics.
@@ -3822,9 +3869,12 @@ proc measureControl*(win: Win32Backend, entity: MountedEntity, available: DipSiz
   let hint = entity.props.control.placeholder.get("")
   let checked = entity.props.control.checked.get(false)
   let enabled = entity.props.control.enabled.get(true)
+  let hasIcon = win.theme.isWorkbench and entity.props.control.buttonIcon != ButtonIcon.none
+  let singleLine = entity.props.control.singleLine
   let key: MeasureKey = (entity.kind, label, hint,
     uint8(ord(checked) or (ord(enabled) shl 1) or
-      (ord(entity.props.control.variant.get(variantDefault)) shl 2)), available.width, available.height)
+      (ord(entity.props.control.variant.get(variantDefault)) shl 2) or
+      (ord(hasIcon) shl 6) or (ord(singleLine) shl 7)), available.width, available.height)
   let cached = win.cache.get(key)
   if cached.isSome:
     inc win.measureCacheHits
@@ -3857,12 +3907,13 @@ proc measureControl*(win: Win32Backend, entity: MountedEntity, available: DipSiz
     else:
       # The stock ideal size has different padding from the skinned painter.
       # Measure the same native font, then reserve the painter's insets/border.
-      result = win.measurement.measureText(label, role=captionFont)
+      result = win.measurement.measureText(label, role=win.fontRole(entity))
       result.width += 2 * NativeButtonInset + 2
+      if hasIcon: result.width += NativeButtonIconSize + NativeButtonIconGap
       result.height = max(NativeButtonHeight, result.height + 8)
   else:
     result = win.measurement.measureText(if label.len == 0: "Mg" else: label,
-      if entity.kind == NodeKind.text: available.width else: 0.0,
+      if entity.kind == NodeKind.text and not singleLine: available.width else: 0.0,
       role=win.fontRole(entity))
   win.cache.put(key, result)
 

@@ -3,7 +3,7 @@
 import ./ui/tokens
 
 type
-  NativeTheme* = enum systemTheme, matsuLight, matsuDark, shadcnLight, shadcnDark
+  NativeTheme* = enum systemTheme, matsuLight, matsuDark, shadcnLight, shadcnDark, workbenchLight, workbenchDark
   NativePalette* = object
     canvas*, surface*, panel*, ink*, muted*, line*, controlLine*: uint32
     accent*, accentHover*, accentSoft*, onAccent*, danger*: uint32
@@ -15,6 +15,8 @@ const
   NativeButtonHeight* = 32.0
   NativeButtonRadius* = 5.0
   NativeButtonInset* = 8.0
+  NativeButtonIconSize* = 16.0
+  NativeButtonIconGap* = 8.0
   NativeInputHeight* = 40.0
   NativeActionGap* = 8.0
 
@@ -22,7 +24,8 @@ proc themeEnabled*(theme: NativeTheme, highContrast: bool): bool =
   theme != systemTheme and not highContrast
 
 proc isShadcn*(theme: NativeTheme): bool = theme in {shadcnLight, shadcnDark}
-proc isDarkTheme*(theme: NativeTheme): bool = theme in {matsuDark, shadcnDark}
+proc isWorkbench*(theme: NativeTheme): bool = theme in {workbenchLight, workbenchDark}
+proc isDarkTheme*(theme: NativeTheme): bool = theme in {matsuDark, shadcnDark, workbenchDark}
 
 proc palette*(theme: NativeTheme): NativePalette =
   case theme
@@ -38,6 +41,16 @@ proc palette*(theme: NativeTheme): NativePalette =
       ink: 0xedf2ee, muted: 0xacb8af, line: 0x37433b, controlLine: 0x74867a,
       accent: 0x9dd5b5, accentHover: 0xb8e5ca, accentSoft: 0x283e30,
       onAccent: 0x142b1e, danger: 0xffaaa4)
+  of workbenchLight:
+    NativePalette(canvas: 0xf0efed, surface: 0xfbfaf8, panel: 0xf5f4f1,
+      ink: 0x272725, muted: 0x62625e, line: 0xe3e1dd, controlLine: 0xc8c5bd,
+      accent: 0x353735, accentHover: 0x494c49, accentSoft: 0xe6e4df,
+      onAccent: 0xfbfaf8, danger: 0x903d37)
+  of workbenchDark:
+    NativePalette(canvas: 0x202020, surface: 0x222222, panel: 0x252525,
+      ink: 0xeeeeeb, muted: 0xafafaa, line: 0x353535, controlLine: 0x575757,
+      accent: 0xe4e4df, accentHover: 0xf2f2ed, accentSoft: 0x363636,
+      onAccent: 0x252524, danger: 0xffaaa4)
   of shadcnLight, shadcnDark:
     let p = neutralPalette(if theme == shadcnDark: UiColorMode.dark else: UiColorMode.light)
     let surface = p[UiColorToken.card]
@@ -63,6 +76,26 @@ proc buttonColors*(theme: NativeTheme, primary=false, hot=false,
     return NativeButtonColors(fill: fill, border: fill, text: p.onAccent)
   NativeButtonColors(fill: (if hot or pressed: p.accentSoft else: p.surface),
     border: (if hot or pressed: p.accent else: p.controlLine), text: p.ink)
+
+proc blendRgb(base, ink, strength: uint32): uint32 =
+  for shift in [0, 8, 16]:
+    let background = (base shr shift) and 0xff
+    let foreground = (ink shr shift) and 0xff
+    result = result or (((background * (100 - strength) + foreground * strength) div 100) shl shift)
+
+proc ghostButtonColors*(theme: NativeTheme, surface: uint32,
+                        hot = false, disabled = false, pressed = false): NativeButtonColors =
+  let p = palette(theme)
+  let fill = if theme.isWorkbench:
+      if disabled: surface
+      elif pressed: blendRgb(p.accentSoft, p.ink, 14)
+      elif hot and surface == p.accentSoft: blendRgb(surface, p.ink, 8)
+      elif hot: p.accentSoft
+      else: surface
+    elif hot or pressed: p.accentSoft
+    else: surface
+  NativeButtonColors(fill: fill, border: fill,
+    text: (if disabled: p.muted else: p.ink))
 
 proc colorRef*(rgb: uint32): uint32 =
   ## Win32 uses 0x00BBGGRR, not CSS's 0xRRGGBB.

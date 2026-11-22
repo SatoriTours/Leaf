@@ -41,6 +41,38 @@ suite "native theme tokens and compatibility":
     check buttonColors(matsuLight, primary=true, disabled=true).fill == p.panel
     check buttonColors(matsuLight, disabled=true).text == p.muted
 
+  test "workbench remains opt-in and uses neutral selected and ghost surfaces":
+    for theme in [workbenchLight, workbenchDark]:
+      let p = palette(theme)
+      check p.ink != p.canvas
+      check p.canvas != p.panel
+      check p.accentSoft != p.canvas
+      check ghostButtonColors(theme, p.canvas).fill == p.canvas
+      check ghostButtonColors(theme, p.panel, hot=true).fill == p.accentSoft
+      check ghostButtonColors(theme, p.panel, hot=true, disabled=true).fill == p.panel
+      check not themeEnabled(theme, true)
+    check not workbenchLight.isDarkTheme
+    check workbenchDark.isDarkTheme
+    check not workbenchLight.isShadcn
+    check Application().nativeTheme == systemTheme
+
+  test "ghost controls distinguish hover and press on a selected workbench surface":
+    for theme in [workbenchLight, workbenchDark]:
+      let selected = palette(theme).accentSoft
+      let idle = ghostButtonColors(theme, selected)
+      let hover = ghostButtonColors(theme, selected, hot=true)
+      check idle.fill == selected
+      check hover.fill != selected
+      check hover.border == hover.fill
+      let pressed = ghostButtonColors(theme, selected, hot=true, pressed=true)
+      check pressed.fill != idle.fill
+      check pressed.fill != hover.fill
+      check ghostButtonColors(theme, selected, pressed=true, disabled=true).fill == selected
+      check ghostButtonColors(theme, selected, hot=true, disabled=true).fill == selected
+    let legacySelected = palette(matsuDark).accentSoft
+    check ghostButtonColors(matsuDark, legacySelected, hot=true).fill == legacySelected
+    check ghostButtonColors(matsuDark, legacySelected, pressed=true).fill == legacySelected
+
   test "approved compact dimensions stay in DIP":
     check NativeButtonWidth == 96.0
     check NativeButtonHeight == 32.0

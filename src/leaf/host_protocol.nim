@@ -73,8 +73,12 @@ proc compatibleNode(node: Node): Node =
       if node.kind in {NodeKind.button, NodeKind.tag, NodeKind.text, NodeKind.input,
           NodeKind.column, NodeKind.row}:
         attrs[name] = if value in ["default", "primary", "danger", "success",
-          "warning", "info", "outline", "ghost", "secondary"]: value
+          "warning", "info", "outline", "ghost", "secondary", "selected"]: value
           else: "default"
+    of "button_icon", "button_leading":
+      if node.kind == NodeKind.button: attrs[name] = value
+    of "single_line", "reading_role":
+      if node.kind == NodeKind.text: attrs[name] = value
     of "checked":
       if node.kind in {NodeKind.checkbox, NodeKind.toggle}:
         attrs[name] = if value == "true": "true" else: "false"

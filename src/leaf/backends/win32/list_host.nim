@@ -59,6 +59,9 @@ type
       ## above stays immutable; a mismatch is explicitly pending, not valid at
       ## the new client width. A later ordinary turn prepares a new frame.
     measuredRows*: int
+    hasMeasuredSource: bool
+      ## Latches measurement of this source across accepted frames, even when a
+      ## different width invalidates heights or a later viewport has no rows.
     frameId*: uint64
     token*: uint64
       ## Backend-wide plan token: stable for the lifetime of the frame and never
@@ -153,8 +156,14 @@ proc noteClientReadback*(list: Win32ListHost, frame: ListFrame,
   frame.postViewport = viewport
   frame.contextPending = width != frame.clientWidth or viewport != frame.viewport
   let old = list.acceptedFrame
+  # An estimate-only frame can remove the bar before the first real row
+  # request completes. A fully measured, ready rowset can put it back once:
+  # that is new input, not a cycle between equivalent geometry attempts.
+  let firstMaterialization = old != nil and not old.hasMeasuredSource and
+    old.rowsPending and old.rows.len == 0 and frame.rowsetReady and
+    frame.measuredRows > 0 and frame.measuredRows == frame.rows.len
   if frame.contextPending and old != nil and old.contextPending and
-      frame.sourceGeneration == old.sourceGeneration and
+      not firstMaterialization and frame.sourceGeneration == old.sourceGeneration and
       frame.intentAtPrepare == old.intentAtPrepare and
       frame.fontEpoch == old.fontEpoch and frame.dpi == old.dpi and
       frame.props == old.props and
@@ -221,6 +230,8 @@ proc prepareFrame*(list: Win32ListHost, props: HostListProps, clientWidth,
     intentAtPrepare: list.intentGeneration)
   result.heights = new HeightIndex
   let accepted = list.acceptedFrame
+  if accepted != nil and accepted.sourceGeneration == props.sourceGeneration:
+    result.hasMeasuredSource = accepted.hasMeasuredSource
   if accepted != nil and accepted.props.sourceGeneration == props.sourceGeneration and
       accepted.props.itemCount == props.itemCount and
       accepted.props.heightMode == props.heightMode and
@@ -242,6 +253,7 @@ proc measureRow*(frame: ListFrame, index: int, height: float64) =
   if frame == nil or frame.heights == nil: return
   if index < 0 or index >= frame.heights[].len: return
   frame.heights[].measure(index, height)
+  frame.hasMeasuredSource = true
   inc frame.measuredRows
 
 proc preserveAnchor*(list: Win32ListHost, frame: ListFrame) =

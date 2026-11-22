@@ -36,8 +36,8 @@ proc demoDatabasePath*(tempDir, batch: string): string =
 
 proc themeNamed*(name: string): NativeTheme =
   case name
-  of "light": matsuLight
-  of "dark": matsuDark
+  of "light": workbenchLight
+  of "dark": workbenchDark
   of "system": systemTheme
   else:
     raise newException(LaunchOptionError,
@@ -45,7 +45,7 @@ proc themeNamed*(name: string): NativeTheme =
 
 proc parseLaunchOptions*(args: seq[string]): LaunchOptions =
   ## Single validation point: no branch returns unvalidated options.
-  result = LaunchOptions(theme: matsuLight)
+  result = LaunchOptions(theme: workbenchDark)
   var index = 0
   var passthrough = false
   while index < args.len:

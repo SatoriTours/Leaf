@@ -1,7 +1,7 @@
 ## Owned system-font/GDI/theme measurement. Native acquisition is lazy, after lease.
 import std/[math, unicode]
 import ../../[core, styles, native_layout]
-import ./[api, calls]
+import ./[api, calls, reading_text]
 
 type
   PendingDC = object
@@ -9,7 +9,7 @@ type
     dc: HDC
     old: HGDIOBJ
     selected: bool
-  NativeFontRole* = enum defaultFont, headingFont, captionFont, controlFont, smallControlFont, cardTitleFont, labelFont, hintFont, emptyTitleFont
+  NativeFontRole* = enum defaultFont, headingFont, captionFont, controlFont, smallControlFont, cardTitleFont, labelFont, hintFont, emptyTitleFont, readingFont, readingTitleFont, readingHeadingFont
   NativeMeasure* = ref object
     calls: Win32Calls
     parent: HWND
@@ -116,11 +116,13 @@ proc ensureFont*(m: NativeMeasure, role = defaultFont): HFONT =
         of captionFont, smallControlFont: 12
         of controlFont, labelFont: 14
         of hintFont: 13
-        of cardTitleFont: 16
+        of cardTitleFont, readingFont: 16
+        of readingTitleFont: 27
+        of readingHeadingFont: 17
         of emptyTitleFont: 18
       ncm.lfMessageFont.lfHeight = -int32(round(float64(size * m.dpi) / 96))
       ncm.lfMessageFont.lfWeight =
-        if role in {headingFont, cardTitleFont}: 600
+        if role in {headingFont, cardTitleFont, readingTitleFont, readingHeadingFont}: 600
         elif role in {controlFont, smallControlFont, labelFont, emptyTitleFont}: 500
         else: 400
     if m.standardFonts:
@@ -198,6 +200,22 @@ proc measureText*(m: NativeMeasure, text: string, width = 0.0,
     result = DipSize(width: m.pixelsToDip(float64(extent.cx)),
       height: m.pixelsToDip(float64(extent.cy)))
   except CatchableError as e: primary = e
+  m.finish(primary)
+
+proc measureReading*(m: NativeMeasure, value: string, width: float64,
+                     role: ReadingRole, font: NativeFontRole): DipSize =
+  let wide = checkedWide(value)
+  m.cleanResources()
+  var primary: ref CatchableError
+  try:
+    let dc = m.fontDC(font)
+    let scale = float64(m.dpi) / 96
+    # Geometry rounds its two absolute edges independently. Reserve one
+    # device pixel so a fractional width never clips a painted final line.
+    let givenWidth = max(0'i32, int32(round(width*scale))-1)
+    let plan = planReadingText(dc, wide[0 ..< wide.len-1], role, givenWidth, scale)
+    result = DipSize(width: width, height: m.pixelsToDip(float64(plan.step)*float64(max(1, plan.spans.len))))
+  except CatchableError as error: primary = error
   m.finish(primary)
 
 proc measureButton*(m: NativeMeasure, text: string, enabled = true): DipSize =

@@ -1,7 +1,7 @@
 when not defined(windows): {.error:"Native theme tests require Windows".}
 import ../fixture_app
 import std/[unittest,widestrs,strutils,sequtils]
-import leaf/[ui_thread,native_layout,native_theme,styles,backend_session]
+import leaf/[ui_thread,native_layout,native_theme,styles,backend_session,reading]
 import leaf/backend as protocol
 import leaf/backends/win32/[api,calls,host,backend,skin]
 import leaf/ui as standard
@@ -63,6 +63,202 @@ proc close(f:Fixture) =
   check f.win.diagnostics.liveFonts==0
   check f.win.diagnostics.liveRoots==0
   check f.win.fieldAnnotationCountsForTest==(0,0)
+
+proc DeleteDC(dc: HDC): BOOL {.stdcall, dynlib:"gdi32.dll", importc, raises:[].}
+proc CreateCompatibleDC(dc: HDC): HDC {.stdcall, dynlib:"gdi32.dll", importc, raises:[].}
+proc CreateCompatibleBitmap(dc: HDC, width,height:int32): HGDIOBJ {.stdcall, dynlib:"gdi32.dll", importc, raises:[].}
+proc GetPixel(dc: HDC, x,y: int32): DWORD {.stdcall, dynlib:"gdi32.dll", importc, raises:[].}
+
+proc GetPropW(window: HWND, name: WidePtr): HANDLE {.stdcall, dynlib:"user32.dll", importc, raises:[].}
+
+const presentationProperty = [0x4c'u16, 0x65, 0x61, 0x66, 0x2e, 0x42, 0x74, 0x6e, 0]
+
+proc presentationBits(w: HWND): uint =
+  cast[uint](GetPropW(w, unsafeAddr presentationProperty[0]))
+
+type
+  TestNotifyHeader {.importc: "NMHDR", header:"<commctrl.h>", bycopy.} = object
+    hwndFrom: HWND
+    code: UINT
+  TestCustomDraw {.importc: "NMCUSTOMDRAW", header:"<commctrl.h>", bycopy.} = object
+    hdr: TestNotifyHeader
+    dwDrawStage: DWORD
+    hdc: HDC
+    rc: RECT
+    uItemState: UINT
+
+proc iconInkInLeadingSlot(button: HWND, ink: uint32): int =
+  # Drive the production parent's NM_CUSTOMDRAW path with the actual
+  # mounted BUTTON and its fonts/metadata, but render into an isolated HDC.
+  var rect: RECT
+  require GetClientRect(button, addr rect) != 0
+  let screen = GetDC(button)
+  require screen != nil
+  defer: discard ReleaseDC(button, screen)
+  let buffer = CreateCompatibleDC(screen)
+  require buffer != nil
+  defer: discard DeleteDC(buffer)
+  let bitmap = CreateCompatibleBitmap(screen, rect.right, rect.bottom)
+  require bitmap != nil
+  defer: discard DeleteObject(bitmap)
+  let previous = SelectObject(buffer, bitmap)
+  defer: discard SelectObject(buffer, previous)
+  var draw: TestCustomDraw
+  draw.hdr.hwndFrom = button
+  draw.hdr.code = cast[UINT](-12'i32)
+  draw.dwDrawStage = 1
+  draw.hdc = buffer
+  draw.rc.right = rect.right
+  draw.rc.bottom = rect.bottom
+  require SendMessageW(GetParent(button),0x4e,0,cast[LPARAM](addr draw)) == 4
+  let dpi = float64(GetDpiForWindow(button))/96
+  for x in int32(10*dpi) .. int32(22*dpi):
+    for y in 4'i32 ..< rect.bottom-4:
+      if GetPixel(buffer,x,y) == colorRef(ink): inc result
+
+suite "workbench native presentation":
+  test "the real selected surface, text-only name, and divider use workbench semantics":
+    require not highContrastActive()
+    let theme = workbenchDark
+    let f=mounted(proc():Node =
+      column(@[
+        column(@[button("Shared option", variant="ghost", icon=ButtonIcon.notebook,
+          leading=true, styles=style({"width":"full","height":"32"}))],
+          variant="selected",styles=style({"width":"full","height":"32"})),
+        separator(styles=style({"width":"full","height":"1"})),
+        text("A short name in a narrow label", singleLine=true,
+          styles=style({"width":"36","height":"24"}))],
+        styles=style({"width":"full","height":"full","padding":"8"})), theme)
+    try:
+      let root=f.h.windowHandle
+      let option=find(root,"Shared option")
+      let shortLabel=find(root,"A short name in a narrow label")
+      require option!=nil and shortLabel!=nil
+      check IsWindowEnabled(option)!=0
+      check surfaceColor(theme,GetParent(option))==palette(theme).accentSoft
+      check (uint32(GetWindowLongW(shortLabel,GWL_STYLE)) and 0x401f'u32)==0x400c'u32
+      var divider:HWND
+      var rect:RECT
+      children.setLen(0); discard EnumChildWindows(root,collect,0)
+      for child in children:
+        if GetClientRect(child,addr rect)!=0 and rect.bottom == 1 and rect.right > 20:
+          divider=child
+          break
+      require divider!=nil
+      check (uint32(GetWindowLongW(divider,GWL_STYLE)) and 0x1f)!=SS_ETCHEDHOR
+      let screen=GetDC(divider)
+      require screen!=nil
+      defer: discard ReleaseDC(divider,screen)
+      let buffer=CreateCompatibleDC(screen)
+      require buffer!=nil
+      defer: discard DeleteDC(buffer)
+      let bitmap=CreateCompatibleBitmap(screen,32,2)
+      require bitmap!=nil
+      defer: discard DeleteObject(bitmap)
+      let previous=SelectObject(buffer,bitmap)
+      defer: discard SelectObject(buffer,previous)
+      discard SendMessageW(divider,0x0318,cast[WPARAM](buffer),0)
+      check GetPixel(buffer,3,0)==colorRef(palette(theme).line)
+    finally: f.close()
+
+  test "first managed mount installs presentation and later updates can remove it":
+    require not highContrastActive()
+    let theme = workbenchDark
+    let reactive = ReactiveBuild()
+    var withIcon = true
+    let dims = style({"width":"240","height":"32"})
+    let f = mounted(proc(): Node =
+      column(@[
+        button("Shared leading", key="leading", variant="ghost", styles=dims,
+          icon=(if withIcon: ButtonIcon.notebook else: ButtonIcon.none), leading=withIcon),
+        button("Shared centered", key="centered", variant="ghost", styles=dims)],
+        styles=style({"width":"full","height":"full","padding":"8","gap":"4"})),
+      theme, reactive=reactive)
+    try:
+      let root = f.h.windowHandle
+      let leading = find(root, "Shared leading")
+      let centered = find(root, "Shared centered")
+      require leading != nil and centered != nil
+      check text(leading) == "Shared leading"
+      check presentationBits(leading) == (0x100'u or uint(ord(ButtonIcon.notebook)))
+      check presentationBits(centered) == 0
+      check iconInkInLeadingSlot(leading,palette(theme).ink) > 0
+      check iconInkInLeadingSlot(centered,palette(theme).ink) == 0
+      withIcon = false
+      discard f.runtime.refresh()
+      f.win.safeListTurn()
+      check find(root, "Shared leading") == leading
+      check presentationBits(leading) == 0
+      check iconInkInLeadingSlot(leading,palette(theme).ink) == 0
+    finally: f.close()
+
+  test "recycled native rows clear presentation from their previous binding":
+    let theme = workbenchDark
+    let keys = (0..199).toSeq.mapIt($it)
+    let f = mounted(proc(): Node =
+      column(@[virtualList("workbench-recycle", keys, proc(i: int): Node =
+        column(@[button("Entry " & $i, variant="ghost",
+          icon=(if i < 100: ButtonIcon.plus else: ButtonIcon.none), leading=i < 100,
+          styles=style({"width":"full","height":"32"}))],
+          styles=style({"width":"full","height":"36"})),
+        rowHeight=36,overscan=0,styles=style({"width":"full","height":"180"}))],
+        styles=style({"width":"full","height":"full"})), theme)
+    try:
+      let root = f.h.windowHandle
+      f.win.safeListTurn()
+      discard f.h.pumpQueued()
+      f.win.safeListTurn()
+      let start = find(root, "Entry 0")
+      require start != nil
+      check presentationBits(start) == (0x100'u or uint(ord(ButtonIcon.plus)))
+      var viewport = GetParent(start)
+      while viewport != nil and viewport != root and
+          (uint32(GetWindowLongW(viewport,GWL_STYLE)) and WS_VSCROLL)==0:
+        viewport=GetParent(viewport)
+      require viewport != nil and viewport != root
+      var initial: seq[HWND]
+      for index in 0..4:
+        let button = find(root, "Entry " & $index)
+        require button != nil
+        check presentationBits(button) == (0x100'u or uint(ord(ButtonIcon.plus)))
+        initial.add(button)
+      discard SendMessageW(viewport,WM_VSCROLL,3,0) # page down, park old slots
+      f.win.safeListTurn()
+      let before = f.win.diagnostics.reusedRows
+      discard SendMessageW(viewport,WM_VSCROLL,7,0) # bottom, reuse for plain rows
+      f.win.safeListTurn()
+      check f.win.diagnostics.reusedRows > before
+      var reused = 0
+      for index in 195..199:
+        let button = find(root, "Entry " & $index)
+        require button != nil
+        check presentationBits(button) == 0
+        if button in initial: inc reused
+      check reused > 0
+    finally: f.close()
+
+suite "shared native reading":
+  test "a wrapped quote remains a real text caption with allocated lines":
+    let quote = "原样保留 & <字面文字>。从地铁口经过梧桐街，再往前走一个街区。"
+    let f=mounted(proc():Node =
+      column(@[readingView("真实阅读标题", "> " & quote, "reader", "仅存于本机")],
+        styles=style({"width":"204","height":"full","padding":"8"})), workbenchDark)
+    try:
+      let root=f.h.windowHandle
+      let dpi=float64(GetDpiForWindow(root))/96
+      # Variable rows may become live on the next standard safe list turn.
+      f.win.safeListTurn()
+      discard f.h.pumpQueued()
+      f.win.safeListTurn()
+      let title=find(root,"真实阅读标题")
+      let blockWindow=find(root,quote)
+      require title!=nil and blockWindow!=nil
+      var rect:RECT
+      require GetClientRect(blockWindow,addr rect)!=0
+      check float64(rect.bottom) >= 54*dpi
+      check SendMessageW(title,WM_GETFONT,0,0)!=SendMessageW(blockWindow,WM_GETFONT,0,0)
+      check text(blockWindow)==quote
+    finally: f.close()
 
 suite "transactional window-root shadcn theme":
   test "mode changes preserve EDIT HWND, focus, fonts, selection, undo and scroll":

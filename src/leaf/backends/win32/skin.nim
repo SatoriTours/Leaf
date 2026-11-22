@@ -4,7 +4,7 @@ when not defined(windows): {.error: "Win32 skin requires Windows".}
 import std/[math, options]
 import ../../ui/[tokens, appearance]
 import ../../[native_theme, styles]
-import ./api
+import ./[api, reading_text]
 
 const
   SkinCtlColorEdit* = 0x0133'u32
@@ -123,7 +123,8 @@ const SurfaceName = [0x4c'u16, 0x65, 0x61, 0x66, 0x2e, 0x53, 0x75, 0x72, 0x66, 0
 
 proc setSurfaceVariant*(window: HWND, variant: ControlVariant): BOOL {.raises: [].} =
   SetPropW(window, unsafeAddr SurfaceName[0], cast[HANDLE](
-    if variant == variantPrimary: 1 elif variant == variantSecondary: 2 else: 3))
+    if variant == variantPrimary: 1 elif variant == variantSecondary: 2
+    elif variant == variantSelected: 4 else: 3))
 
 type SetPropProc* = proc(window: HWND, name: WidePtr, data: HANDLE): BOOL
   {.closure, raises: [CatchableError].}
@@ -227,6 +228,7 @@ proc plainSurfaceColor(theme: NativeTheme, window: HWND): uint32 =
     case cast[uint](GetPropW(current, unsafeAddr SurfaceName[0]))
     of 1: return p.surface
     of 2: return p.panel
+    of 4: return p.accentSoft
     else: discard
     current = GetParent(current)
   p.canvas
@@ -583,6 +585,41 @@ proc drawStandardCard(theme: NativeTheme, window: HWND): bool =
     child=GetWindow(child,2) # GW_HWNDNEXT
   true
 
+const ButtonPresentationName = [0x4c'u16, 0x65, 0x61, 0x66, 0x2e, 0x42, 0x74, 0x6e, 0]
+
+proc setButtonPresentation*(window: HWND, icon: ButtonIcon, leading: bool): BOOL =
+  if icon == ButtonIcon.none and not leading:
+    discard RemovePropW(window, unsafeAddr ButtonPresentationName[0])
+    return 1
+  SetPropW(window, unsafeAddr ButtonPresentationName[0],
+    cast[HANDLE](ord(icon) or (ord(leading) shl 8)))
+
+proc drawButtonIcon(dc: HDC, icon: ButtonIcon, left, top: int32, scale: float64) =
+  proc path(points: openArray[(int, int)]) =
+    for i, (x, y) in points:
+      let px = left + int32(round(float64(x) * scale))
+      let py = top + int32(round(float64(y) * scale))
+      if i == 0: discard MoveToEx(dc, px, py, nil)
+      else: discard LineTo(dc, px, py)
+  case icon
+  of ButtonIcon.notebook:
+    path([(3, 2), (13, 2), (13, 14), (3, 14), (3, 2)])
+    path([(6, 2), (6, 14)]); path([(8, 6), (11, 6)]); path([(8, 9), (11, 9)])
+  of ButtonIcon.star:
+    path([(8, 1), (10, 6), (15, 6), (11, 9), (12, 14), (8, 11), (4, 14),
+      (5, 9), (1, 6), (6, 6), (8, 1)])
+  of ButtonIcon.archive:
+    path([(2, 3), (14, 3), (14, 6), (2, 6), (2, 3)])
+    path([(3, 6), (3, 13), (13, 13), (13, 6)]); path([(6, 9), (10, 9)])
+  of ButtonIcon.plus:
+    path([(3, 8), (14, 8)]); path([(8, 3), (8, 14)])
+  of ButtonIcon.dot:
+    path([(7, 7), (10, 7)]); path([(7, 8), (10, 8)])
+  of ButtonIcon.restore:
+    path([(2, 7), (14, 7), (14, 13), (2, 13), (2, 7)])
+    path([(5, 4), (8, 1), (11, 4)]); path([(8, 1), (8, 10)])
+  of ButtonIcon.none: discard
+
 proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   if draw.dwDrawStage != 1: return false # CDDS_PREPAINT
   if drawStandardButton(theme, draw): return true
@@ -607,16 +644,16 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
     pressed=(draw.uItemState and 1) != 0,
     disabled=IsWindowEnabled(window) == 0)
   if semanticVariant(window) == variantGhost:
-    let fill = if (draw.uItemState and 0x41) != 0: p.accentSoft
-      else: surfaceColor(theme, GetParent(window))
-    colors = NativeButtonColors(fill: fill, border: fill,
-      text: (if IsWindowEnabled(window) == 0: p.muted else: p.ink))
+    colors = ghostButtonColors(theme, surfaceColor(theme, GetParent(window)),
+      hot=(draw.uItemState and 0x40) != 0, disabled=IsWindowEnabled(window) == 0,
+      pressed=(draw.uItemState and 1) != 0)
   discard SetDCBrushColor(dc, colorRef(surfaceColor(theme, GetParent(window))))
   if FillRect(dc, addr draw.rc, cast[HBRUSH](brush)) == 0: return false
   discard SetDCBrushColor(dc, colorRef(colors.fill))
   discard SetDCPenColor(dc, colorRef(colors.border))
   let scale = float64(GetDpiForWindow(window)) / 96.0
-  let diameter = max(2'i32, int32(round(2 * NativeButtonRadius * scale)))
+  let radius = if theme.isWorkbench: 6.0 else: NativeButtonRadius
+  let diameter = max(2'i32, int32(round(2 * radius * scale)))
   if RoundRect(dc, draw.rc.left, draw.rc.top, draw.rc.right, draw.rc.bottom,
       diameter, diameter) == 0: return false
   let uiState = SendMessageW(window, 0x0129, 0, 0) # WM_QUERYUISTATE
@@ -639,11 +676,31 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   # ABI record, not the same C typedef. Copy fields rather than C struct-assign.
   var bounds = RECT(left: draw.rc.left, top: draw.rc.top,
     right: draw.rc.right, bottom: draw.rc.bottom)
-  let inset = max(4'i32, int32(round(NativeButtonInset * scale)))
-  bounds.left += inset; bounds.right -= inset
   var flags = 4'u32 or 0x20 or 0x8000 # vcenter/singleline/ellipsis
-  if semanticVariant(window) != variantGhost: flags = flags or 1 # center
-  if (uiState and 2) != 0: flags = flags or 0x00100000 # hide accelerators
+  let presentation = cast[uint](GetPropW(window, unsafeAddr ButtonPresentationName[0]))
+  let leading = if theme.isWorkbench: (presentation and 0x100) != 0
+    else: semanticVariant(window) == variantGhost
+  let icon = if theme.isWorkbench: ButtonIcon(presentation and 0xff) else: ButtonIcon.none
+  let compactIcon = icon != ButtonIcon.none and not leading
+  let inset = max((if compactIcon: 2'i32 else: 4'i32),
+    int32(round((if compactIcon: NativeButtonInset / 2 else: NativeButtonInset) * scale)))
+  bounds.left += inset; bounds.right -= inset
+  let iconGap = if compactIcon: NativeButtonIconGap / 2 else: NativeButtonIconGap
+  let iconSide = int32(round(NativeButtonIconSize * scale))
+  let iconSlot = int32(round((NativeButtonIconSize + iconGap) * scale))
+  if icon != ButtonIcon.none and bounds.right - bounds.left > iconSlot:
+    if not leading:
+      var extent: SIZE
+      if GetTextExtentPoint32W(dc, addr caption[0], count, addr extent) != 0:
+        bounds.left += max(0'i32, (bounds.right - bounds.left - extent.cx - iconSlot) div 2)
+    discard SelectObject(dc, pen)
+    discard SetDCPenColor(dc, colorRef(colors.text))
+    drawButtonIcon(dc, icon, bounds.left, (bounds.top + bounds.bottom - iconSide) div 2, scale)
+    bounds.left += iconSlot
+  elif not leading:
+    flags = flags or 1 # center a text-only button
+  if theme.isWorkbench: flags = flags or 0x800 # DT_NOPREFIX: button labels are literal
+  elif (uiState and 2) != 0: flags = flags or 0x00100000 # hide accelerators
   discard DrawTextW(dc, addr caption[0], count, addr bounds, flags)
   true
 
@@ -949,6 +1006,76 @@ proc drawStandardDisplay(theme: NativeTheme, window: HWND, dc: HDC): bool =
   let inset=int32(round((if keyboard:4.0 else:9.0)*float64(GetDpiForWindow(window))/96))
   bounds.left+=inset;bounds.right-=inset
   discard DrawTextW(dc,addr caption[0],count,addr bounds,1 or 4 or 0x20 or 0x800 or 0x8000)
+  true
+
+proc GetSysColor(index: int32): DWORD {.stdcall, dynlib:"user32.dll", importc, raises:[].}
+
+proc readingTextMessage*(theme: NativeTheme, window: HWND, message: UINT,
+                         wp: WPARAM, role: ReadingRole): bool =
+  ## Draw only the text presentation. The actual STATIC retains WM_GETTEXT
+  ## and normal accessibility; no HWND is an editable, custom canvas.
+  if role == ReadingRole.none or message notin [0x000f'u32, 0x0318'u32]: return false
+  var paint: PaintStruct
+  let dc = if message == 0x0318: cast[HDC](wp) else: BeginPaint(window, addr paint)
+  if dc == nil: return false
+  defer:
+    if message == 0x000f: discard EndPaint(window, addr paint)
+  let saved = SaveDC(dc)
+  if saved == 0: return true
+  defer: discard RestoreDC(dc, saved)
+  var bounds: RECT
+  if GetClientRect(window, addr bounds) == 0: return true
+  let styled = themeEnabled(theme, highContrastActive())
+  let bg = if styled: colorRef(surfaceColor(theme, window)) else: GetSysColor(5)
+  let p = if styled: palette(theme) else: NativePalette()
+  let ink = if not styled: GetSysColor(8)
+    elif role == ReadingRole.quote: colorRef(p.muted) else: colorRef(p.ink)
+  let brush = cast[HBRUSH](GetStockObject(18))
+  discard SetDCBrushColor(dc, bg)
+  discard FillRect(dc, addr bounds, brush)
+  let font = cast[HGDIOBJ](SendMessageW(window, WM_GETFONT, 0, 0))
+  if font != nil: discard SelectObject(dc, font)
+  discard SetTextColor(dc, ink)
+  discard SetBkMode(dc, 1)
+  let count = GetWindowTextLengthW(window)
+  if count <= 0: return true
+  var value = newSeq[WCHAR](count+1)
+  let written = GetWindowTextW(window, addr value[0], count+1)
+  if written <= 0: return true
+  value.setLen(written)
+  let scale = float64(GetDpiForWindow(window)) / 96
+  let plan = planReadingText(dc, value, role, bounds.right-bounds.left, scale)
+  if role == ReadingRole.quote and plan.left > 2:
+    var rule = RECT(left: 1, right: max(2'i32, int32(round(2*scale))+1),
+      top: bounds.top+3, bottom: bounds.bottom-3)
+    discard SetDCBrushColor(dc, if styled: colorRef(p.controlLine) else: ink)
+    discard FillRect(dc, addr rule, brush)
+  for i, span in plan.spans:
+    let top = int32(i)*plan.step
+    if top >= bounds.bottom: break
+    if span.count != 0:
+      var line = RECT(left: plan.left, right: bounds.right, top: top,
+        bottom: min(bounds.bottom, top+plan.step))
+      discard DrawTextW(dc, addr value[span.start], int32(span.count), addr line,
+        0x20'u32 or 4'u32 or DT_NOPREFIX)
+  true
+
+proc workbenchSeparatorMessage*(theme: NativeTheme, window: HWND, message: UINT,
+                                wp: WPARAM): bool =
+  ## A workbench divider is a plain STATIC, not SS_ETCHEDHOR: the latter can
+  ## paint an etched frame on the non-client path independently of WM_PAINT.
+  if not theme.isWorkbench or message notin [0x000f'u32, 0x0318'u32]: return false
+  var paint: PaintStruct
+  let dc = if message == 0x0318: cast[HDC](wp) else: BeginPaint(window, addr paint)
+  if dc == nil: return false
+  var bounds: RECT
+  if GetClientRect(window, addr bounds) != 0:
+    let line = if highContrastActive(): GetSysColor(8) # COLOR_WINDOWTEXT
+      else: colorRef(palette(theme).line)
+    let previous = SetDCBrushColor(dc, line)
+    discard FillRect(dc, addr bounds, cast[HBRUSH](GetStockObject(18)))
+    discard SetDCBrushColor(dc, previous)
+  if message == 0x000f: discard EndPaint(window, addr paint)
   true
 
 proc skinMessage*(theme: NativeTheme, window: HWND, message: UINT,

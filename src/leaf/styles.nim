@@ -55,7 +55,13 @@ type
 
   ControlVariant* = enum
     variantDefault, variantPrimary, variantDanger, variantSuccess, variantWarning,
-    variantInfo, variantOutline, variantGhost, variantSecondary
+    variantInfo, variantOutline, variantGhost, variantSecondary, variantSelected
+
+  ButtonIcon* {.pure.} = enum
+    none, notebook, star, archive, plus, dot, restore
+
+  ReadingRole* {.pure.} = enum
+    none, title, heading, paragraph, listItem, quote
 
   ControlProps* = object
     label*: Option[string]
@@ -68,6 +74,9 @@ type
       ## Declared option value of one radio item, or the accepted value of a
       ## radio group. Absent for every other control.
     variant*: Option[ControlVariant]
+    buttonIcon*: ButtonIcon
+    buttonLeading*, singleLine*: bool
+    readingRole*: ReadingRole
     resetToken*: Option[uint64]
     multiline*: Option[bool]
     hasClick*, hasChange*, hasSubmit*, hasBack*: bool
@@ -177,6 +186,7 @@ proc styleVariant(value: string): ControlVariant =
   of "info": variantInfo
   of "outline": variantOutline
   of "ghost": variantGhost
+  of "selected": variantSelected
   of "secondary": variantSecondary
   else: fail("invalid control variant: " & value)
 
@@ -254,7 +264,9 @@ proc decorationFromStyles(styles: Styles): DecorationProps =
 proc attributeAllowed(kind: NodeKind, name: string): bool =
   if name in ["ui_role", "ui_variant", "ui_size", "ui_invalid", "ui_loading", "ui_color_mode", "ui_opacity", "ui_angle"]: return true
   case kind
-  of NodeKind.button, NodeKind.tag, NodeKind.text, NodeKind.row: name == "variant"
+  of NodeKind.button: name in ["variant", "button_icon", "button_leading"]
+  of NodeKind.text: name in ["variant", "single_line", "reading_role"]
+  of NodeKind.tag, NodeKind.row: name == "variant"
   of NodeKind.column: name in ["variant", "radio_value"]
   of NodeKind.checkbox: name in ["checked", "radio_value"]
   of NodeKind.toggle: name == "checked"
@@ -289,11 +301,23 @@ proc controlFrom(node: Node): ControlProps =
     result.enabled = some(not node.disabled)
     if "variant" in node.attributes:
       result.variant = some(styleVariant(node.attributes["variant"]))
+    if "button_icon" in node.attributes:
+      try: result.buttonIcon = parseEnum[ButtonIcon](node.attributes["button_icon"])
+      except ValueError: fail("invalid button icon: " & node.attributes["button_icon"])
+    if "button_leading" in node.attributes:
+      result.buttonLeading = styleChecked(node.attributes["button_leading"])
   of NodeKind.tag:
     result.label = some(node.text)
     if "variant" in node.attributes:
       result.variant = some(styleVariant(node.attributes["variant"]))
   of NodeKind.text, NodeKind.column, NodeKind.row:
+    if "single_line" in node.attributes:
+      result.singleLine = styleChecked(node.attributes["single_line"])
+    if "reading_role" in node.attributes:
+      try: result.readingRole = parseEnum[ReadingRole](node.attributes["reading_role"])
+      except ValueError: fail("invalid reading role: " & node.attributes["reading_role"])
+      if result.singleLine and result.readingRole != ReadingRole.none:
+        fail("reading text cannot be single-line")
     if "variant" in node.attributes:
       result.variant = some(styleVariant(node.attributes["variant"]))
     if "radio_value" in node.attributes:

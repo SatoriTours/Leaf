@@ -46,3 +46,6 @@ proc win32Capabilities*(theme = systemTheme): BackendCapabilities =
     result.kindVariants[NodeKind.row] = {variantPrimary, variantSecondary}
     result.kindVariants[NodeKind.text] = {variantPrimary, variantSecondary, variantDanger}
     result.kindVariants[NodeKind.input] = {variantDanger, variantPrimary, variantGhost}
+  if theme.isWorkbench:
+    result.kindVariants[NodeKind.column].incl(variantSelected)
+    result.kindVariants[NodeKind.row].incl(variantSelected)
