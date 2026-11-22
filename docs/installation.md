@@ -4,13 +4,13 @@
 
 **本轮先支持 Windows x64。** 原生 SDK 包含 CLI、Leaf 源码、Nim 2.2.6 编译器和标准库；Windows 安装器下载并校验 MinGW。不包含渲染桥接库，也不需要 Rust。
 
-> **已核实的 Windows 原生 beta：** `beta.8b683ca188f7`，对应提交 `8b683ca188f74f512b1bc8a0857342adef8a316d`。[SDK 发布与安装验证工作流](https://github.com/SatoriTours/Leaf/actions/runs/41184027560)已成功，安装器要求 `schema: 2`、`backend: native`，拒绝旧 SDK。该版本仍有下述列表点击缺陷；完整平台、资源与现场矩阵未完成。
+> **已核实的 Windows 原生 beta：** `beta.df53b244383b`，对应提交 `df53b244383bc79abd3d8a035d4ac29636602444`。[SDK 发布工作流](https://github.com/SatoriTours/Leaf/actions/runs/44879999177)已成功；2026-11-21 又按本页命令在非提权 Windows 11 x64、96 DPI 测试机上做了现场复核：全新 `-Prefix`／`-BinDir`、`-NoPath`、进程 PATH 不含任何既有 Nim/MinGW/Leaf，生成的 `leaf.cmd` 可 `--version`，`doctor` 报出的 Nim 2.2.6、MinGW gcc 与 `src` 全部位于本次安装目录，并用它构建、启动书架与 Notes 两个示例；Notes 主窗另做了产物绑定：同一 EXE 哈希、启动后新 PID 与主窗 HWND 的归属 PID 一致，且该 HWND 在截图时就是前景窗口。安装器要求 `schema: 2`、`backend: native`，拒绝旧 SDK；完整平台、资源与现场矩阵仍未完成。
 >
 > [滚动 beta 页面](https://github.com/SatoriTours/Leaf/releases/tag/beta)仍留有之前的 Linux/macOS 包；它们不是本轮原生 SDK，不适用于当前 GUI。当前请只选择 `leaf-sdk-windows-x86_64.zip` 及其同名 `.sha256`。beta 会滚动更新，安装时同时核对包内 `sdk.json` 的版本、提交与目标，不能只看 Release 标题。
 
-> **当前使用限制：** `8b683ca` 生成应用在外部输入框持焦、搜索结果恢复后点击列表按钮时可能卡死。工作区的三处 Win32 修复已通过实际操作、持久化、打包搬迁及默认用户数据目录的限定独立复核，但尚未提交／发布；直接安装上列旧 beta 不包含这次修复。最终回归与交付身份见[开发进度](progress.md)，列表裁剪等历史验收见[Windows 验收](windows-acceptance.md)。
+> **当前使用限制：** 旧 beta `8b683ca` 生成的应用在外部输入框持焦、搜索结果恢复后点击列表按钮时可能卡死；相关三处 Win32 修复此候选已包含（自 `df53b24` 起的滚动 beta），上段现场复核用的就是这个包。列表裁剪等历史验收见[Windows 验收](windows-acceptance.md)，交付门状态见[开发进度](progress.md)。
 
-> **最新候选尚未通过交付门：** 后续生成应用的搜索布局修复已取得三主题交互观察，但本地系统主题测试 EXE 被 Defender 检测拦截。经用户授权，已通过官方工具恢复单个隔离样本并补齐 hash；检测原因仍未澄清，用户已提供官方提交编号，等待微软判定，尚未独立读取门户结果。该候选未发布，不能将其描述为可直接交付的新 SDK，也不能据此认定所有旧 SDK 产物有同样检测；详情见开发进度。
+> **最新候选尚未通过交付门：** 后续生成应用的搜索布局修复已取得三主题交互观察，但本地系统主题测试 EXE 被 Defender 检测拦截。经用户授权，已通过官方工具恢复单个隔离样本并补齐 hash；检测原因仍未澄清，用户已提供官方提交编号，等待微软判定，尚未独立读取门户结果。该检测针对的是更早快照生成的 EXE，不是本页这个包；它既不能证明本包通过了安全门，也不能据此认定所有 SDK 产物有同样检测。滚动 beta 已发布并可安装；**正式版尚未发布**，正式版仍需另行关闭 Defender 旧样本判定、cold USER／GDI 预算，以及非 96 DPI／混屏／真实 IME／辅助技术矩阵。详情见开发进度。
 
 ## Windows 源码运行
 
@@ -39,6 +39,8 @@ cd my-app
 只有对应正式版本已存在时才使用 `-Channel release` 或 `-Version vX.Y.Z`；上述命令安装 Windows beta，使用前请核对本页已知限制和包内提交。默认 SDK 位于 `%LOCALAPPDATA%\Leaf\versions`，入口为 `%LOCALAPPDATA%\Leaf\bin\leaf.cmd`。支持 `-Prefix`、`-BinDir`、`-NoPath`、`-DownloadBase`。
 
 安装器经 HTTPS 下载并核对同一 Release 的 SHA256，再核对原生 SDK 元数据；失败不切换已有入口。校验和检测损坏，来源信任仍依赖 GitHub 仓库与 HTTPS。
+
+依赖：Windows x64、PowerShell 5.1+、可写的用户目录，以及到 `raw.githubusercontent.com`、GitHub Release 下载地址和 `nim-lang.org` 的 HTTPS。SDK 自带 Nim 2.2.6 与标准库，安装器另行下载并校验 MinGW-w64 与独立的 `7zr.exe`；公开安装不要求预装 Nim、MinGW、7-Zip 或 Rust。`-NoPath` 不改用户 PATH，入口是 `-BinDir`（默认 `<Prefix>\bin`）下的 `leaf.cmd`，它直接调用本次安装的 `versions\<channel>-<id>\bin\leaf.exe`。
 
 ## 创建完整应用
 
