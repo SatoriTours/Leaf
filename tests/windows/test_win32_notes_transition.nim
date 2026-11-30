@@ -3,12 +3,16 @@
 ## with native messages. No manufactured getClientRect/SetScrollInfo answers.
 when not defined(windows): {.error: "Requires real Win32".}
 import std/[widestrs, monotimes, times]
-import leaf/[native_theme, core]
+import leaf/[native_theme, native_layout, core]
+from leaf/backends/win32/overlay_host import monitorWorkArea
+from leaf/backends/win32/calls import systemWin32Calls
 import leaf/backends/win32 as desktop
 import leaf/backends/win32/api
 import ../../examples/native_notes/[application, store]
 
 const
+  startWidth = 1184
+  startHeight = 776
   title = "Leaf Notes"
   sample = "给读书摘记做一次减法"
   mark = "一条摘记只留三样东西"
@@ -23,6 +27,16 @@ var ticks, phase, readyTicks: int
 var completed: bool
 var error: string
 var lastAdvance: MonoTime
+var initialClient: tuple[width, height: int32]
+var observation = "root not found"
+
+proc clientPixels(width, height: int, dpi: UINT): tuple[width, height: int32] =
+  let edges = pixelEdges(DipRect(width: float64(width), height: float64(height)), int(dpi))
+  (int32(edges.right), int32(edges.bottom))
+
+static: # Calculation only; the transition below always uses a real window.
+  doAssert clientPixels(720, 776, 120) == (900'i32, 970'i32)
+  doAssert clientPixels(600, 776, 144).width == 900'i32
 
 proc caption(w: HWND): string =
   let units = newWideCString(512)
@@ -150,20 +164,40 @@ proc step() =
   if root==nil: return
   if IsWindow(root)==0: fail("Notes root vanished")
   var client: RECT
-  if GetDpiForWindow(root)!=96 or GetClientRect(root,addr client)==0 or client.bottom!=776:
-    fail("Requires real 96 DPI, 776 DIP client height")
+  let dpi=GetDpiForWindow(root)
+  let rectOk=GetClientRect(root,addr client)
+  let size=(width: client.right-client.left, height: client.bottom-client.top)
+  observation="dpi=" & $dpi & " GetClientRect=" & $rectOk & " rectPx=" & $client
+  if dpi==0 or rectOk==0 or size.width<=0 or size.height<=0:
+    fail("Invalid native client geometry")
+  let scale=float64(dpi)/96.0
+  observation.add(" clientDip=" & $(float64(size.width)/scale, float64(size.height)/scale))
+  if phase==0 and initialClient!=size:
+    # Windows grants the initial client size; only the DIP request is fixed.
+    initialClient=size
+    readyTicks=0
+    let systemDpi=GetDpiForSystem()
+    if systemDpi==0: fail("GetDpiForSystem failed")
+    echo "startup requestedDip=", (startWidth,startHeight), " requestedPx=",
+      clientPixels(startWidth,startHeight,systemDpi), " systemDpi=",systemDpi,
+      " workAreaDip=",monitorWorkArea(systemWin32Calls(),root), " ",observation
   nativeChildren.setLen(0)
   discard EnumChildWindows(root,gather,0)
   let mode=modeWindows()
-  let width=client.right-client.left
-  let expectedWidth=if phase==0: 1184'i32 elif phase<=3: 720'i32 else: 600'i32
-  let ready=(if phase in {2,5}: mode.editReady else: mode.readReady) and width==expectedWidth
+  let medium=clientPixels(720,0,dpi).width
+  let narrow=clientPixels(600,0,dpi).width
+  let expectedWidth=if phase==0: initialClient.width elif phase<=3: medium else: narrow
+  let expected=(expectedWidth,initialClient.height)
+  observation.add(" expectedPx=" & $expected & " readReady=" & $mode.readReady &
+    " editReady=" & $mode.editReady & " previousReadyTicks=" & $readyTicks)
+  let ready=(if phase in {2,5}: mode.editReady else: mode.readReady) and size==expected
   if not ready: readyTicks=0; return
   inc readyTicks
   if readyTicks<3:return # let ordinary paint/geometry messages drain before next posted input
+  echo "phase=",phase," ",observation
   case phase
   of 0:
-    go(1,"resize=720");resize(720,client)
+    go(1,"resize=720 DIP");resize(medium,client)
   of 1,4:
     go(phase+1,"click=编辑")
     if PostMessageW(mode.editCmd,BM_CLICK,0,0)==0: fail("could not click edit")
@@ -171,7 +205,7 @@ proc step() =
     go(phase+1,"click=阅读")
     if PostMessageW(mode.readCmd,BM_CLICK,0,0)==0: fail("could not click read")
   of 3:
-    go(4,"resize=600");resize(600,client)
+    go(4,"resize=600 DIP");resize(narrow,client)
   of 6:
     completed=true
     go(7,"close")
@@ -184,7 +218,7 @@ proc observe(window: HWND, message: UINT, id: UINT_PTR, whenMs: DWORD) {.stdcall
     if ticks>140: fail("overall 7-second timer budget exhausted")
     if not completed: step()
   except CatchableError as issue:
-    error=issue.msg
+    error=issue.msg & "; last observation: " & observation
     discard KillTimer(nil,id)
     if root==nil or PostMessageW(root,WM_CLOSE,0,0)==0: PostQuitMessage(97)
 
@@ -197,7 +231,9 @@ proc run() =
   let timer=SetTimer(nil,0,50,observe)
   if timer==0: fail("test timer unavailable")
   defer: discard KillTimer(nil,timer)
-  let rc=desktop.runNative(notesApp(storage,workbenchLight))
+  let app=notesApp(storage,workbenchLight)
+  doAssert (app.width,app.height)==(startWidth,startHeight), "unexpected Notes DIP request"
+  let rc=desktop.runNative(app)
   if rc!=0 or not completed or error.len!=0:
     fail("native transition incomplete at phase " & $phase & ": " & error)
   doAssert storage.notes()==saved
