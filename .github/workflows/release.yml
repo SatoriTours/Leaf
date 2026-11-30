@@ -25,6 +25,20 @@ jobs:
       - id: version
         name: 校验渠道和版本 tag
         run: nim c -d:release -r --out:target/nim/publish_sdk scripts/publish_sdk.nim --metadata
+  # 正式版不得绕过同 SHA 已有全量自动化：本运行内以相对路径调用三条完整
+  # 工作流（checkout 的 event SHA 与本次发布相同），beta 路径保持原样。
+  verify-ci:
+    needs: metadata
+    if: ${{ needs.metadata.outputs.channel == 'release' }}
+    uses: ./.github/workflows/ci.yml
+  verify-database:
+    needs: metadata
+    if: ${{ needs.metadata.outputs.channel == 'release' }}
+    uses: ./.github/workflows/database.yml
+  verify-model:
+    needs: metadata
+    if: ${{ needs.metadata.outputs.channel == 'release' }}
+    uses: ./.github/workflows/model.yml
   build:
     needs: metadata
     strategy:
@@ -87,8 +101,12 @@ jobs:
           path: dist/sdk/*
           if-no-files-found: error
           retention-days: 7
+  # 显式状态门，不用额外 runner：未取消，且 metadata 与 SDK build 必须成功；
+  # beta 沿用原路径直接发布，release 还要求三条同 SHA 调用作业逐项 success；
+  # 未知或空渠道两个分支都不匹配，门禁关闭。
   publish:
-    needs: [metadata, build]
+    needs: [metadata, build, verify-ci, verify-database, verify-model]
+    if: ${{ !cancelled() && needs.metadata.result == 'success' && needs.build.result == 'success' && (needs.metadata.outputs.channel == 'beta' || (needs.metadata.outputs.channel == 'release' && needs.verify-ci.result == 'success' && needs.verify-database.result == 'success' && needs.verify-model.result == 'success')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
