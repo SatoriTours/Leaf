@@ -98,6 +98,7 @@ type
   ControlCycle = object
     beforeUser, beforeGdi, afterUser, afterGdi: int
     lifecycleOk: bool
+    failure: string
 
   ColdPlatformMeasurement* = object
     ok*: bool
@@ -122,15 +123,16 @@ proc sampleResources*(): ResourceSample =
   SetLastError(0)
   let gdiValue = GetGuiResources(GetCurrentProcess(), GrGdiObjects)
   let gdiError = GetLastError()
-  if userValue == 0 and userError != 0:
-    result.reason = "GetGuiResources(USER) returned 0 with error " & $userError
-    return
-  if gdiValue == 0 and gdiError != 0:
-    result.reason = "GetGuiResources(GDI) returned 0 with error " & $gdiError
-    return
   result.user = int(userValue)
   result.gdi = int(gdiValue)
-  result.ok = true
+  if userValue == 0 and userError != 0:
+    result.user = -1
+    result.reason = "GetGuiResources(USER) returned 0 with error " & $userError
+  if gdiValue == 0 and gdiError != 0:
+    result.gdi = -1
+    if result.reason.len > 0: result.reason.add("; ")
+    result.reason.add("GetGuiResources(GDI) returned 0 with error " & $gdiError)
+  result.ok = result.reason.len == 0
 
 proc windowProc(window: WinWindow, message: WinUint, wparam: WinWparam,
                 lparam: WinLparam): WinLresult {.stdcall.} =
@@ -139,14 +141,20 @@ proc windowProc(window: WinWindow, message: WinUint, wparam: WinWparam,
 proc runCycle(name: WideName, instance: WinInstance): ControlCycle =
   ## One complete register/create/show/destroy/unregister cycle.
   let before = sampleResources()
-  if not before.ok: return
   result.beforeUser = before.user
   result.beforeGdi = before.gdi
+  result.afterUser = -1 # Not sampled until the lifecycle completes.
+  result.afterGdi = -1
+  if not before.ok:
+    result.failure = "before: " & before.reason
+    return
   var windowClass = WinClass(cbSize: WinUint(sizeof(WinClass)),
     style: CsHredraw or CsVredraw, lpfnWndProc: windowProc,
     hInstance: instance, hbrBackground: cast[WinBrush](6),
     lpszClassName: name)
-  if RegisterClassExW(addr windowClass) == 0: return
+  if RegisterClassExW(addr windowClass) == 0:
+    result.failure = "RegisterClassExW error=" & $GetLastError()
+    return
   var registered = true
   var window: WinWindow = nil
   defer:
@@ -155,18 +163,41 @@ proc runCycle(name: WideName, instance: WinInstance): ControlCycle =
     if registered: discard UnregisterClassW(name, instance)
   window = CreateWindowExW(0, name, name, WsOverlappedWindow, 0, 0, 480, 320,
     nil, nil, instance, nil)
-  if window == nil: return
+  if window == nil:
+    result.failure = "CreateWindowExW error=" & $GetLastError()
+    return
   discard ShowWindow(window, SwShow)
-  if IsWindowVisible(window) == 0: return
-  if DestroyWindow(window) == 0: return
+  if IsWindowVisible(window) == 0:
+    result.failure = "IsWindowVisible=false after ShowWindow"
+    return
+  if DestroyWindow(window) == 0:
+    result.failure = "DestroyWindow error=" & $GetLastError()
+    return
   window = nil
-  if UnregisterClassW(name, instance) == 0: return
+  if UnregisterClassW(name, instance) == 0:
+    result.failure = "UnregisterClassW error=" & $GetLastError()
+    return
   registered = false
   let after = sampleResources()
-  if not after.ok: return
   result.afterUser = after.user
   result.afterGdi = after.gdi
+  if not after.ok:
+    result.failure = "after: " & after.reason
+    return
   result.lifecycleOk = true
+
+proc failureRecord(reason: string, cycles: varargs[ControlCycle]): string =
+  # Format only on the exit path, never between resource samples.
+  proc count(value: int): string =
+    if value < 0: "unknown" else: $value
+  result = "cold_platform_control complete=false reason=" & reason
+  for i, cycle in cycles:
+    let prefix = " c" & $(i + 1) & "_"
+    result.add(prefix & "before_user=" & count(cycle.beforeUser) &
+      prefix & "before_gdi=" & count(cycle.beforeGdi) &
+      prefix & "after_user=" & count(cycle.afterUser) &
+      prefix & "after_gdi=" & count(cycle.afterGdi))
+    if cycle.failure.len > 0: result.add(prefix & "failed=" & cycle.failure)
 
 proc runControl(resultPath: string): int =
   ## Child entry: two independent full Win32 cycles in one fresh process.
@@ -176,20 +207,20 @@ proc runControl(resultPath: string): int =
     except CatchableError: discard
   let instance = GetModuleHandleW(nil)
   if instance == nil:
-    record = "cold_platform_control complete=false reason=GetModuleHandleW failed"
+    record = failureRecord("GetModuleHandleW error=" & $GetLastError())
     return 1
   var name = newWideCString("LeafColdPlatformControl")
   let namePointer = cast[WideName](addr name[0])
   let first = runCycle(namePointer, instance)
   if not first.lifecycleOk:
-    record = "cold_platform_control complete=false reason=first cycle incomplete"
+    record = failureRecord("first cycle incomplete", first)
     return 1
   let second = runCycle(namePointer, instance)
   if not second.lifecycleOk:
-    record = "cold_platform_control complete=false reason=second cycle incomplete"
+    record = failureRecord("second cycle incomplete", first, second)
     return 1
   if second.beforeUser != first.afterUser or second.beforeGdi != first.afterGdi:
-    record = "cold_platform_control complete=false reason=cycle boundary mismatch"
+    record = failureRecord("cycle boundary mismatch boundary=1->2", first, second)
     return 1
   # Two cycles are the contract. Only when the second cycle grew do two more
   # full open/close cycles observe whether the platform settles; the first
@@ -197,21 +228,21 @@ proc runControl(resultPath: string): int =
   if second.afterUser > first.afterUser or second.afterGdi > first.afterGdi:
     let third = runCycle(namePointer, instance)
     if not third.lifecycleOk:
-      record = "cold_platform_control complete=false reason=third cycle incomplete"
+      record = failureRecord("third cycle incomplete", first, second, third)
       return 1
     if third.beforeUser != second.afterUser or third.beforeGdi != second.afterGdi:
-      record = "cold_platform_control complete=false reason=third cycle boundary mismatch"
+      record = failureRecord("third cycle boundary mismatch boundary=2->3", first, second, third)
       return 1
     let fourth = runCycle(namePointer, instance)
     if not fourth.lifecycleOk:
-      record = "cold_platform_control complete=false reason=fourth cycle incomplete"
+      record = failureRecord("fourth cycle incomplete", first, second, third, fourth)
       return 1
     if fourth.beforeUser != third.afterUser or fourth.beforeGdi != third.afterGdi:
-      record = "cold_platform_control complete=false reason=fourth cycle boundary mismatch"
+      record = failureRecord("fourth cycle boundary mismatch boundary=3->4", first, second, third, fourth)
       return 1
     if third.afterUser != second.afterUser or third.afterGdi != second.afterGdi or
         fourth.afterUser != second.afterUser or fourth.afterGdi != second.afterGdi:
-      record = "cold_platform_control complete=false reason=platform did not settle"
+      record = failureRecord("platform did not settle", first, second, third, fourth)
       return 1
     record = "cold_platform_control complete=true settled=true" &
       " c1_before_user=" & $first.beforeUser & " c1_before_gdi=" & $first.beforeGdi &
