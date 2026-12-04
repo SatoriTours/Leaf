@@ -3,7 +3,7 @@ import std/[os, strutils, algorithm, json, monotimes, times]
 import ./[core, process_io]
 
 type AndroidTools* = object
-  sdk*, ndk*, java*, jar*, gradleJar*, clang*, readelf*, aapt2*, adb*: string
+  sdk*, ndk*, java*, jar*, gradleJar*, clang*, readelf*, aapt2*, zipalign*, apksignerJar*, adb*: string
 
 proc androidNdkHost*(): string =
   when defined(linux) and defined(amd64): "linux-x86_64"
@@ -31,7 +31,11 @@ proc inspectAndroidTools*(sdk, ndk, jdk, gradle:string, targetSdk:int):AndroidTo
   result.clang=required(bin / "clang".addFileExt(ExeExt),"NDK clang")
   result.readelf=required(bin / "llvm-readelf".addFileExt(ExeExt),"NDK readelf")
   discard required(result.sdk / "platforms" / ("android-" & $targetSdk) / "android.jar","platform")
-  result.aapt2=required(result.sdk / "build-tools/36.0.0/aapt2".addFileExt(ExeExt),"Build Tools 36.0.0")
+  let buildTools=result.sdk / "build-tools/36.0.0"
+  result.aapt2=required(buildTools / "aapt2".addFileExt(ExeExt),"Build Tools 36.0.0 aapt2")
+  result.zipalign=required(buildTools / "zipalign".addFileExt(ExeExt),"Build Tools 36.0.0 zipalign")
+  # Invoke the official jar with the selected JDK, including on Windows (no batch shell).
+  result.apksignerJar=required(buildTools / "lib/apksigner.jar","Build Tools 36.0.0 apksigner")
   # adb is required by run, not by build or pack.
   result.adb=result.sdk / "platform-tools/adb".addFileExt(ExeExt)
   result.java=required(jdk / "bin/java".addFileExt(ExeExt),"JDK java")

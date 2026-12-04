@@ -4,7 +4,7 @@
 ## pre-sized maps. A full metadata Table is an explicit compatibility cost for
 ## backends without acceptedDelta and is built during prepare, never accept.
 import std/[tables,sets,algorithm,options]
-import ./[core,backend,host_session,commit_map,overlay_protocol]
+import ./[core,styles,backend,host_session,commit_map,overlay_protocol]
 var nextNativeConsumer:uint64=1000
 when defined(leafProtocolProbes):
   var nativeAcceptAllocations*:int
@@ -17,7 +17,7 @@ proc probeAllocCount():int=
   else:0
 
 proc materializeEntities(entities:CommitMap[NodeHandle,MountedEntity]):Table[NodeHandle,MountedEntity]=
-  ## Explicit query / fault-restore snapshot only; never a normal commit step.
+  ## Explicit query, fault recovery or opt-in whole-candidate topology check.
   for handle,entity in entities.pairs:result[handle]=entity
 
 proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
@@ -40,6 +40,8 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
   var idPatch:PreparedMapPatch[string,NodeHandle]
   var fullAccepted:Table[NodeHandle,MountedEntity]
   var batch:UpdateBatch
+  var visibleAccepted, visibleCandidate: HashSet[NodeHandle]
+  var acceptedFills, candidateFills: int
   var applied=false
   var faulted=false
   result=HostConsumer(sessionId:id)
@@ -58,6 +60,9 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
     edits.clear();removed.setLen(0);pendingRemovals.setLen(0);pendingUpserts.setLen(0)
     pendingOrders.setLen(0);pendingIssues.setLen(0);applied=false
     batch=UpdateBatch(revision:wire.nextRevision,isDelta:true)
+    var checkVisible = visibleAccepted.len > 0
+    candidateFills = acceptedFills
+    var surfaceTopologyChanged = false
     var created:HashSet[NodeHandle]
     for op in wire.ops:
       case op.kind
@@ -100,11 +105,28 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
         elif (op.props.eventMask and EventOpenChangeMask) != 0 and
             op.props.select.isNone:
           fail("openChange handler requires a select or popover description: " & op.nodeId)
+        if backend.capabilities.plainCheckboxFonts and op.kind==HostOpKind.update:
+          let old=entities.getOrDefault(op.handle)
+          if old.kind!=op.nodeKind and NodeKind.checkbox in {old.kind,op.nodeKind}:
+            fail("changing checkbox host kind requires a new key")
+        let checkSidecar = op.nodeKind==NodeKind.checkbox and (op.row.isSome or op.props.list.isSome or
+          op.props.navigation.isSome or op.props.canvas.isSome or op.props.overlay.isSome or
+          op.props.select.isSome or op.props.popover.isSome)
         pendingIssues.add(checkTypedCapabilities(op.nodeId,op.nodeKind,op.props.normalized,
-          backend.capabilities,mode,op.props.overlay,op.props.select,op.props.popover))
+          backend.capabilities,mode,op.props.overlay,op.props.select,op.props.popover,op.props.text,op.row.isSome,checkSidecar))
+        if (backend.capabilities.plainVisibleOnly and op.props.normalized.layout.visibleOverflow) or
+            (backend.capabilities.plainContainerScroll and op.props.normalized.layout.scrollOverflow):
+          checkVisible = true
         var entity=entities.getOrDefault(op.handle)
         entity.handle=op.handle;entity.parent=op.parent;entity.nodeId=op.nodeId;entity.kind=op.nodeKind
-        entity.props=effectiveProps(backend.capabilities,op.props.normalized,some(op.nodeKind))
+        let scoped = backend.capabilities.plainContainerBackground and op.nodeKind in {NodeKind.row,NodeKind.column}
+        entity.surfaceBoundary = (scoped and op.props.text.len != 0) or
+          (backend.capabilities.plainContainerBackground and (scoped or op.nodeKind==NodeKind.text) and
+            op.props.normalized.control.variant.get(variantDefault) != variantDefault)
+        entity.props=effectiveProps(backend.capabilities,op.props.normalized,some(op.nodeKind),
+          entity.surfaceBoundary or op.row.isSome or op.props.overlay.isSome or
+          op.props.select.isSome or op.props.popover.isSome, checkSidecar)
+        if scoped: entity.requestedPageFill = entity.props.decoration.background
         entity.navigation=op.props.navigation
         entity.canvas=op.props.canvas
         entity.list=op.props.list
@@ -123,21 +145,50 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
         if entity.handle==NoHandle:fail("unknown child in native order")
         if entity.parent!=order.parent or entity.index!=index or handle in created:
           entity.parent=order.parent;entity.index=index;edits[handle]=entity
+    if backend.capabilities.plainContainerBackground:
+      for handle in removed:
+        if entities.getOrDefault(handle).requestedPageFill.isSome: dec candidateFills
+      for handle, entity in edits:
+        let old = entities.getOrDefault(handle)
+        candidateFills += ord(entity.requestedPageFill.isSome) - ord(old.requestedPageFill.isSome)
+        if old.handle != NoHandle and (old.parent != entity.parent or
+            old.plainPageContainer(backend.capabilities.plainContainerScroll) !=
+            entity.plainPageContainer(backend.capabilities.plainContainerScroll)):
+          surfaceTopologyChanged = true
+      if candidateFills > 0:
+        # Re-evaluate untouched declarations only if their ancestry may change.
+        var fills: seq[MountedEntity]
+        if surfaceTopologyChanged:
+          for h, e in entities.pairs:
+            if e.requestedPageFill.isSome and h notin edits and h notin removed: fills.add(e)
+        for e in edits.values:
+          if e.requestedPageFill.isSome: fills.add(e)
+        for e in fills:
+          var fill = e.requestedPageFill
+          var parent = e.parent
+          for depth in 0..MaxDepth:
+            if parent == NoHandle: break
+            let ancestor = if parent in edits: edits[parent] else: entities.getOrDefault(parent)
+            if ancestor.handle == NoHandle or depth == MaxDepth: fail("invalid container background ancestry")
+            if not ancestor.plainPageContainer(backend.capabilities.plainContainerScroll):
+              if mode == strict: fail("backend capability rejected background inside special surface: " & e.nodeId)
+              pendingIssues.add(CapabilityIssue(nodeId:e.nodeId, property:"background", reason:"inside special surface"))
+              fill = none(Rgba)
+              break
+            parent = ancestor.parent
+          if e.props.decoration.background != fill:
+            var candidate = e
+            candidate.props.decoration.background = fill
+            edits[e.handle] = candidate
     for handle,entity in edits:
       let old=entities.getOrDefault(handle)
       if handle in created:
-        batch.ops.add(UpdateOp(kind:opCreate,handle:handle,parent:entity.parent,index:entity.index,
-          nodeId:entity.nodeId,nodeKind:entity.kind,props:entity.props,list:entity.list,navigation:entity.navigation,
-          row:entity.row,canvas:entity.canvas,overlay:entity.overlay,select:entity.select,popover:entity.popover))
+        batch.ops.add(entity.toUpdateOp(opCreate))
       else:
-        if old.props!=entity.props or old.list!=entity.list or old.row!=entity.row or old.navigation!=entity.navigation or old.canvas!=entity.canvas or old.overlay!=entity.overlay or old.select!=entity.select or old.popover!=entity.popover:
-          batch.ops.add(UpdateOp(kind:opUpdate,handle:handle,parent:entity.parent,index:entity.index,
-            nodeId:entity.nodeId,nodeKind:entity.kind,props:entity.props,list:entity.list,navigation:entity.navigation,
-            row:entity.row,canvas:entity.canvas,overlay:entity.overlay,select:entity.select,popover:entity.popover))
+        if old.surfaceBoundary!=entity.surfaceBoundary or old.props!=entity.props or old.list!=entity.list or old.row!=entity.row or old.navigation!=entity.navigation or old.canvas!=entity.canvas or old.overlay!=entity.overlay or old.select!=entity.select or old.popover!=entity.popover:
+          batch.ops.add(entity.toUpdateOp(opUpdate))
         if old.parent!=entity.parent or old.index!=entity.index:
-          batch.ops.add(UpdateOp(kind:opMove,handle:handle,parent:entity.parent,index:entity.index,
-            nodeId:entity.nodeId,nodeKind:entity.kind,props:entity.props,list:entity.list,navigation:entity.navigation,
-            row:entity.row,canvas:entity.canvas,overlay:entity.overlay,select:entity.select,popover:entity.popover))
+          batch.ops.add(entity.toUpdateOp(opMove))
     proc depth(op:UpdateOp):int=
       var parent=op.parent
       while parent!=NoHandle:
@@ -154,6 +205,18 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
       cmp(depth(UpdateOp(parent:entities.getOrDefault(b).parent)),depth(UpdateOp(parent:entities.getOrDefault(a).parent))))
     for handle in removed:batch.ops.add(UpdateOp(kind:opRemove,handle:handle))
     batch.finalOrders=pendingOrders
+    if backend.capabilities.plainVisibleOnly or backend.capabilities.plainContainerScroll:
+      visibleCandidate.clear()
+      if checkVisible:
+        var nodes = materializeEntities(entities)
+        for handle in removed: nodes.del(handle)
+        for handle, entity in edits: nodes[handle] = entity
+        visibleCandidate = overflowMembers(nodes, backend.capabilities.plainContainerScroll)
+        for handle, entity in edits:
+          let old = entities.getOrDefault(handle)
+          if old.handle != NoHandle and old.parent != entity.parent and
+              (handle in visibleAccepted or handle in visibleCandidate):
+            fail("moving a page overflow subtree across HWND parents requires a new key")
     # Candidate-only row gate on `entities + edits - removals`. A raw wire is not
     # trusted: the shared shape rules and per-list slots are applied to the whole
     # candidate child set, not only to the edited rows.
@@ -270,8 +333,10 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
           idUpserts.add((entity.nodeId,handle))
       else:
         idUpserts.add((entity.nodeId,handle))
-      pendingUpserts.add(entity)
-      patchEntries.add((handle,entity))
+      var published=entity
+      published.carryWorkspaceHides(entities.getOrDefault(handle),wire.nextRevision)
+      pendingUpserts.add(published)
+      patchEntries.add((handle,published))
     entityPatch=entities.preparePatch(patchRemovals,patchEntries,MaxNodes)
     idPatch=ids.preparePatch(idRemovals,idUpserts,MaxNodes)
     if backend.acceptedDelta==nil and backend.accepted!=nil:
@@ -300,6 +365,8 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
       let allocBefore=probeAllocCount()
     var delta=HostAcceptedDelta(revision:revision,removals:move(pendingRemovals),
       orders:move(pendingOrders),issues:move(pendingIssues),upserts:move(pendingUpserts))
+    acceptedFills = candidateFills
+    visibleAccepted = move(visibleCandidate)
     entities.publishValidated(entityPatch)
     ids.publishValidated(idPatch)
     if backend.acceptedDelta!=nil:backend.acceptedDelta(delta)

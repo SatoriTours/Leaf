@@ -171,9 +171,34 @@ proc hasAcceptedEntity(session: BackendSession, handle: NodeHandle): bool =
   if session.typedHost != nil: session.typedHost.hasAcceptedEntity(handle)
   else: session.entities.hasKey(handle)
 
-proc acceptedEntity(session: BackendSession, handle: NodeHandle): MountedEntity =
+proc acceptedEntity*(session: BackendSession, handle: NodeHandle): MountedEntity =
+  ## Read a single published entity without materializing the accepted table.
   if session.typedHost != nil: session.typedHost.acceptedEntity(handle)
   else: session.entities.getOrDefault(handle)
+
+proc workspaceInputEligible*(session:BackendSession,handle:NodeHandle,
+                             observedRevision=high(uint64)):bool =
+  ## Use only the published logical parent chain: popup and row HWND parents
+  ## may differ, and visible descendants can have their own WS_VISIBLE bit.
+  if session==nil:return false
+  if cfGalleryWorkspace notin session.backend.capabilities.controls:return true
+  var id=handle
+  var entity=session.acceptedEntity(id)
+  for _ in 0..MaxDepth:
+    if entity.handle!=id or id==NoHandle:return false
+    let piece=entity.workspacePiece
+    let parent=entity.parent
+    if parent==NoHandle:return piece.isNone
+    entity=session.acceptedEntity(parent)
+    if piece.isSome and piece.get.part==WorkspacePart.body:
+      let model=entity.workspaceMeta
+      if model.isNone or not model.get.layout.workspaceVisible(piece.get.id):return false
+      for i,panel in model.get.panels:
+        if panel.id==piece.get.id:
+          if i<entity.workspaceHides.len and entity.workspaceHides[i]>observedRevision:return false
+          break
+    id=parent
+  false
 
 proc handleFor*(session: BackendSession, nodeId: string): NodeHandle =
   if session.typedHost != nil:
@@ -199,7 +224,8 @@ proc adapterFor(session: BackendSession): PropsAdapter =
   ## `reconcile.plan` API is unchanged.
   let capabilities = session.backend.capabilities
   result = proc(node: Node): NormalizedProps =
-    effectiveProps(capabilities, normalizeProps(node), some(node.kind))
+    effectiveProps(capabilities, normalizeProps(node), some(node.kind),
+      node.text.len != 0 or node.overlayProps.isSome or node.selectProps.isSome or node.popoverProps.isSome)
 
 proc recover(session: BackendSession,
              previous: Table[NodeHandle, MountedEntity]): string =
@@ -431,7 +457,11 @@ proc attachBackendImpl(runtime: Runtime, backend: Backend, host: HostContext,
           session.faulted=true
           session.pendingRows.setLen(0)
           session.claimedRows.setLen(0)
-          runtime.freezeEvents("native restore failed: " & reason))
+          # After a failed install unwinds there is no published native host
+          # to freeze: this reservation will be disposed by attach's owner.
+          # In-flight rollback and faults on a live host keep their old gate.
+          if runtime.installingUpdate or session.typedHost != nil:
+            runtime.freezeEvents("native restore failed: " & reason))
       consumer.prepareAcceptedMetadata=proc(issues:seq[CapabilityIssue])=
         session.prepareAcceptedIssues(issues)
       consumer.acceptAcceptedMetadata=proc() {.raises:[].}=
@@ -479,6 +509,17 @@ proc attachBackendImpl(runtime: Runtime, backend: Backend, host: HostContext,
     # every secondary failure visible to the caller.
     error.msg.add(cleanupSuffix(cleanup))
     raise error
+  except Exception as primary:
+    # Managed installation publishes its committer only after the scope exits.
+    # Unwind the unpublished native reservation without re-entering that scope
+    # (or touching a different owner's hook); preserve the original failure.
+    if runtime.managed and session.typedHost == nil and backend.ownsSession(session.backendToken):
+      try:
+        backend.dispose()
+        backend.releaseSession(session.backendToken)
+      except Exception as secondary:
+        primary.msg.add("; backend dispose failed: " & secondary.msg)
+    raise primary
   session
 
 proc ownsBackend*(session: BackendSession, backend: Backend): bool {.raises: [].} =
@@ -551,6 +592,7 @@ proc enqueue*(session: BackendSession, envelope: EventEnvelope): bool =
   if envelope.observedRevision > session.runtime.acceptedRevision: return false
   if envelope.sequence <= session.lastQueued: return false
   if not session.hasAcceptedEntity(envelope.handle): return false
+  if not session.workspaceInputEligible(envelope.handle,envelope.observedRevision):return false
   if session.backend.bindingValid != nil and
       not session.backend.bindingValid(envelope.handle, envelope.bindingGeneration):
     return false
@@ -588,8 +630,8 @@ proc eventEligible(session: BackendSession): bool =
     not session.closing
 
 proc navigationContext(session: BackendSession, handle: NodeHandle,
-    binding: uint64): Option[NavigationContext] =
-  if not session.hasAcceptedEntity(handle): return
+    binding: uint64,observedRevision:uint64): Option[NavigationContext] =
+  if not session.hasAcceptedEntity(handle) or not session.workspaceInputEligible(handle,observedRevision): return
   let entity = session.acceptedEntity(handle)
   if entity.kind != NodeKind.navigation or entity.navigation.isNone: return
   # Navigation has no unbound legacy delivery mode. A backend that implements
@@ -614,7 +656,7 @@ proc dropNavigationEvents(session: BackendSession, handle: uint64,
 proc pruneNavigation(session: BackendSession) =
   # Ordinary boundary only: no callbacks or allocations during publication.
   for fact in session.navigation.facts():
-    let context = session.navigationContext(NodeHandle(fact.handle), fact.bindingGeneration)
+    let context = session.navigationContext(NodeHandle(fact.handle), fact.bindingGeneration,fact.observedRevision)
     if context.isNone or fact.backFactReason(context.get, MaxNodes).len != 0:
       session.navigation.retire(fact.handle)
       session.dropNavigationEvents(fact.handle)
@@ -632,7 +674,7 @@ proc queueNavigation*(session: BackendSession, fact: NavigationBackFact): bool =
       executionRuntimeIdentity() != session.runtime.runtimeIdentity: return false
   if session.runtime.eventsFrozen: return false
   if fact.sequence <= session.lastQueued: return false
-  let context = session.navigationContext(NodeHandle(fact.handle), fact.bindingGeneration)
+  let context = session.navigationContext(NodeHandle(fact.handle), fact.bindingGeneration,fact.observedRevision)
   if context.isNone or fact.backFactReason(context.get, MaxNodes).len != 0: return false
   session.pruneNavigation()
   if session.navigation == nil:
@@ -651,7 +693,7 @@ proc queueNavigation*(session: BackendSession, fact: NavigationBackFact): bool =
       event: Event(kind: EventKind.back, navigationRequestId: fact.requestId)))
   true
 
-proc settleEvent(session: BackendSession, envelope: EventEnvelope) =
+proc settleEvent(session: BackendSession, envelope: EventEnvelope,workspaceRejected=false) =
   ## UI metadata effect: settle the latest accepted props for a live entity
   ## after the Runtime scope has fully returned. Never reads business/DB,
   ## renders or installs hooks. A settlement failure faults and freezes.
@@ -668,7 +710,7 @@ proc settleEvent(session: BackendSession, envelope: EventEnvelope) =
     bindingGeneration: envelope.bindingGeneration,
     sequence: envelope.sequence,
     revision: session.runtime.acceptedRevision,
-    handle: envelope.handle,
+    handle: envelope.handle,workspaceRejected:workspaceRejected,
     props: session.acceptedEntity(envelope.handle).props)
   try:
     session.backend.settle(settlement)
@@ -694,12 +736,15 @@ proc process(session: BackendSession, envelope: EventEnvelope) =
   if session.backend.bindingValid != nil and
       not session.backend.bindingValid(envelope.handle, envelope.bindingGeneration):
     return
+  if not session.workspaceInputEligible(envelope.handle,envelope.observedRevision):
+    session.settleEvent(envelope,workspaceRejected=true)
+    return
   if envelope.event.kind == EventKind.back:
     # Claim by exact request id preserves ordering with ordinary events. A
     # cancelled, stale or consumed fact cannot dispatch the business callback.
     let fact = session.navigation.claim(envelope.event.navigationRequestId)
     if fact.isNone: return
-    let context = session.navigationContext(envelope.handle, envelope.bindingGeneration)
+    let context = session.navigationContext(envelope.handle,envelope.bindingGeneration,envelope.observedRevision)
     if context.isNone or fact.get.backFactReason(context.get, MaxNodes).len != 0: return
   var mounted: MountedNode
   try:

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Leaf 组件画廊</title>
+<link rel="icon" href="leaf.svg" type="image/svg+xml">
+<link rel="stylesheet" href="gallery.css">
+<script type="module" src="gallery.js"></script>
+</head>
+<body>
+<header class="top"><div class="frame top-inner">
+  <a href="#" class="brand"><img src="leaf.svg" alt="" width="24" height="24"><strong>Leaf</strong><span class="brand-divider"></span><span>设计预览</span></a>
+  <button id="theme" class="theme-button" type="button" aria-label="切换主题"></button>
+</div></header>
+<main class="frame">
+  <section class="hero" aria-labelledby="title">
+    <div class="eyebrow"><span></span> LEAF / COMPONENT STUDY</div>
+    <div class="hero-line"><h1 id="title">组件画廊</h1><span class="edition">浏览器演示 · 非原生实现</span></div>
+    <p>参照 GPUI Kit 整理的 70 项组件。按分类比较样式与状态，或打开单项试用交互。</p>
+  </section>
+  <div id="view"><p>正在载入组件清单…</p></div>
+  <noscript><p>请启用 JavaScript 以查看组件画廊。</p></noscript>
+  <footer><span>Leaf 设计预览 · 细边框 / 小圆角 / 蓝色强调</span><a href="https://gpui-kit.com/component/">GPUI Kit 组件参考 ↗</a></footer>
+</main>
+</body>
+</html>

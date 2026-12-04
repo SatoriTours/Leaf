@@ -2,13 +2,15 @@
 import std/[os, strutils, options]
 import ./[core, project, process_io, sdk]
 import ./orm_config
-import ./[android_build, android_job]
+import ./[android_build, android_job, ios_build, web_build]
 when defined(windows): import ./[windows_paths, windows_manifest]
 
 const SourceRoot = currentSourcePath().parentDir.parentDir
 type BuildJob* = ref object
   binary*: string
   android: AndroidJob
+  ios: IosBuild
+  web: WebBuild
   process*: ManagedProcess
 
 proc libraryPath*(): string =
@@ -39,6 +41,14 @@ proc startBuild*(project: Project, output = "", cacheDirectory = "", isolatedCon
                  selection: Option[BuildSelection] = none(BuildSelection)): BuildJob =
   let selected = selection.get(resolveBuild(project.backend))
   selected.validateHost()
+  if selected.target == "ios":
+    if output.len != 0: fail("iOS builds own their output under target/ios")
+    let ios = startIosBuild(project, libraryPath(), compiler())
+    return BuildJob(binary: ios.binary, ios: ios)
+  if selected.target == "web":
+    if output.len != 0: fail("web builds own their output under target/web; --output is not supported")
+    let web = startWebBuild(project,libraryPath(),compiler())
+    return BuildJob(binary:web.html,web:web,process:web.process)
   if selected.target == "android":
     let mobile=startAndroidBuild(project,libraryPath(),compiler(),output)
     return BuildJob(binary:mobile.binary,android:mobile)
@@ -61,7 +71,9 @@ proc startBuild*(project: Project, output = "", cacheDirectory = "", isolatedCon
   # Nim expands dollar variables in path switches independently of the shell.
   var args = compilerBase(sources, cache, binary, isolatedConfig)
   if selected.headlessOnly: args.add("-d:leafHeadlessOnly")
-  else: args.add("-d:leafNativeWin32")
+  elif selected.target == "windows": args.add("-d:leafNativeWin32")
+  elif selected.target == "linux": args.add("-d:leafGtk4")
+  elif selected.target == "macos": args.add("--cc:clang")
   when defined(windows):
     let bundledGcc = sdkGcc()
     var gcc=bundledGcc
@@ -122,14 +134,22 @@ proc startHeadlessBuild*(project: Project, entry, output, cacheDirectory: string
   result.process = startManaged(executable, args, project.root)
 
 proc pollBuild*(job: BuildJob): bool =
-  if job.android != nil: job.android.pollAndroid() else: job.process.poll()
+  if job.ios != nil: job.ios.poll()
+  elif job.web != nil: job.web.poll()
+  elif job.android != nil: job.android.pollAndroid()
+  else: job.process.poll()
 proc code*(job: BuildJob): int =
-  if job.android != nil: job.android.code else: job.process.code
+  if job.ios != nil: job.ios.process.code
+  elif job.android != nil: job.android.code else: job.process.code
 proc output*(job: BuildJob): string =
-  if job.android != nil: job.android.output.diagnosticText() else: job.process.output.diagnosticText()
+  if job.ios != nil: (job.ios.process.stdoutText & job.ios.process.stderrText).diagnosticText()
+  elif job.android != nil: job.android.output.diagnosticText() else: job.process.output.diagnosticText()
 proc close*(job: BuildJob) =
   if job != nil:
-    if job.android != nil: job.android.close() else: job.process.close()
+    if job.ios != nil: job.ios.close()
+    elif job.web != nil: job.web.close()
+    elif job.android != nil: job.android.close()
+    else: job.process.close()
 
 proc build*(project: Project, output = "", selection: Option[BuildSelection] = none(BuildSelection)): string =
   beginInterruptHandling()

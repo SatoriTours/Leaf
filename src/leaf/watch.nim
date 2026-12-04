@@ -14,7 +14,7 @@ type WatchSupervisor* = ref object
   finished*, disposed: bool
   snapshot: FileSnapshot
   dirty: bool
-  lastScan, lastChange, launchTime: MonoTime
+  lastScan, lastChange, startupDeadline: MonoTime
   scanInterval, debounce, startupTimeout: Duration
   revision: int
   candidateDir, activeDir, token: string
@@ -34,21 +34,23 @@ proc status(s: WatchSupervisor, message: string) =
     stderr.writeLine("leaf watch: " & message)
     s.diagnostics.record("watch", "error", %*{"generation": s.generation, "message": message})
 
-proc forward(s: WatchSupervisor, p: ManagedProcess) =
+proc forward(s: WatchSupervisor, p: ManagedProcess, final = false) =
   if p == nil: return
   let chunk = p.drain()
   var buffered = s.outputLines.getOrDefault(p.pid) & chunk
+  if final and buffered.len > 0 and buffered[^1] != '\n': buffered.add('\n')
   var start = 0
   for i, c in buffered:
     if c == '\n':
       let line = buffered[start..<i]
       var structured = false
-      try:
-        let record = parseJson(line)
-        if record.kind == JObject and "phase" in record and "status" in record and "details" in record:
-          s.diagnostics.forwardRecord(record)
-          structured = true
-      except CatchableError: discard
+      if s.diagnostics.recordsEnabled():
+        try:
+          let record = parseJson(line)
+          if record.kind == JObject and "phase" in record and "status" in record and "details" in record:
+            s.diagnostics.forwardRecord(record)
+            structured = true
+        except ValueError: discard
       if not structured and line.len > 0: stderr.writeLine(line.diagnosticText())
       start = i + 1
   buffered = buffered[start..^1]
@@ -98,15 +100,55 @@ proc reject(s: WatchSupervisor, message: string) =
     s.finished = true
     s.exitCode = 1
 
+proc rejectExited(s: WatchSupervisor, reason: string) =
+  s.forward(s.candidate, final = true)
+  s.reject(reason & " (exit " & $s.candidate.code & ")\n" & s.candidate.output.diagnosticText())
+
+proc stopIfRequested(s: WatchSupervisor): bool =
+  if s.current != nil and s.current.checkExit():
+    s.exitCode = s.current.code
+    s.finished = true
+    s.forward(s.current, final = true)
+  elif wasInterrupted():
+    s.exitCode = 130
+    s.finished = true
+  s.finished
+
+proc candidateLive(s: WatchSupervisor, exitReason: string): bool =
+  if s.stopIfRequested(): return false
+  if s.candidate.checkExit():
+    s.rejectExited(exitReason)
+    return false
+  if getMonoTime() >= s.startupDeadline:
+    s.reject("candidate did not open a window before startup timeout")
+    return false
+  true
+
+proc promoteReady(s: WatchSupervisor) =
+  s.status("")
+  # Commit boundary: after receipt, rescan and status I/O, sample the current
+  # owner/interrupt, candidate and clock. No more blocking work before transfer.
+  # OS processes can still exit *after* their last observable liveness check.
+  if not s.candidateLive("candidate exited during readiness validation"): return
+  let previous = s.current
+  let previousDir = s.activeDir
+  s.current = s.candidate
+  s.candidate = nil
+  defer:
+    if previous != nil:
+      s.outputLines.del(previous.pid)
+      previous.close()
+    if previousDir.len > 0 and dirExists(previousDir): removeDir(previousDir)
+  s.activeDir = s.candidateDir
+  s.dumpStamp = default(FileStamp)
+  s.publishDump()
+  s.diagnostics.record("watch", "ready", %*{"generation": s.generation, "pid": s.current.pid})
+
 proc stepImpl(s: WatchSupervisor) =
   if s.disposed or s.finished: return
   let now = getMonoTime()
   s.forward(s.current)
-  if s.current != nil and s.current.checkExit():
-    s.forward(s.current)
-    s.finished = true
-    s.exitCode = s.current.code
-    return
+  if s.stopIfRequested(): return
   if now - s.lastScan >= s.scanInterval:
     let next = s.scan()
     s.lastScan = now
@@ -121,25 +163,24 @@ proc stepImpl(s: WatchSupervisor) =
     if s.dirty:
       # This compile consumed a superseded file set; never launch its output.
       if fileExists(job.binary): removeFile(job.binary)
-    elif job.code != 0: s.reject(job.output)
+    elif job.code != 0: s.reject("Nim application build failed (exit " & $job.code & ")\n" & job.output)
     else:
-      var env = newStringTable(modeCaseSensitive)
+      var env = newStringTable(when defined(windows): modeCaseInsensitive else: modeCaseSensitive)
       for key, value in envPairs(): env[key] = value
       env["LEAF_PROJECT_ROOT"] = s.project.root
       env["LEAF_WATCH_STATUS"] = s.sessionDir / "status.json"
       env["LEAF_WATCH_READY"] = s.candidateDir / "ready.json"
       env["LEAF_WATCH_TOKEN"] = s.token
-      var args = @["--trace"]
+      var args: seq[string]
+      if s.diagnostics.recordsEnabled(): args.add("--trace")
       if s.diagnostics != nil and s.diagnostics.dumpFile.len > 0:
         args.add(@["--dump-tree", s.candidateDir / "tree.json"])
-      s.launchTime = now
+      s.startupDeadline = getMonoTime() + s.startupTimeout
       s.candidate = startManaged(job.binary, args, s.project.root, env)
   if s.candidate != nil:
     s.forward(s.candidate)
-    if s.candidate.checkExit():
-      s.forward(s.candidate)
-      s.reject("candidate exited before readiness (exit " & $s.candidate.code & ")\n" & s.candidate.output.diagnosticText())
-    elif s.dirty:
+    if not s.candidateLive("candidate exited before readiness"): return
+    if s.dirty:
       s.outputLines.del(s.candidate.pid)
       s.candidate.close()
       s.candidate = nil
@@ -150,27 +191,9 @@ proc stepImpl(s: WatchSupervisor) =
         s.snapshot = next
         s.dirty = true
         s.lastChange = now
-      elif s.candidate.checkExit():
-        s.reject("candidate exited during readiness validation (exit " & $s.candidate.code & ")")
-      else:
-        # Validate status publication before transferring process ownership.
-        s.status("")
-        let previous = s.current
-        let previousDir = s.activeDir
-        s.current = s.candidate
-        s.candidate = nil
-        defer:
-          if previous != nil:
-            s.outputLines.del(previous.pid)
-            previous.close()
-          if previousDir.len > 0 and dirExists(previousDir): removeDir(previousDir)
-        s.activeDir = s.candidateDir
-        s.dumpStamp = default(FileStamp)
-        s.publishDump()
-        s.diagnostics.record("watch", "ready", %*{"generation": s.generation, "pid": s.current.pid})
-    elif now - s.launchTime > s.startupTimeout: s.reject("candidate did not open a window before startup timeout")
-  s.publishDump()
+      else: s.promoteReady()
   if s.finished: return
+  s.publishDump()
   if s.dirty and s.buildJob == nil and s.candidate == nil and now - s.lastChange >= s.debounce:
     s.dirty = false
     s.project = readProject(if s.project.configFile.len > 0: s.project.configFile else: s.project.entry)
@@ -187,7 +210,10 @@ proc stepImpl(s: WatchSupervisor) =
 
 proc step*(s: WatchSupervisor) =
   try: s.stepImpl()
+  except ProcessInterruptedError:
+    if not s.stopIfRequested(): raise
   except CatchableError as error:
+    if s.stopIfRequested(): return
     s.lastScan = getMonoTime()
     s.reject(error.msg)
 
@@ -199,16 +225,12 @@ proc close*(s: WatchSupervisor) =
   s.disposed = true
   if dirExists(s.sessionDir): removeDir(s.sessionDir)
 
-var interrupted = false
-proc interrupt() {.noconv.} = interrupted = true
-
 proc runWatch*(project: Project, diagnostics: Diagnostics): int =
+  beginInterruptHandling()
+  defer: endInterruptHandling()
   let supervisor = newWatchSupervisor(project, diagnostics)
   defer: supervisor.close()
-  interrupted = false
-  setControlCHook(interrupt)
-  defer: unsetControlCHook()
-  while not supervisor.finished and not interrupted:
+  while not supervisor.finished:
     supervisor.step()
-    sleep(10)
-  if interrupted: 130 else: supervisor.exitCode
+    if not supervisor.finished: sleep(10)
+  supervisor.exitCode

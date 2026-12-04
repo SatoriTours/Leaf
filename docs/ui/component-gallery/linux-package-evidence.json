@@ -1,0 +1,17 @@
+{
+  "root": "agent-artifacts/leaf/2026-12-03-three-platform/merged-linux-delivery-r1",
+  "package": "packages/componentgallery-0.1.0-linux-x86_64.tar.gz",
+  "package_sha256": "c2fcf8e8cc008daf93fb40370dcd2285fe3be7e7baf219debad31e0925ee18f9",
+  "elf_member": "componentgallery/bin/componentgallery",
+  "elf_sha256": "43ee9f5eb6eccd5c1927ad3f92fd4d55360a0413272faacc8beccf6e5969cb82",
+  "report": "gallery-package-regression.md",
+  "report_sha256": "926f92fa19887a87108c4766855a548e3da0558c6a2e16bf417c64300271886c",
+  "checksums": "gallery-package-regression-evidence/SHA256SUMS",
+  "checksums_sha256": "9ca94731e23736e6ca442dbe8b00161e843b4686c75c65dccbd8f217d42fc649",
+  "scope": "GTK 4.14.5 / X11（Xvfb）；统一 506 文件合并源码构建的最终 Gallery 包；69 个非语音 ID，本轮 59 键鼠+9 新目视，Image 引用同包 independent.md 既有目视；不含 Speech。",
+  "inherited_image": {
+    "verdict": "gallery-package-regression-evidence/image/verdict.json",
+    "image": "independent-evidence/window/06-image.png",
+    "image_sha256": "61055bf84a941a909d13a250a28d2cd52029227b3d104f97702a62f1aaa6366f"
+  }
+}

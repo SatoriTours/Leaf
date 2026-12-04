@@ -72,8 +72,12 @@ proc packageSdk*(options: PackageOptions): string =
     "Nim 2.2.6 (MIT): https://nim-lang.org/download/nim-2.2.6.tar.xz\n" &
     "ORM sources, MIT licenses and pinned commits: see orm/lock.json and inventory.json\n" &
     "Windows installer downloads MinGW directly from https://nim-lang.org/download/mingw64.7z\n" &
-    "Windows GUI uses system-native controls. Other desktop GUI backends are not implemented.\n" &
-    "Unix SDKs are headless developer tools only; a C compiler is a system prerequisite.\n")
+    (if options.target == "linux-x86_64":
+      "Linux x86_64: GTK 4 development files, pkg-config and a C compiler are required to build GUI apps.\n" &
+      "GTK 4 runtime libraries and a graphical session are required to open windows. SQLite apps use system libsqlite3.so.0.\n"
+     else:
+      "Windows GUI uses system-native controls. Other desktop GUI backends are not implemented.\n" &
+      "Unix SDKs are headless developer tools only; a C compiler is a system prerequisite.\n"))
   var entries = @[ArchiveEntry(source: sdk, name: "leaf-sdk", directory: true)]
   var paths: seq[string]
   for path in walkDirRec(sdk, yieldFilter = {pcFile, pcDir}): paths.add(path)

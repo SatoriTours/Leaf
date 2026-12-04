@@ -1,7 +1,7 @@
 ## Public native Windows launch boundary; application closures stay in Nim.
 when not defined(windows): {.error: "leafNativeWin32 requires Windows".}
-import std/options
-import ../[core, styles, backend_session, native_layout, ui_thread, diagnostics, animation]
+import std/[options, os]
+import ../[core, styles, backend_session, native_layout, ui_thread, diagnostics, animation, watch_ipc]
 import ./win32/[api, host, backend]
 export host.Win32RunError
 
@@ -37,7 +37,16 @@ proc runNative*(app: Application, diagnostics: Diagnostics = nil,
     let session = native.attachWin32Backend(runtime)
     native.bindSession(session)
     window.bindSession(session, proc(): bool = activity.busy)
-    window.setSafeTick(proc() = native.safeListTurn())
+    var readyFile = getEnv("LEAF_WATCH_READY")
+    let token = getEnv("LEAF_WATCH_TOKEN")
+    window.setSafeTick(proc() =
+      native.safeListTurn()
+      # The first ordinary pump turn follows ShowWindow and native tree/session
+      # attachment. Never acknowledge mere process creation or a closing host.
+      if readyFile.len > 0 and token.len > 0 and not session.closing and
+          IsWindowVisible(window.windowHandle) != 0:
+        writeReady(readyFile, token, getCurrentProcessId())
+        readyFile = "")
     result = window.pump()
     status = some(result)
   except CatchableError as error:

@@ -2,7 +2,7 @@
 ## This module has no Runtime, JNI, View or business callback. Prepared model
 ## values are owned before accept; native effects run only at ordinary bounds.
 import std/[tables, options, unicode]
-import ../../[core, backend, native_edit]
+import ../../[core, backend, native_edit, gallery_document_protocol]
 
 type
   AndroidEditEffects* = proc(handle:NodeHandle,effects:seq[EditEffect]) {.closure.}
@@ -14,6 +14,7 @@ type
     kind: NodeKind
     binding: uint64
     state: EditorState
+    documentCursor:Option[Selection16]
   PreparedEditor = object
     handle: NodeHandle
     cell: EditorCell
@@ -25,6 +26,7 @@ type
     installed: ControlValue
     selection: Selection16
     phase: CompositionPhase
+    documentCursor:Option[Selection16]
   EditorFrame = ref object
     cells: Table[NodeHandle,EditorCell]
     models: seq[PreparedEditor]
@@ -36,7 +38,8 @@ proc newAndroidEditors*(): AndroidEditors =
 
 proc model(entity:MountedEntity): ControlValue =
   if entity.kind in {checkbox,toggle}:
-    ControlValue(isCheck:true,checked:entity.props.control.checked.get(false))
+    ControlValue(isCheck:true,checkState:entity.props.control.checkState,
+      checked:entity.props.control.checked.get(false) or entity.props.control.checkState==some(CheckState.on))
   else: ControlValue(text:entity.props.control.value.get(""))
 
 proc remember(cell:EditorCell,effects:seq[EditEffect]) =
@@ -49,6 +52,13 @@ proc remember(cell:EditorCell,effects:seq[EditEffect]) =
       cell.state.native=effect.value
       cell.state.selection=effect.selection
     of setSelection: cell.state.selection=effect.selection
+
+proc documentSelection*(entity:MountedEntity):Option[Selection16] =
+  if entity.props.standardUi.isNone:return
+  let doc=entity.props.standardUi.get.document
+  if doc.isSome and doc.get.mode==DocumentMode.editor and doc.get.selection.isSome:
+    let r=doc.get.selection.get
+    return some(Selection16(anchor:r.first,caret:r.last))
 
 proc prepareEditors*(editors:AndroidEditors,
     entities:Table[NodeHandle,MountedEntity]): seq[AndroidEditorWrite] =
@@ -87,6 +97,12 @@ proc prepareEditors*(editors:AndroidEditors,
         var preview=cell.state
         preview.acceptModel(value,cell.state.acceptedRevision)
         entry.effects=preview.settleEditor(preview.latestObserved)
+    let selected=entity.documentSelection()
+    entry.documentCursor=selected
+    if selected.isSome and entry.binding==cell.binding and cell.state.phase in {compositionNone,compositionEnd} and
+        (fresh or cell.state.native==value or entry.effects.len>0) and
+        (cell.state.selection!=selected.get or entry.effects.len>0):
+      entry.effects.add(EditEffect(kind:setSelection,selection:selected.get))
     if entry.effects.len>0:
       let installed=EditorCell(state:cell.state)
       installed.remember(entry.effects)
@@ -101,8 +117,10 @@ proc preparedReplayWrites*(editors:AndroidEditors): seq[AndroidEditorWrite] =
   if editors.pending==nil: return
   for entry in editors.pending.models:
     let value=entry.model.accepted
-    result.add(AndroidEditorWrite(handle:entry.handle,binding:entry.binding,
-      effects: @[EditEffect(kind:(if value.isCheck: setChecked else: setText),value:value)]))
+    var effects= @[EditEffect(kind:(if value.isCheck: setChecked else: setText),value:value)]
+    if entry.documentCursor.isSome:
+      effects.add(EditEffect(kind:setSelection,selection:entry.documentCursor.get))
+    result.add(AndroidEditorWrite(handle:entry.handle,binding:entry.binding,effects:effects))
 
 proc acceptEditors*(editors:AndroidEditors,revision:uint64) {.raises:[].} =
   if editors.pending==nil: return
@@ -112,6 +130,7 @@ proc acceptEditors*(editors:AndroidEditors,revision:uint64) {.raises:[].} =
       entry.model.conflict=none(ControlValue)
     cell.state.acceptPreparedModel(entry.model,revision,entry.token)
     cell.binding=entry.binding
+    cell.documentCursor=entry.documentCursor
     # Keep observations that arrived after preparation. Programmatic setters
     # themselves are suppressed per View by the platform adapter.
     if cell.state.latestObserved==entry.observed and entry.effects.len>0:
@@ -126,6 +145,11 @@ proc discardEditors*(editors:AndroidEditors) = editors.pending=nil
 proc bindingReady*(editors:AndroidEditors,handle:NodeHandle): bool =
   let cell=editors.current.cells.getOrDefault(handle)
   cell!=nil and cell.state.pendingReset.isNone
+
+proc readyCommandText*(editors:AndroidEditors,handle:NodeHandle,value:string):bool =
+  if editors==nil or not editors.bindingReady(handle):return false
+  let state=editors.current.cells.getOrDefault(handle).state
+  state.phase in {compositionNone,compositionEnd} and state.native.text==value
 
 proc bindingGeneration*(editors:AndroidEditors,handle:NodeHandle): uint64 =
   let cell=editors.current.cells.getOrDefault(handle)
@@ -165,10 +189,13 @@ proc observeEdit*(editors:AndroidEditors,handle:NodeHandle,sequence:uint64,
   true
 
 proc settleEdit*(editors:AndroidEditors,handle:NodeHandle,sequence:uint64,
-    apply:AndroidEditEffects) =
+    apply:AndroidEditEffects,selection=none(Selection16)) =
   if not editors.bindingReady(handle): return
   let cell=editors.current.cells.getOrDefault(handle)
-  let effects=cell.state.settleEditor(sequence)
+  var effects=cell.state.settleEditor(sequence)
+  if selection.isSome and sequence==cell.state.latestObserved and cell.state.phase in {compositionNone,compositionEnd} and
+      (cell.state.selection!=selection.get or effects.len>0):
+    effects.add(EditEffect(kind:setSelection,selection:selection.get))
   if effects.len>0:
     apply(handle,effects)
     cell.remember(effects)
@@ -179,7 +206,9 @@ proc flushEditorResets*(editors:AndroidEditors,apply:AndroidEditEffects) =
   for handle,cell in editors.current.cells:
     if cell.state.pendingReset.isNone: continue
     let token=cell.state.pendingReset.get
-    let effects=cell.state.resetEffects()
+    var effects=cell.state.resetEffects()
+    if cell.documentCursor.isSome:
+      for effect in effects.mitems:effect.selection=cell.documentCursor.get
     apply(handle,effects)
     cell.remember(effects)
     cell.state.completeReset(token)

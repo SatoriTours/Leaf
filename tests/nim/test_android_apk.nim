@@ -1,5 +1,5 @@
-import std/[unittest, strutils]
-import leaf/[android_apk, project, core]
+import std/[unittest, strutils, os, tempfiles]
+import leaf/[android_apk, android_tools, project, core]
 let p=Project(identifier:"dev.example.app",version:"1.2.3",
   android:AndroidProjectConfig(enabled:true,minSdk:26,targetSdk:36,versionCode:42,abis: @["x86_64"]))
 const Badging="package: name='dev.example.app' versionCode='42' versionName='1.2.3'\nsdkVersion:'26'\ntargetSdkVersion:'36'\nlaunchable-activity: name='dev.example.app.MainActivity' label='' icon=''\nnative-code: 'x86_64'\n"
@@ -25,3 +25,18 @@ suite "Android artifact identity":
         Elf.replace("X86-64","ARM"),Elf & " NEEDED Shared library: [libsqlite3.so]\n",
         Elf & " NEEDED Shared library: [libleaf_gpui.so]\n",Elf & " GLOBAL DEFAULT sqlite3_open\n"]:
       expect UiError: validateAndroidElf("x86_64",text)
+
+  test "verify signatures and page alignment on the final APK before extracting its libraries":
+    let root = createTempDir("leaf APK steps ", "")
+    defer: removeDir(root)
+    let apk = root / "final application.apk"
+    let steps = androidVerificationSteps(p, AndroidTools(jar:"jar", java:"java", zipalign:"zipalign", apksignerJar:"apksigner.jar"), apk, root, @[])
+    var signature, alignment, extraction = -1
+    for index, step in steps:
+      if step.executable == "java" and step.arguments == @["-jar","apksigner.jar","verify","--verbose",apk]:
+        signature = index
+      if step.executable == "zipalign" and step.arguments == @["-c","-P","16","-v","4",apk]:
+        alignment = index
+      if step.executable == "jar" and "-xf" in step.arguments: extraction = index
+    check signature >= 0 and signature < extraction
+    check alignment >= 0 and alignment < extraction

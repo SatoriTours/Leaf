@@ -34,6 +34,7 @@ type
       ## The Dialog X control. AlertDialog never renders one.
     scrim*: bool
       ## Host renders the in-application scrim behind the modal surface.
+    dockRight*: bool ## Gallery Sheet; the ordinary Dialog stays centered.
     width*: float64
       ## 0 asks the host for the default width.
     ##
@@ -61,6 +62,7 @@ proc invalidOverlayReason*(props: OverlayProps): string =
     return "overlay width is not finite"
   if width != 0.0 and (width < MinOverlayWidth or width > MaxOverlayWidth):
     return "overlay width must be 0 or in " & $MinOverlayWidth & ".." & $MaxOverlayWidth
+  if props.kind==overlayAlertDialog and props.dockRight:return "alert dialog cannot dock"
   if props.kind == overlayAlertDialog and props.closable:
     return "alert dialog has no close control"
   if not props.scrim:

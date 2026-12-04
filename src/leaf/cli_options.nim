@@ -23,7 +23,7 @@ type
     runArgs*, sdkArgs*: seq[string]
     ## `db init` is not a migration direction, so it is tracked separately.
     databaseInit*: bool
-    watching*: bool
+    watching*, noOpen*: bool
 
 proc parseDecimal(raw, option: string): int64 =
   if raw.len == 0: fail("missing value for " & option)
@@ -125,8 +125,12 @@ proc parsePack(args: seq[string]): CliCommand =
       result.backend = args[i + 1]
     else: result.output = args[i + 1]
     i += 2
+  if result.target == "web":
+    if result.binary.len > 0: fail("--binary is not supported for web packages")
+    if result.backend.len > 0: fail("web packages use the DOM backend; omit --backend")
+    return
   if result.target notin ["linux", "macos", "windows", "android", "all"]:
-    fail("--target must be linux, macos, windows, android or all")
+    fail("--target must be linux, macos, windows, android, web or all")
   if result.target == "all" and result.binary.len > 0: fail("--binary requires a single target")
 
 proc parseBuildCommand(args: seq[string]): CliCommand =
@@ -134,18 +138,25 @@ proc parseBuildCommand(args: seq[string]): CliCommand =
   result.kind = case command
     of "build": ccBuild
     of "doctor": ccDoctor
+    of "--watch": ccDeveloper
     else: ccRun
+  result.watching = command == "--watch"
   var seen: seq[string]
   var i = 1
   while i < args.len:
     let flag = args[i]
     if flag in seen: fail("duplicated option: " & flag)
     seen.add(flag)
+    if flag == "--no-open" and command in ["run", "--watch"]:
+      result.noOpen = true
+      inc i
+      continue
     if flag == "--json" and command == "doctor":
       result.jsonOutput = true
       inc i
       continue
     if flag notin ["--target", "--backend", "--output", "--device"] or
+        (result.watching and flag != "--target") or
         (flag == "--device" and command != "run") or
         (flag == "--output" and command != "build"):
       fail("unknown " & command & " option: " & flag)
@@ -153,7 +164,8 @@ proc parseBuildCommand(args: seq[string]): CliCommand =
       fail("missing value for " & flag)
     case flag
     of "--target":
-      if args[i + 1] notin ["windows", "linux", "macos", "android"]:
+      if not (command == "build" and args[i + 1] == "ios") and
+          args[i + 1] notin ["windows", "linux", "macos", "android", "web"]:
         fail("unsupported build target: " & args[i + 1])
       result.target = args[i + 1]
     of "--backend":
@@ -162,6 +174,14 @@ proc parseBuildCommand(args: seq[string]): CliCommand =
     of "--device":result.device = args[i + 1]
     else: result.output = args[i + 1]
     i += 2
+  if result.target == "ios" and (result.backend.len > 0 or result.output.len > 0):
+    fail("iOS Simulator builds own their backend and output; omit --backend and --output")
+  if result.noOpen and result.target != "web": fail("--no-open requires --target web")
+  if result.watching and result.target != "web": fail("--watch only accepts an explicit --target web")
+  if command == "run" and result.target == "web" and result.backend.len > 0:
+    fail("web run uses the DOM backend; omit --backend")
+  if command == "doctor" and result.target == "web" and result.backend.len > 0:
+    fail("web doctor checks the DOM backend; omit --backend")
   if result.device.len > 0 and result.target != "android":fail("--device requires run --target android")
 
 proc parseDatabase(args: seq[string]): CliCommand =
@@ -287,9 +307,12 @@ proc parseCli*(args: seq[string]): CliCommand =
   of "db":
     result = parseDatabase(args)
   of "--watch":
-    result.kind = ccDeveloper
-    result.watching = true
-    result.runArgs = parseRunArgs(args[1 .. ^1], forWatch = true)
+    if args.len > 1 and args[1] in ["--target", "--no-open"]:
+      result = parseBuildCommand(args)
+    else:
+      result.kind = ccDeveloper
+      result.watching = true
+      result.runArgs = parseRunArgs(args[1 .. ^1], forWatch = true)
   else:
     if not args[0].startsWith("--"):
       fail("unknown command: " & args[0] & "; commands operate on the current directory")

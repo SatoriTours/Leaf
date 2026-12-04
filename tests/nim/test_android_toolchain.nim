@@ -15,6 +15,7 @@ suite "Android toolchain preflight":
     let gradle=root / "gradle"
     let host=androidNdkHost()
     for path in [sdk / "platforms/android-36/android.jar",sdk / "build-tools/36.0.0/aapt2".addFileExt(ExeExt),
+        sdk / "build-tools/36.0.0/zipalign".addFileExt(ExeExt),sdk / "build-tools/36.0.0/lib/apksigner.jar",
         sdk / "platform-tools/adb".addFileExt(ExeExt),ndk / "toolchains/llvm/prebuilt" / host / "bin/clang".addFileExt(ExeExt),
         ndk / "toolchains/llvm/prebuilt" / host / "bin/llvm-readelf".addFileExt(ExeExt),
         jdk / "bin/java".addFileExt(ExeExt),jdk / "bin/jar".addFileExt(ExeExt),
@@ -24,6 +25,13 @@ suite "Android toolchain preflight":
     check tools.clang.endsWith("clang".addFileExt(ExeExt))
     check tools.gradleJar.endsWith("gradle-gradle-cli-main-9.1.0.jar")
     check tools.java.startsWith(jdk)
+    for path in [tools.zipalign, tools.apksignerJar]:
+      removeFile(path)
+      var message = ""
+      try: discard inspectAndroidTools(sdk,ndk,jdk,gradle,36)
+      except UiError as error: message = error.msg
+      check "missing Android" in message and path in message
+      file(path)
     expect UiError: discard inspectAndroidTools(sdk,ndk,jdk,gradle,37)
     removeFile(jdk / "bin/jar".addFileExt(ExeExt))
     expect UiError: discard inspectAndroidTools(sdk,ndk,jdk,gradle,36)

@@ -1,6 +1,6 @@
 ## Exercise the real archive path with tiny toolchain inputs. This checks source
 ## and notice distribution, not whether a fake compiler is a usable SDK.
-import std/[unittest, os, tempfiles, json]
+import std/[unittest, os, tempfiles, json, strutils]
 import ../../scripts/package_sdk
 import ../../src/leaf/checksum
 import ../nim/archive_reader
@@ -38,6 +38,9 @@ suite "bundled SQLite SDK inputs":
       check sha256File(sdk / "native/android/src/main" / name) ==
         sha256File(root / "native/android/src/main" / name)
     check fileExists(sdk / "src/leaf/mobile.nim")
+    let requirements = readFile(sdk / "licenses/SDK-SOURCES.txt")
+    check "GTK 4" in requirements and "pkg-config" in requirements
+    check "headless developer tools only" notin requirements
     check parseFile(sdk / "sdk.json")["schema"].getInt == 2
     check parseFile(sdk / "sdk.json")["backend"].getStr == "native"
     check not dirExists(sdk / "lib")

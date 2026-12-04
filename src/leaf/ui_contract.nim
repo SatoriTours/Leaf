@@ -1,6 +1,16 @@
 ## Required, platform-neutral standard-component semantics. No Node or OS state.
 import std/options
 from ./ui/tokens import UiColorMode
+import ./[image_protocol, structured_input_protocol, gallery_action_protocol]
+import ./[gallery_navigation_protocol,gallery_data_protocol,gallery_message_protocol,gallery_document_protocol]
+import ./[gallery_chart_protocol,gallery_carousel_protocol,gallery_workspace_protocol]
+import ./gallery_speech_protocol
+export gallery_workspace_protocol, gallery_speech_protocol
+export gallery_message_protocol, gallery_document_protocol, gallery_chart_protocol, gallery_carousel_protocol
+export gallery_data_protocol
+export gallery_action_protocol, gallery_navigation_protocol
+export structured_input_protocol
+export image_protocol
 export UiColorMode
 
 type
@@ -13,10 +23,15 @@ type
     alertDialog, alertDialogCancel, alertDialogAction,
     select, selectTrigger, selectContent, selectItem,
     popover, popoverTrigger, popoverContent, popoverClose,
-    scrollArea, scrollAreaContent, radioGroup, radioGroupItem
+    scrollArea, scrollAreaContent, radioGroup, radioGroupItem, galleryAvatar, galleryIcon,
+    galleryToggle, galleryTag, galleryGroupBox, galleryImage, galleryIndeterminateProgress, gallerySlider, galleryCalendar,
+    galleryMenuTrigger, galleryTooltip, galleryCommand, galleryCommandItem, galleryToastClose,
+    galleryDisclosure, galleryDisclosureTrigger, galleryTabStrip, galleryTabPanel,
+    galleryToolbar, galleryStatusBar, gallerySplit, galleryDivider, galleryStepperRail, galleryData, galleryVirtualViewport, galleryBubble, galleryMessage, galleryQuestionnaire, galleryDocument, galleryDocumentGutter, galleryChartCanvas, galleryCarousel, galleryWorkspace, galleryWorkspacePanel, galleryWorkspaceDivider, galleryWorkspaceStatus, gallerySpeech, gallerySpeechStatus, galleryOfflineSpeech, galleryOfflineSpeechStatus
       ## Appended roles keep every earlier ordinal stable (wire compatibility).
   UiVariant* {.pure.} = enum default, destructive, outline, secondary, ghost, link
   UiSize* {.pure.} = enum normal, xs, sm, lg, icon, iconXs, iconSm, iconLg
+  RatingMark* {.pure.} = enum none, outline, filled
   StandardUiProps* = object
     role*: UiRole
     variant*: UiVariant
@@ -25,8 +40,42 @@ type
     colorMode*: Option[UiColorMode]
     opacityPermille*: Option[int]
     angleDegrees*: Option[int]
+    bitmap*: Option[GalleryBitmap]
+    imageSource*: Option[GalleryImageSource]
+    imageFit*: ImageFit
+    editKeys*: StructuredKeys
+    calendarDay*: string
+    readOnly*: bool
+    ratingMark*: RatingMark
+    actions*: seq[ActionItem]
+    tooltip*: string
+    toast*: Option[ToastTimer]
+    slider*: Option[tuple[range:DecimalRange,value:int]]
+    navItems*: seq[NavigationChoice]
+    selectedId*: string
+    split*: Option[SplitSpec]
+    data*: Option[GalleryData]
+    chart*: Option[ChartData]
+    carousel*: Option[CarouselInfo]
+    carouselButton*: Option[CarouselButton]
+    workspace*: Option[WorkspaceMeta]
+    workspacePiece*: Option[WorkspacePiece]
+    workspaceRatio*: int
+    speech*: Option[SpeechConfig]
+    speechAction*: Option[SpeechAction]
+    offlineSpeechAction*: Option[SpeechAction]
+    document*: Option[DocumentProps]
+    messageId*: string
+    messageTail*: Option[uint64]
+    historyGeneration*: Option[uint64]
+    dataJump*: tuple[serial:uint64,last:bool]
+    toolbarCount*: int ## Positive only on the bounded Toolbar ScrollArea.
+    galleryScrollable*: bool ## Internal marker on the named Gallery viewport.
 
-const UiGroupRoles* = {UiRole.buttonGroup, UiRole.inputGroup, UiRole.inputGroupAddon, UiRole.alert}
+const UiGroupRoles* = {UiRole.buttonGroup, UiRole.inputGroup, UiRole.inputGroupAddon, UiRole.alert, UiRole.galleryGroupBox,UiRole.galleryTabPanel,UiRole.galleryToolbar}
+
+const UiAnimatedRoles* = {UiRole.skeleton,UiRole.spinner,UiRole.galleryIndeterminateProgress}
+const UiLiveRoles* = {UiRole.alert,UiRole.spinner,UiRole.galleryIndeterminateProgress,UiRole.galleryStatusBar}
 
 proc controlHeight*(size: UiSize): float64 =
   case size
@@ -34,6 +83,12 @@ proc controlHeight*(size: UiSize): float64 =
   of UiSize.sm, UiSize.iconSm: 32
   of UiSize.lg, UiSize.iconLg: 40
   else: 36
+
+proc galleryControlHeight*(size: UiSize): float64 =
+  case size
+  of UiSize.normal, UiSize.icon: 34.0
+  of UiSize.iconSm: 28.0
+  else: controlHeight(size)
 
 proc horizontalInset*(size: UiSize): float64 =
   case size

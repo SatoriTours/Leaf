@@ -1,0 +1,3029 @@
+[
+  {
+    "id": "accordion",
+    "phase": "P5",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_navigation.accordion"
+    ],
+    "example": [
+      "examples/component_gallery/navigation_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_navigation_protocol.nim",
+      "tests/nim/test_ui_gallery_p5.nim",
+      "tests/windows/test_win32_gallery_p5.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p5；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/slider-tooltip-accordion-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。同一触发按钮持焦、Space 关闭和恢复，旧正文 HWND 销毁且从原生/UIA 消失，重开出现正确正文。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+        "scope": "P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：默认 Button→表单→基础。展开尺寸后改选颜色，尺寸正文消失；Space 收起、Return 重开。拒绝变更时点击尺寸或按 Space 都保留颜色正文。",
+        "limitations": "仅限此冻结版本的正式 X11 路径及上述行为。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "alert",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.alert / alertTitle / alertDescription"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/nim/test_ui_alert.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/feedback-loading-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 与实测状态。外部实读 LiveSetting=2 与准确名称，切换后捕获一次实际 LiveRegionChanged，离页旧对象返回 0x80040201；未验证屏幕阅读器声音。",
+      "不外推为其他 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-alert.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式默认入口：“基础”→首个 P2：鼠标和 Space 切换保存成功/失败，说明、红边及 GTK ALERT 名称同步更新。",
+        "limitations": "只验此样例；未验读屏实际播报。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。按钮切换成功/失败及权限说明，再切回；JVM View 的 accessibility live region 非 NONE，未验 TalkBack 播报。 另在 ABI12 owner 抽查系统 Back begin/confirm 返回原分页，不是设备按键或手势。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。"
+      }
+    }
+  },
+  {
+    "id": "attachment",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery.attachment"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/attachment-progress-alert-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 受控交互：模型移除／恢复复用同一 HWND，外部名称随状态更新，真实焦点与 Space 恢复连续；既有保护拒绝证据沿用。",
+      "只改变示例状态，不操作物理文件；此页未实例化只读变体，不外推其他 DPI 和范围。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-attachment.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式默认入口：首个 P2→下一项：移除、恢复 preview.bmp；开启保护后拒绝移除，解除后可移除。",
+        "limitations": "仅内存条目，不是文件删除或传输。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。preview.bmp 条目的图标按钮名为“移除附件：preview.bmp”；保护时拒绝移除，允许时可移除并恢复。仅内存条目，无文件删除或传输。 另在 ABI12 owner 抽查系统 Back begin/confirm 返回原分页，不是设备按键或手势。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。"
+      }
+    }
+  },
+  {
+    "id": "avatar",
+    "phase": "P1",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/avatar.avatar / avatarImage"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/windows/test_win32_gallery.nim",
+      "tests/nim/test_ui_gallery_display.nim",
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/nim/test_gallery_paint.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-controlled-state/independent/narrow-plus/summary.md；既有外部证据见 field-six/final-diagnostics/coverage-login-reuse/scoped-batch/index-followup/batch.out。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI 和已实测场景。正式 590 px 窄窗浅深均通过圆形裁剪、缩写、默认图标和坏图回退；已有外部完整姓名读回。",
+      "不外推到混合 DPI 或高对比；全局快捷导航窄窗右侧裁切不在本控件签核范围。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux/p1-avatar.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-r1-independent.md",
+        "scope": "R1 正式 Gallery 入口（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 4d243b30831ef3a3e921e7d52cfa36ddc0bb554a2ad7392d94dc0287d81edfcb）：目视圆裁、默认图形及坏图回退“图”。IMG 角色和名称的原生探针来自首轮，R1 未重跑探针或读屏。 首轮记录（旧快照）：正式 Gallery（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 4164b2bae8b941a520d930fad54b06f6f886fb79667632fbe06ef31d222cf96a）：实窗显示首字、轮廓、圆裁图片及坏图回退；GTK IMG 角色、图片名“山间头像”、回退名“图片失败”和两个人名均可读。",
+        "limitations": "仅此组资源的外观与 GTK 原生角色/名称；未验 Orca 播报。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-gallery-ime-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。 历史证据：Gallery P1 的 ABI9/10 owner 与 SDK34 JVM Views 分段复验：十页绑定中核对头像 View。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：待设备验收。旧 P1 APK 仅核静态身份，未在设备复跑；分段结果不能移签到该 APK。"
+      }
+    }
+  },
+  {
+    "id": "badge",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.badge"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/nim/test_ui_display.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/independent-matrix/resume-badge-light.png、resume-badge-dark.png（0d8be565）。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、实际测试窗口与动作；双主题正常窗展示未读计数 8、99+，为非交互摘要。",
+      "未外推到混合 DPI 或高对比。不等于 Windows 全量通过。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-badge.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式默认入口：头像→下一项：GTK 标签“未读”“8”“99+”与两个计数胶囊可辨。",
+        "limitations": "仅静态样例。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。JVM 标签显示“未读、8、99+”，仅为只读计数。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。"
+      }
+    }
+  },
+  {
+    "id": "bubble",
+    "phase": "P7",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_messages.bubble"
+    ],
+    "example": [
+      "examples/component_gallery/message_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_p7_protocol.nim",
+      "tests/nim/test_ui_gallery_p7.nim",
+      "tests/windows/test_win32_gallery_p7.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p7；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/independent-matrix/resume-bubble-light.png、resume-bubble-dark.png（0d8be565）。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、实际测试窗口与动作；双主题正常窗核实中文换行、收发方向对齐。",
+      "未外推到混合 DPI 或高对比。不等于 Windows 全量通过。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux/p7-bubble.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent.md",
+        "scope": "P7 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 5cc41591f12ab004ec0f2460838186519242928092410734ccd7ebbb8e88d1b6）：基础→复选框→上一项 Button→上一项。收信在左、发信在右；浅深主题下两行中文与边框完整可辨。",
+        "limitations": "仅显示；样例无写操作。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "button",
+    "phase": "P1",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery.button"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/windows/test_win32_gallery.nim",
+      "tests/nim/test_ui_gallery_theme.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-controlled-state/independent/narrow-plus/summary.md；既有外部证据见 field-six/final-diagnostics/coverage-login-reuse/scoped-batch/index-followup/batch.out。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI 和已实测场景。正式 590 px 窄窗通过点击、Tab 和 Space；既有外部 Invoke、禁用无动作与关闭请求证据有效。",
+      "不外推到混合 DPI 或高对比；全局快捷导航窄窗右侧裁切不在本控件签核范围。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "examples/native_notes/application.nim",
+          "tests/linux/test_gtk_edit_events.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux/p1-button.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-r1-independent.md",
+        "scope": "R1 正式 Gallery 入口（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 4d243b30831ef3a3e921e7d52cfa36ddc0bb554a2ad7392d94dc0287d81edfcb）：主按钮响应鼠标与 Space 并计数；Tab 跳过禁用、加载项，图标按钮焦点可见，Space 触发关闭计数。 首轮记录（旧快照）：正式 Gallery（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 4164b2bae8b941a520d930fad54b06f6f886fb79667632fbe06ef31d222cf96a）：主按钮响应鼠标与 Space，次按钮响应 Tab + Enter；Tab 跳过禁用与加载项，两项点击均无动作。仅图标按钮名称为“关闭提示”，可触发并计数；加载项有 GtkSpinner。 先前相关材料：Notes 有原生按钮及保存点击测试。",
+        "limitations": "只覆盖此样例的动作、外观与原生名称，不代表 Spinner 组件或读屏播报通过。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "tests/android/views/views_probe.nim",
+          "target/verification/native-five-platform/s2/views/functional-review.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-gallery-ime-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。 历史证据：旧版基础行列、文本及按钮夹具（独立报告限定的历史快照）。 Gallery P1 的 ABI9/10 owner 与 SDK34 JVM Views 分段复验：从默认 Button 出发按上一项/下一项遍历十页。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：并非本版 Gallery 组件或书架 APK 的设备验收；不外推其他设备或版本。 待设备验收。旧 P1 APK 仅核静态身份，未在设备复跑；分段结果不能移签到该 APK。"
+      }
+    }
+  },
+  {
+    "id": "checkbox",
+    "phase": "P1",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.checkbox(CheckState); leaf/core.Event.checkState"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/windows/test_win32_gallery.nim",
+      "tests/nim/test_native_gallery_model.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/radio-checkbox-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 与已实测场景。实测半选（Win32 2/UIA Indeterminate）、Space 受控变化与拒绝，禁用 UIA Toggle 仍拒绝；旧二态回归沿用。",
+      "不外推至混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux/p1-checkbox.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux/p1-checkbox.bounds",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-r1-independent.md",
+        "scope": "R1 正式 Gallery 入口（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 4d243b30831ef3a3e921e7d52cfa36ddc0bb554a2ad7392d94dc0287d81edfcb）：浅深主题下禁用行的方框和文字均完整。鼠标与 Space 拒绝时保持 mixed；接受时按 off → on → mixed 轮转。禁用项不变且 Tab 跳过。P1-X11-02 在 R1 关闭。 首轮记录（旧快照）：正式 Gallery（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 4164b2bae8b941a520d930fad54b06f6f886fb79667632fbe06ef31d222cf96a）：原生 mixed 状态在拒绝鼠标或 Space 时保持；允许后按 off → on → mixed 轮转，再拒绝仍保持 mixed。无回调的已选项及禁用项不变。",
+        "limitations": "仅限默认尺寸、两种主题的 Checkbox 样例。 首轮结论（不适用于 R1）：P1-X11-02：默认 900×640 下“禁止修改”的方框底边及文字下部在浅深主题均被裁；无观察器也复现。交互通过，视觉失败，整项记失败。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "tests/android/controls/controls_probe.nim",
+          "target/verification/native-five-platform/s2/controls/functional-review.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-gallery-ime-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。 历史证据：旧版布尔控件、平台进度条和文本标签夹具（独立报告限定的历史快照）。 Gallery P1 的 ABI9/10 owner 与 SDK34 JVM Views 分段复验：三态回写、拒绝后恢复 mixed。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：并非本版 Gallery 组件或书架 APK 的设备验收；不外推其他设备或版本。 待设备验收。旧 P1 APK 仅核静态身份，未在设备复跑；分段结果不能移签到该 APK。"
+      }
+    }
+  },
+  {
+    "id": "collapsible",
+    "phase": "P5",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_navigation.collapsible"
+    ],
+    "example": [
+      "examples/component_gallery/navigation_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_navigation_protocol.nim",
+      "tests/nim/test_ui_gallery_p5.nim",
+      "tests/windows/test_win32_gallery_p5.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p5；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-controlled-state/independent/summary.md（新冻结 c6c93145…）。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/list-virtual-collapsible-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真 Tab／Space 的拒绝保同子与勾选，接受销毁旧子且触发持焦，重开保业务值；不签外部 UIA 焦点保持。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+        "scope": "P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：基础→复选框→下一项。拒绝时点击或 Space 均不展开；接受后勾选行号，拒绝收起时内容仍在。接受收起后子控件卸载，Space 重开仍勾选。",
+        "limitations": "仅限此冻结版本的正式 X11 路径及上述行为。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "dropdown-button",
+    "phase": "P4",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_actions.dropdownButton"
+    ],
+    "example": [
+      "examples/component_gallery/action_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_action_protocol.nim",
+      "tests/nim/test_ui_gallery_p4.nim",
+      "tests/windows/test_win32_gallery_p4.nim",
+      "tests/nim/test_gallery_action_review.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p4；仅共享测试与 Win32 目标检查。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/menu-dropdown-tabs-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真实 HMENU Esc 后离开菜单模式，焦点在同一拆分子触发器且模型计数不变；复用主按钮/菜单各自的正路。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 ea2b9f57bf83780569fc9164b114196a4408083b6ce1c7a595d670d00814ee81：基础→图标→上一项。主按钮保存一次；GtkMenuButton 打开后 Esc 不计动作，鼠标选“保存副本”、下键加 Return 选导出意图分别记 copy/2、export/3。",
+        "limitations": "仅本地计数，不执行文件导出。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "icon",
+    "phase": "P1",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/icons.icon; leaf/styles.ButtonIcon"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/windows/test_win32_gallery.nim",
+      "tests/nim/test_ui_gallery_display.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/static-4-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 窄窗。五个矢量在浅深可辨；独立 UIA Static/Text 名称不借导航控件，非交互。",
+      "未外推到混合 DPI、高对比或完整辅助技术验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "examples/native_notes/application.nim",
+          "src/leaf/backends/gtk4/icons.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux/p1-icon.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-r1-independent.md",
+        "scope": "R1 正式 Gallery 入口（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 4d243b30831ef3a3e921e7d52cfa36ddc0bb554a2ad7392d94dc0287d81edfcb）：目视五个矢量图形显示正常。IMG 角色和名称的原生探针来自首轮，R1 未重跑探针或读屏。 首轮记录（旧快照）：正式 Gallery（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 4164b2bae8b941a520d930fad54b06f6f886fb79667632fbe06ef31d222cf96a）：实窗显示加号、星、笔记本、叉号和人物；五个 GtkDrawingArea 的 IMG 名称依次为“新建、收藏、笔记、关闭、用户”。 先前相关材料：Notes 导航和命令图标源码。",
+        "limitations": "限这五个图标的外观和 GTK 原生语义；未验读屏、其他缩放或显示后端。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-gallery-ime-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。 历史证据：Gallery P1 的 ABI9/10 owner 与 SDK34 JVM Views 分段复验：十页绑定中核对矢量图标 View。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：待设备验收。旧 P1 APK 仅核静态身份，未在设备复跑；分段结果不能移签到该 APK。"
+      }
+    }
+  },
+  {
+    "id": "image",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_image.image / readImageFile"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/windows/test_win32_gallery_p2.nim",
+      "tests/nim/test_gallery_paint.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/image-description-switch-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 与已实测场景。同一 PNG 真包含和裁切、坏图回退可见，三个原生元素外部名称正确。",
+      "不外推混合 DPI、高对比、任意图像或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-image.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/p2-native-images-and-lifecycle.log"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式默认入口：图标→下一项：浅深主题下两张 GtkPicture 的 contain/cover 与名称正确，无效输入显示具名回退。",
+        "limitations": "正式页仅预检无效输入；真实解码失败及有效邻图保留来自冻结 GTK 小测试。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。两个原生 ImageView 解码成功，分别为 FIT_CENTER、CENTER_CROP；坏图显示“坏图回退 · 图片不可用”，未签真机视觉裁切。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。"
+      }
+    }
+  },
+  {
+    "id": "kbd",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.kbd / kbdGroup"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/nim/test_ui_display.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/static-4-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 窄窗。浅深 Ctrl、K、Esc 键帽与说明未裁切，外部静态且不可焦，无快捷键动作。",
+      "未外推到混合 DPI、高对比或完整辅助技术验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-kbd.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式默认入口：标签文字→上一项：Ctrl、K、Esc 三个键帽彼此分开，旁有说明。",
+        "limitations": "仅按键提示，不是可触发的快捷键编辑器。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。JVM 显示 Ctrl、K、Esc 三个只读按键提示，未测试捕获快捷键。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。"
+      }
+    }
+  },
+  {
+    "id": "label",
+    "phase": "P1",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.label; leaf/ui.field"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/windows/test_win32_gallery.nim",
+      "tests/nim/test_native_gallery_model.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-controlled-state/independent/label-group-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI 和实测场景。正式 590 px 窄窗点击「项目名称」与 Tab 均到同一关联原生 EDIT；LabeledBy 为「项目名称」。",
+      "双主题沿用已证范围；不外推至混合 DPI、高对比或完整验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "examples/bookshelf/main.nim",
+          "tests/linux/test_bookshelf_gtk.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/bookshelf-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux/p1-label.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-r1-independent.md",
+        "scope": "R1 正式 Gallery 入口（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 4d243b30831ef3a3e921e7d52cfa36ddc0bb554a2ad7392d94dc0287d81edfcb）：点击“项目名称”后输入框得焦；在 Label 样例点击标签后输入“项”，焦点与实际文本一致。 首轮记录（旧快照）：正式 Gallery（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 4164b2bae8b941a520d930fad54b06f6f886fb79667632fbe06ef31d222cf96a）：“项目名称”的 GTK mnemonic target 为 GtkEntry；点击标签后实际 GtkText 获焦，无需再点输入框即可键入“北岸”。此前书架仅证实标题、书名和作者在筛选前后可读。",
+        "limitations": "点击聚焦证据来自 Gallery 而非书架；未验必填提示或读屏播报。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "tests/android/views/views_probe.nim",
+          "target/verification/native-five-platform/s2/views/functional-review.md",
+          "examples/bookshelf/main.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/bookshelf-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-gallery-ime-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。 历史证据：旧版基础行列、文本及按钮夹具（独立报告限定的历史快照）。 书架仅核 APK、签名、ABI，未上机。 Gallery P1 的 ABI9/10 owner 与 SDK34 JVM Views 分段复验：十页绑定中核对 labelFor。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：并非本版 Gallery 组件或书架 APK 的设备验收；不外推其他设备或版本。 待设备验收。旧 P1 APK 仅核静态身份，未在设备复跑；分段结果不能移签到该 APK。"
+      }
+    }
+  },
+  {
+    "id": "marker",
+    "phase": "P7",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_messages.marker"
+    ],
+    "example": [
+      "examples/component_gallery/message_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_p7_protocol.nim",
+      "tests/nim/test_ui_gallery_p7.nim",
+      "tests/windows/test_win32_gallery_p7.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p7；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/static-4-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 窄窗。浅深创建、校对、归档名称与状态均可读，外部为不可聚焦静态文本。",
+      "未外推到混合 DPI、高对比或完整辅助技术验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent-captures/marker.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent.md",
+        "scope": "P7 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 5cc41591f12ab004ec0f2460838186519242928092410734ccd7ebbb8e88d1b6）：基础→标签文字→下一项。三种图形与“创建·已完成／校对·当前／归档·待处理”逐一对应、完整可读。",
+        "limitations": "仅显示；样例没有编辑状态的动作。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "message",
+    "phase": "P7",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_messages.message"
+    ],
+    "example": [
+      "examples/component_gallery/message_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_p7_protocol.nim",
+      "tests/nim/test_ui_gallery_p7.nim",
+      "tests/windows/test_win32_gallery_p7.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p7；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/independent-matrix/message-next.png、message-theme.png；g4 正式 P7 套件（布局断言）。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、实际测试窗口与动作；双主题正常窗核实收发方向、作者、时间、状态与正文排版。未覆盖读屏播报。",
+      "未外推到混合 DPI 或高对比。不等于 Windows 全量通过。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent-captures/message.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent.md",
+        "scope": "P7 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 5cc41591f12ab004ec0f2460838186519242928092410734ccd7ebbb8e88d1b6）：Marker→下一项。浅深主题下左右来信、发信的姓名、时间、状态和正文可辨，发信两行保持。",
+        "limitations": "仅显示；不签发送、同步或联网。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "message-scroller",
+    "phase": "P7",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_messages.messageScroller"
+    ],
+    "example": [
+      "examples/component_gallery/message_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_p7_review.nim",
+      "tests/nim/test_gallery_p7_protocol.nim",
+      "tests/nim/test_ui_gallery_p7.nim",
+      "tests/windows/test_win32_gallery_p7.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p7；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/messages-questionnaire-carousel-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真实失败不加旧消息，重试前插成功后非尾原生项与像素锚保留；未单测拒绝开关。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent-captures/message-away.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent-captures/message-prepend.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent.md",
+        "scope": "P7 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 5cc41591f12ab004ec0f2460838186519242928092410734ccd7ebbb8e88d1b6）：Message→下一项。在底部追加时随尾；离底后追加保持 offset 73，未读 3→4，返回最新清零，草稿重绘不重复通知。历史请求可拒绝；允许后模拟失败并重试，前插四条时 offset 73→309，同组可见内容相对视口位置不变。输入草稿时焦点及位置不变；离页后旧滚动窗销毁，不再发送 change 事件。",
+        "limitations": "只验本地消息与模拟历史，未验远端网络。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "pagination",
+    "phase": "P6",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_data.pagination"
+    ],
+    "example": [
+      "examples/component_gallery/data_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_data_protocol.nim",
+      "tests/nim/test_ui_gallery_p6.nim",
+      "tests/windows/test_win32_gallery_p6.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p6；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI 与已测场景。正式 590 px 窄窗双主题、真实 Tab 与越界 Enter 忽略；既有合法跳页、拒绝、末页和数据缩短夹页／禁用证据有效。",
+      "不外推至混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-r1/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-r1-independent-captures/dark-refused.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-r1-independent-captures/narrow-tail.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent-captures/pagination-tail.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent-captures/pagination-short.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/gallery-selected-start-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-r1-independent.md",
+        "scope": "P7 R1 正式 ELF SHA256 bc4304e10db069309d119e4a7f819b121ad7be542e81330d833c4975079f4f8e，GTK 4.14.5/X11：从默认 Button 经标签文字、Marker、Message、MessageScroller 到 Pagination。900×640 浅深两主题下，尾页 8/8（共 23 项）、键盘跳至 3/8（共 23 项）、缩减至 1/1（共 2 项）的汇总均完整可读，记录和按钮状态一致。尾页拒绝点首页或输入 4 加 Enter 时，4 只留在草稿，已接受页仍为 8，记录 22、23、选中页及导航按钮状态均不变。P7-X11-01 定点通过。360×460 纵滚后可编辑跳页，横滚后可点尾页并读全汇总。 P7 首版观察：P7 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 5cc41591f12ab004ec0f2460838186519242928092410734ccd7ebbb8e88d1b6）：MessageScroller→下一项。到尾页 8/8 后下一页禁用，可见记录 22、23；拒绝首页或输入 4 加 Enter 均保留尾页。允许后输入 3 加 Enter 到 3/8、显示记录 7；缩短数据后钳到 1/1，仅余记录 1、2，下一页禁用。 历史工件：P6 正式 Gallery（GTK 4.14.5/X11，默认 900×640；ELF SHA256 0be717d1892ec57edf233dcb474d0e474b2126722056879fd7ab9e5f36337c35）阻塞：左路在 Marker 后被 Message 的 compact reading 阻断；右路在 Radio 前被 Questionnaire 的标准 UI role 阻断，均未到 Pagination。 仅诊断 ELF SHA256 07ebc9877e6a0271dd499ac786bb605167e5de5dbd98aacd4326a6c47a1d0d88（START_DEMO=pagination）：23 条、每页 3 条，尾页 8/8 显示记录 23。拒绝点击首页或输入 3 加 Enter 均留尾页；允许后到 3/8（记录 7–9）。短数据钳至 1/1，切回长数据为 1/8。",
+        "limitations": "360×460 需双轴滚动，不能同时看到所有控件，不是免滚动的响应式重排。R1 对相邻 MessageScroller 和 Progress 只核可达，不重验其功能。 P7 首版失败：P7-X11-01：尾页及缩短后，当前页／总页和条目总数的汇总标签仅 13 px 宽，实窗肉眼不可读，无观察器也复现。按钮、记录及诊断树值正确不能抵消显示失败；未判定缺陷引入版本。 历史限制：仅验证诊断直达后的交互，未证明冻结正式入口可达。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "progress",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.progress / leaf/ui/gallery.indeterminateProgress"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/feedback-loading-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 与实测状态。确定值 68 的模型、原生与 UIA RangeValue 一致；不确定态无伪百分比，推进／重置在 UIA 和 Win32 中均禁用。",
+      "不外推为其他 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent-captures/progress-indeterminate.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-progress.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent.md",
+        "scope": "P7 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 5cc41591f12ab004ec0f2460838186519242928092410734ccd7ebbb8e88d1b6）：Pagination→下一项。GtkProgressBar 从 0.68→0.84→1.00，满值禁止推进，重置归零。不定模式有实际帧 tick、无确定百分比，推进与重置均禁用；切回确定态旧轨退役，再开不定并离页到 Questionnaire 后旧轨也退役，两次 tick ID 归零。 历史工件：P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：正式入口仍不可达：Marker→Message 和 Radio→上一项 Questionnaire 都因缺 standard UI role 被拒；Spinner→下一项被 Stepper 的具名 steps 拒绝。 历史 P2 工件：GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式入口不可达；仅诊断 ELF SHA256 1b96d857092728140a58a6ed75238699d1ac1f13725547d4b0a1fba7e8ddc3d8 以指定初始页实测：确定值 0.68→0.84→1.00，满值不能推进，可重置；不定模式动画变化而无百分比，离页后 tick ID 为 0。",
+        "limitations": "此晋级仅对应 P7 正式 ELF。 历史限制：本轮未用诊断起始页替代正式入口。 历史 P2 工件的负证：P2-X11-NAV（正式入口阻塞）：从 Marker 向后的 message 被 standard UI role 拒绝，另一侧由 Stepper 挡住。 诊断选页不算用户入口通过。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "tests/android/controls/controls_probe.nim",
+          "target/verification/native-five-platform/s2/controls/functional-review.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。JVM 确定态 ProgressBar；owner 68→84→100，满值拒绝推进，可重置为 0。不定态更新、切回停更，复开恢复，离页停更。 另在 ABI12 owner 抽查系统 Back begin/confirm 返回原分页，不是设备按键或手势。 历史证据：旧版布尔控件、平台进度条和文本标签夹具（独立报告限定的历史快照）。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：并非本版 Gallery 组件或书架 APK 的设备验收；不外推其他设备或版本。"
+      }
+    }
+  },
+  {
+    "id": "questionnaire",
+    "phase": "P7",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_questionnaire.questionnaire"
+    ],
+    "example": [
+      "examples/component_gallery/message_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_p7_review.nim",
+      "tests/nim/test_gallery_p7_protocol.nim",
+      "tests/nim/test_ui_gallery_p7.nim",
+      "tests/windows/test_win32_gallery_p7.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p7；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/messages-questionnaire-carousel-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真回退保公开草稿及选项；拒绝／重新开放／接受均按令牌，并收到四个答案槽。不签完成后焦点或 IME。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent-captures/question-accepted.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p7-linux-independent.md",
+        "scope": "P7 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 5cc41591f12ab004ec0f2460838186519242928092410734ccd7ebbb8e88d1b6）：基础→Rating→上一项 Radio→上一项；也可由 Progress 下一项抵达。未填或未选不能前进，输入“林”后取消保留草稿；只读不可改，禁用项不响应。重复激活不清空单选；末题 err 不能提交，有效值 25 遇拒时保留草稿且事件不重复。重新允许后只新增一次提交事件，模型收到四个答案；明确重置回首题并清空。",
+        "limitations": "仅限本地问卷与合成 Unicode 键序，不代表真实输入法。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "radio",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.radioGroup / radioGroupItem"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/nim/test_ui_radio_group.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/radio-checkbox-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 与已实测场景。纵向组实际 Tab、Down 移焦不改选、Space 接受后改选、跳过禁用项及受控拒绝；模型、Win32 与 UIA 读回一致。",
+      "不外推至混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-radio.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+        "scope": "P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：基础→首个 P3（Rating）→上一项：Down 只移动焦点，Space 接受“紧凑”；关闭接受后点“标准”仍选紧凑。 历史 P2 工件：GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式入口不可达；仅诊断 ELF SHA256 1b96d857092728140a58a6ed75238699d1ac1f13725547d4b0a1fba7e8ddc3d8 以指定初始页实测：显示密度组拒绝/接受选择；Down 移焦、Space 才选中，End 未落在禁用项。",
+        "limitations": "只补签此公开路径与受控动作。 历史 P2 工件的负证：P2-X11-NAV（正式入口阻塞）：“基础”首个 P3 的 rating 被 structured input 守卫拒绝，其他公开路线也到不了本页。 诊断选页不算用户入口通过。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。JVM RadioButton 初始选“标准”；选“紧凑”可转移选中，拒绝变更时纠正显示，禁用与反选事实被拒；返回后旧控件事件不再被接受。 另在 ABI12 owner 抽查系统 Back begin/confirm 返回原分页，不是设备按键或手势。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。"
+      }
+    }
+  },
+  {
+    "id": "rating",
+    "phase": "P3",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/structured_input.rating"
+    ],
+    "example": [
+      "examples/component_gallery/structured_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_structured_input_numbers.nim",
+      "tests/nim/test_ui_gallery_p3.nim",
+      "tests/windows/test_win32_gallery_p3.nim",
+      "tests/nim/test_structured_input_review.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/motion-rating-number-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 与实际状态。真实方向键接受 3→4，拒绝后焦点可移但受控值不变；只读外部拒绝、禁用五星均不可用。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/SHA256SUMS"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+        "scope": "P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：基础→首个 P3。默认 3 星，鼠标选第 4 星、Right 到 5 星；拒绝时点较低星不变，禁用时五个选项均不敏感。",
+        "limitations": "仅此受控评分样例。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "skeleton",
+    "phase": "P2",
+    "nativeStatus": "blocked",
+    "api": [
+      "leaf/ui.skeleton"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/nim/test_ui_skeleton.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [],
+    "limitations": [
+      "现有动画机制；待验证窗口隐藏／关闭及 GDI。",
+      "现场验证缺口：无符合现行策略的 Windows 执行入口，未链接原生 EXE、执行原生测试或采集；待独立验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-skeleton.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+        "scope": "P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：Rating→下一项：opacity 采样变化，卸载后控件消失且窗口 tick ID 为 0；重载后恢复，切至 Slider 再次停帧。 历史 P2 工件：GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式入口不可达；仅诊断 ELF SHA256 1b96d857092728140a58a6ed75238699d1ac1f13725547d4b0a1fba7e8ddc3d8 以指定初始页实测：opacity 采样变化，卸载后显示内容且 tick 为 0，重挂后变化，切页再停帧。",
+        "limitations": "仅此正式入口的动画生命周期。 历史 P2 工件的负证：P2-X11-NAV（正式入口阻塞）：Rating 快捷入口被拒，另一侧卡在 Stepper。 诊断选页不算用户入口通过。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。owner 动画在活动时更新；卸载停更，重装恢复，运行中返回后 revision 稳定；未测设备帧率。 另在 ABI12 owner 抽查系统 Back begin/confirm 返回原分页，不是设备按键或手势。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。"
+      }
+    }
+  },
+  {
+    "id": "slider",
+    "phase": "P3",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/structured_input.slider"
+    ],
+    "example": [
+      "examples/component_gallery/structured_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_structured_input_numbers.nim",
+      "tests/nim/test_ui_gallery_p3.nim",
+      "tests/windows/test_win32_gallery_p3.nim",
+      "tests/nim/test_structured_input_review.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/slider-tooltip-accordion-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。同一原生轨道三态 POS、UIA、模型一致；只读能 Tab 但不能写，禁用被 Tab 跳过且 UIA 拒绝；深浅可读。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/SHA256SUMS"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+        "scope": "P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：从 Rating 下一项×2 经 Skeleton 可到 Slider；Home 到 0、Right 到 5，拒绝时 End 不改值；模型可推送 80，只读时值不改。",
+        "limitations": "仅此滑块样例的键盘、模型更新及只读状态。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "spinner",
+    "phase": "P2",
+    "nativeStatus": "blocked",
+    "api": [
+      "leaf/ui.spinner"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/nim/test_ui_spinner.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [],
+    "limitations": [
+      "受管旋转与 Live Status；待验证窗口生命周期和 UIA。",
+      "现场验证缺口：无符合现行策略的 Windows 执行入口，未链接原生 EXE、执行原生测试或采集；待独立验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-spinner.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+        "scope": "P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：Rating→下一项×3，经 Skeleton、Slider：旋转相位变化，卸载后控件消失且 tick ID 为 0；重载后恢复，切到开关页再次停帧。 历史 P2 工件：GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式入口不可达；仅诊断 ELF SHA256 1b96d857092728140a58a6ed75238699d1ac1f13725547d4b0a1fba7e8ddc3d8 以指定初始页实测：旋转相位变化；卸载及切页均停帧（tick ID 0），重新加载恢复旋转。",
+        "limitations": "仅此正式入口的旋转与停帧，不表示精确进度。 历史 P2 工件的负证：P2-X11-NAV（正式入口阻塞）：从开关向前的 stepper 被 titled containers 守卫拒绝。 诊断选页不算用户入口通过。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "tests/android/controls/controls_probe.nim",
+          "target/verification/native-five-platform/s2/controls/functional-review.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。JVM 显示“不确定进度”；owner 旋转采样更新，卸载停更、重装恢复，运行中返回后停更；未测设备帧率。 另在 ABI12 owner 抽查系统 Back begin/confirm 返回原分页，不是设备按键或手势。 历史证据：旧版布尔控件、平台进度条和文本标签夹具（独立报告限定的历史快照）。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：并非本版 Gallery 组件或书架 APK 的设备验收；不外推其他设备或版本。"
+      }
+    }
+  },
+  {
+    "id": "stepper",
+    "phase": "P5",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_navigation.stepper"
+    ],
+    "example": [
+      "examples/component_gallery/navigation_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_navigation_protocol.nim",
+      "tests/nim/test_ui_gallery_p5.nim",
+      "tests/windows/test_win32_gallery_p5.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p5；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/settings-stepper-status-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。条件未满足实际禁用前进，填写名称可完成；完成瞬间焦点样本为 HWND0，不签焦点保持。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+        "scope": "P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：基础→Rating→下一项×4。未勾模板与空名称均禁止下一步；填 independent-P5 后完成，后退仍保留草稿。未测试持久化创建。",
+        "limitations": "仅限此冻结版本的正式 X11 路径及上述行为。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "switch",
+    "phase": "P1",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.switch"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/windows/test_win32_gallery.nim",
+      "tests/nim/test_native_gallery_model.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/image-description-switch-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 与已实测场景。实际 Tab、Space 使布尔模型、原生 0→1 和 UIA Off→On 同步变化；非法禁用动作不写。",
+      "不外推混合 DPI、高对比、任意图像或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux/p1-switch.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-r1-independent.md",
+        "scope": "R1 正式 Gallery 入口（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 4d243b30831ef3a3e921e7d52cfa36ddc0bb554a2ad7392d94dc0287d81edfcb）：通知开关鼠标开启、Space 关闭；点击禁用项不改变状态。 首轮记录（旧快照）：正式 Gallery（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 4164b2bae8b941a520d930fad54b06f6f886fb79667632fbe06ef31d222cf96a）：鼠标开启、Space 关闭时 GtkSwitch.active、state 与模型一致；禁用项保持关闭，不获 Tab 焦点。",
+        "limitations": "正式通知样例没有可切换的拒绝开关；拒绝路径仅有冻结 GTK 测试记录，不列作此样例实测。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "tests/android/controls/controls_probe.nim",
+          "target/verification/native-five-platform/s2/controls/functional-review.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-gallery-ime-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。 历史证据：旧版布尔控件、平台进度条和文本标签夹具（独立报告限定的历史快照）。 Gallery P1 的 ABI9/10 owner 与 SDK34 JVM Views 分段复验：开关状态与受控回调分段验证。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：并非本版 Gallery 组件或书架 APK 的设备验收；不外推其他设备或版本。 待设备验收。旧 P1 APK 仅核静态身份，未在设备复跑；分段结果不能移签到该 APK。"
+      }
+    }
+  },
+  {
+    "id": "tag",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery.tag"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/nim/test_ui_display.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/static-4-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 窄窗。浅深三分类标签可读、无计数或动作；UIA 静态不可聚焦。",
+      "未外推到混合 DPI、高对比或完整辅助技术验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-tag.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式默认入口：开关→下一项：设计、文档、工作区三个标签完整，与数值 Badge 外观不同。",
+        "limitations": "仅样例外观。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "tests/android/controls/controls_probe.nim",
+          "target/verification/native-five-platform/s2/controls/functional-review.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。JVM 标签显示“设计、文档、工作区”，与数值 Badge 分开。 历史证据：旧版布尔控件、平台进度条和文本标签夹具（独立报告限定的历史快照）。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：并非本版 Gallery 组件或书架 APK 的设备验收；不外推其他设备或版本。"
+      }
+    }
+  },
+  {
+    "id": "text-view",
+    "phase": "P8",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_documents.textView"
+    ],
+    "example": [
+      "examples/component_gallery/document_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_document_review.nim",
+      "tests/nim/test_gallery_document_protocol.nim",
+      "tests/nim/test_ui_gallery_p8a.nim",
+      "tests/windows/test_win32_gallery_p8a.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p8；P8a，非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/notification-command-textview-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。只读 RichEdit 中点准确链接只发本地请求、仍原前台；复用精确六字符复制证据。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/docs/text-view-link.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/docs/text-view-source.png",
+          "tests/linux/test_gtk_reading.nim"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent.md",
+        "scope": "P8 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19）：基础→开关→Tag→TextView。受限 Markdown 可选择复制，script 标签按字面显示；点击链接只发出 example.org/docs 的请求，不自动打开。原文可复制 Markdown 标记且无可点链接；拒写与撤销不改只读文档。 历史证据：普通只读段落换行与滚动夹具。",
+        "limitations": "不推及通用浏览器或外部导航。 旧夹具的限制：未验 Gallery TextView 富文本、复制或链接。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "toggle",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery.toggle"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/radio-toggle-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 与实测状态：Space 获准后原生和 UIA 同步由 Off→On，拒绝保持 On；禁用外部 Toggle 拒绝（0x80040200）。",
+      "双主题沿用既有证据。未外推到混合 DPI、高对比、完整 Windows 验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-toggle.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/blocked-routes.jsonl"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-unlocked-independent.md",
+        "scope": "P8 正式 ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19，GTK 4.14.5/X11、默认 900×640：从默认 Button 经基础→开关→Tag→TextView，顺序抵达 toggle（30/31）。“固定到侧栏”点击开启，拒绝时点不掉，允许后可关，Space 可再开；禁用示例不响应。 历史观察（仅对应各自工件）：P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：正式入口仍不可达：开关→下一项到 Tag，再下一项因 TextView 的 document 被拒而留在 Tag，右侧无其他快捷入口。 历史 P2 工件：GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式入口不可达；仅诊断 ELF SHA256 1b96d857092728140a58a6ed75238699d1ac1f13725547d4b0a1fba7e8ddc3d8 以指定初始页实测：GtkToggleButton 在拒绝时保持关闭；接受后点击开启、Space 切换，禁用项不起作用。",
+        "limitations": "仅限上述正式路径、窗口及交互，不外推其他后端或版本。 历史限制：本轮未用诊断起始页替代正式入口。 历史 P2 工件的负证：P2-X11-NAV（正式入口阻塞）：从 Tag 向后被 text-view 的 standard UI role 拒绝，右侧没有快捷入口。 诊断选页不算用户入口通过。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。两个原生 ToggleButton；禁用事实被拒，受控拒绝后纠正，允许后接受按压。 另在 ABI12 owner 抽查系统 Back begin/confirm 返回原分页，不是设备按键或手势。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。"
+      }
+    }
+  },
+  {
+    "id": "tooltip",
+    "phase": "P4",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_actions.tooltip"
+    ],
+    "example": [
+      "examples/component_gallery/action_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_action_protocol.nim",
+      "tests/nim/test_ui_gallery_p4.nim",
+      "tests/windows/test_win32_gallery_p4.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p4；仅共享测试与 Win32 目标检查。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/slider-tooltip-accordion-plus/summary.md。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/resizable-scrollable-tooltip-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。启用触发器的实际悬停／焦点、HelpText、Escape 与屏幕边缘已证，深色窗中的原生浅色提示可读；不声明点击或禁用路径。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-selected-start-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/p5-clean-hover.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/p5-clean-hover-escape.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-selected-start-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent-captures/tooltip-hover-after-escape.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent-captures/tooltip-focus-after-escape.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-unlocked-independent.md",
+        "scope": "P8 正式 ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19，GTK 4.14.5/X11、默认 900×640：从默认 Button 经基础→开关→Tag→TextView，顺序抵达 tooltip（31/31）。焦点在“基础”时仅悬停图标，提示显示且不夺焦。指针不动按 Esc 后消失，至少 0.9 秒不重弹，移出再进入可重显；Tab 聚焦图标时 Esc 也隐藏且焦点保留。 历史观察（仅对应各自工件）：P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：Tag 后的 TextView 缺标准角色，正式入口仍阻塞。 诊断 ELF SHA256 7efa28d8fca56100acb5b3cb12e265d25ec219d94546e859f537d2825408649a（START_DEMO=tooltip）：P4-X11-02 只在诊断入口关闭：焦点保留在顶栏，仅悬停时 Esc 隐藏且至少 0.8 s 不重现，不夺焦；移出再进入可重显。键盘聚焦时 Esc 和离页卸载也通过。 历史观察：GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 ea2b9f57bf83780569fc9164b114196a4408083b6ce1c7a595d670d00814ee81：Tag 后的 TextView 因 document 缺角色被拒，仍在 Tag。 仅诊断 ELF SHA256 44817476a93f3f2d6bd280ae7b6d1d9c84f1df7d8645b5f8c88b84dd71bd7005（START_DEMO=tooltip）：仅悬停或键盘聚焦均可显示；触发器有键盘焦点时 Esc 可隐藏。",
+        "limitations": "仅限上述正式路径、窗口及交互，不外推其他后端或版本。 历史限制：仅诊断启动验证了页内行为，不算正式入口通过。 历史限制：P4-X11-02（诊断实测失败）：仅悬停、未得键盘焦点时 Esc 不隐藏，移开才消失。正式页阻塞，未在正式入口实测此行为。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "input",
+    "phase": "P1",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery.input"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/windows/test_win32_gallery.nim",
+      "tests/nim/test_native_gallery_model.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/input-combo-form-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真键选区替换、Undo、实际 Tab 跳过 Win32/UIA 禁用输入；旧 Value/Text 安全读写与禁用拒绝仍作证。不签实际 IME。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "examples/bookshelf/main.nim",
+          "tests/linux/test_bookshelf_gtk.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/bookshelf-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux/p1-input.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-r1-independent.md",
+        "scope": "R1 正式 Gallery 入口（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 4d243b30831ef3a3e921e7d52cfa36ddc0bb554a2ad7392d94dc0287d81edfcb）：跨页保留“北岸”；追加“设”后 Ctrl+Z 还原为“北岸”。 首轮记录（旧快照）：正式 Gallery（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 4164b2bae8b941a520d930fad54b06f6f886fb79667632fbe06ef31d222cf96a）：跨页保留“北岸”；追加“设”后 Ctrl+Z 恢复，选区可替换为“项”。禁用输入不获焦且值不变。此前书架 GtkEntry 输入“设计”、删字、清空恢复四本，重绘保留焦点。",
+        "limitations": "GTK Unicode 键序不等于 ibus/fcitx 输入法。选区替换的逐步撤销与裸 GtkEntry 一致，不承诺任意替换都一步恢复；书架记录仅覆盖单行筛选。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "tests/android/editors/editors_probe.nim",
+          "target/verification/native-five-platform/s2/editors/functional-review.md",
+          "examples/bookshelf/main.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/bookshelf-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-gallery-ime-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。 历史证据：旧版受控 EditText/InputConnection 夹具（独立报告限定的历史快照）。 书架仅核 APK、签名、ABI，未上机。 Gallery P1 的 ABI9/10 owner 与 SDK34 JVM Views 分段复验：编辑焦点、选区及跨页中文草稿分段验证。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：并非本版 Gallery 组件或书架 APK 的设备验收；不外推其他设备或版本。 待设备验收。旧 P1 APK 仅核静态身份，未在设备复跑；分段结果不能移签到该 APK。"
+      }
+    }
+  },
+  {
+    "id": "textarea",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.textarea"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/nim/test_ui_fields.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/theme-textarea-editor-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真实多行键入与跨 CRLF 选区、Ctrl+Z 恢复、禁用状态；使用原生读回，不能把 UIA ValuePattern 不支持写成通过。未验 IME。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "examples/native_notes/application.nim",
+          "tests/linux/test_gtk_edit_events.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-textarea.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式默认入口：“表单”→首个 P2：标签点击聚焦 GtkTextView，另一文本区禁用。Unicode 键序输入两行，追加 Z 后撤销；切深色保留文字且标签可再次聚焦。 既有材料：Notes 多行编辑与原生事件夹具。",
+        "limitations": "焦点按光标和原生属性判断，边框不明显；未验真实输入法候选窗。 未验 Gallery 选区、长度与输入法。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "examples/native_notes/application.nim",
+          "native/android/src/main/java/dev/leaf/runtime/LeafEditText.kt",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-gallery-ime-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。owner 接受含 emoji 和换行的草稿并核 UTF-16 边界；JVM 多行 EditText 得焦，InputConnection 结束合成后保留文本并发送输入事实，禁用项不敏感。 另在 ABI12 owner 抽查系统 Back begin/confirm 返回原分页，不是设备按键或手势。 历史证据：Notes 多行编辑入口与原生 EditText 模式源码。 另有 Notes 多行编辑/IME 专项：ABI 与 JVM 合成视口分段核过草稿、选区、焦点；Notes APK 的 adjustResize 和两 ABI 的 resize 符号仅作文件证据。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 新切片在 Activity/Looper 分段排除了可恢复 resize 失败后永久停调度的旧反例；不可恢复时仍停止。不能代签任何 Notes APK 或真实 IME。 历史快照的限制：未验 Gallery 多行编辑、系统输入法与选区。 待设备验收。独验快照中 Activity 遇可恢复 resize 失败后停止调度；不把 Notes 或合成输入当作 Gallery 多行页的设备通过。"
+      }
+    }
+  },
+  {
+    "id": "editor",
+    "phase": "P8",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_documents.editor"
+    ],
+    "example": [
+      "examples/component_gallery/document_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_document_protocol.nim",
+      "tests/nim/test_ui_gallery_p8a.nim",
+      "tests/windows/test_win32_gallery_p8a.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p8；P8a，非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/theme-textarea-editor-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真键修改、撤销、重做及受控拒绝均读回，并保持拒绝时 HWND/选区/焦点；未验实际 IME。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/editor/editor-unicode.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/editor-reset/editor-reset.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent.md",
+        "scope": "P8 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19）：表单→Textarea→Editor。允许写入后 Ctrl+Z 恢复；受控拒写和原生只读均保留原文。折叠时复制可见行，展开及显式重置恢复预期内容；查找 RADIUS 仅在忽略 ASCII 大小写时选中 radius，再向前不循环。Shift+方向键选择后剪贴板读回 😀中。",
+        "limitations": "Unicode 来自 X11 十六进制键序，不验真实 IME。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "select",
+    "phase": "P3",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.select"
+    ],
+    "example": [
+      "examples/component_gallery/structured_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_structured_input_search.nim",
+      "tests/nim/test_ui_gallery_p3.nim",
+      "tests/windows/test_win32_gallery_p3.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI 与已测场景。正式 590 px 窄窗真实同域非交互外点关闭回触发；点明确可聚焦目标则保留其焦点。已有独立选择受控、Esc、禁用拒绝及同源标准测试。",
+      "不外推至混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/p3-select-anchored.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+        "scope": "P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：表单→首个 P3。弹层锚在按钮下方，打开聚焦列表；禁用项不可选，Down/Enter 接受“开发”，拒绝时保留 dev，恢复接受后鼠标选中“验收”。名称随值更新，Esc/外点关闭。",
+        "limitations": "限此样例的值、焦点、名称及弹层开关；不等于读屏验证。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "combobox",
+    "phase": "P3",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/structured_input.combobox"
+    ],
+    "example": [
+      "examples/component_gallery/structured_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_structured_input_search.nim",
+      "tests/nim/test_ui_gallery_p3.nim",
+      "tests/windows/test_win32_gallery_p3.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/input-combo-form-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。实际普通键查找、Down／Enter 接受杭州 ID，拒绝北京保已选与草稿，Esc 保同 EDIT 焦点和草稿；未验实际 IME。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/p2-combobox.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-r1-independent.md",
+        "scope": "P3 R1 正式入口定点复验（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 50f93e36a5eb9e0aaf64f14f87722775939bad659314ff3c551c3d95e9c59304）：表单→首个 P3→下一项。空值和有值时下拉箭头均清晰。“杭”加 Enter 选杭州；拒绝鼠标选上海后弹层收起、仍为杭州（hz），立即键入 x 落在查询框。点击弹层外开关后 Space 切换开关；恢复接受可选上海（sh），Esc 关闭后键入 y 仍在查询框。 首版观察：P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：Select→下一项。原生锚定弹层打开时查询框得焦，Esc 可关闭；“杭”筛到杭州，Enter 回填 hz；北京禁用，拒选上海保留杭州，恢复接受后可回填 sh。查询框、按钮和弹层均有原生名称“常用办公地”。",
+        "limitations": "仅限上述正式窗口与路径；不外推真 IME、Wayland 或读屏。首版 ELF 的实测失败保留：P3-X11-01：蓝色下拉按钮初始和选值后均无可见文字或箭头；拒绝鼠标选上海后弹层关闭，焦点回到接受开关而非查询框，继续键入 X 不进输入框。无观察器也复现；过滤和数据回写通过不能抵消这两处缺陷。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "number-input",
+    "phase": "P3",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/structured_input.numberInput"
+    ],
+    "example": [
+      "examples/component_gallery/structured_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_structured_input_numbers.nim",
+      "tests/nim/test_ui_gallery_p3.nim",
+      "tests/windows/test_win32_gallery_p3.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/motion-rating-number-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 与实际状态。实际 99+Enter 显示越界且不接受；Up 从合法接受值 3 步进到 4，结合合法提交与拒绝证据。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/p2-number.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-r1-independent.md",
+        "scope": "P3 R1 正式入口定点复验（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 50f93e36a5eb9e0aaf64f14f87722775939bad659314ff3c551c3d95e9c59304）：从 Combobox 进入本页，初值 3；点击“副本数量”标签后编辑器得焦，Up 到 4；直接点编辑器，Down 回 3。经 DatePicker 离页重进后，再点标签、Up 仍从 3 到 4。 首版观察：P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：Select→下一项×2。直接聚焦时 3→Up:4→Ctrl+End:10→Down:9；关闭接受后 Up 不改 9。15 触发范围提示，7+Enter 正常。",
+        "limitations": "仅限上述正式窗口与路径；不外推真 IME、Wayland 或读屏。首版 ELF 的实测失败保留：P3-X11-02：点击“副本数量”后 Up 不改 3，编辑器未获焦；直接点编辑器后 Up 才到 4。原生标签 mnemonic target 为 NULL，未查到编辑器的直接 LABEL。无观察器复现，不外推实际读屏。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "date-picker",
+    "phase": "P3",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/temporal_input.datePicker"
+    ],
+    "example": [
+      "examples/component_gallery/structured_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_structured_input_temporal.nim",
+      "tests/nim/test_ui_gallery_p3.nim",
+      "tests/windows/test_win32_gallery_p3.nim",
+      "tests/nim/test_structured_input_review.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/temporal-3-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真实拒绝选择保留日期（弹层关闭独立于选值），Esc 隐藏并原生回触发器，不改变已选日期。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/p3-date-anchored.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+        "scope": "P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：Select→下一项×3。内嵌日历在触发器下方独立非模态弹层内得焦，月份可往返；Right 跳过禁用的 23，Enter 接受 24，拒选 25 时保留 24。Esc 关闭后焦点归还，外点可关闭；直接输入 23 拒绝、25 接受。",
+        "limitations": "限 DatePicker 及其内嵌日历，不能替代高级分类的独立 Calendar 页。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "time-field",
+    "phase": "P3",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/temporal_input.timeField"
+    ],
+    "example": [
+      "examples/component_gallery/structured_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_structured_input_temporal.nim",
+      "tests/nim/test_ui_gallery_p3.nim",
+      "tests/windows/test_win32_gallery_p3.nim",
+      "tests/nim/test_structured_input_review.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/temporal-3-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。实际输入 25:99 后提示格式错误、草稿保留；Up 从合法 09:30 步进到 09:45，旧真实只读与 UIA 拒写证据有效。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/p2-time.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+        "scope": "P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：Select→下一项×4。09:30 按 Up 到 09:45、Ctrl+Home 到 00:00，预设 14:30；只读时编辑与 Up 不改值，禁用时 GTK insensitive。",
+        "limitations": "限此时间字段的步进、预设和状态。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "otp-input",
+    "phase": "P3",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/format_input.otpInput"
+    ],
+    "example": [
+      "examples/component_gallery/structured_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_structured_input_formats.nim",
+      "tests/nim/test_ui_gallery_p3.nim",
+      "tests/windows/test_win32_gallery_p3.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/otp-color-calendar-final/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。全选初值27，前导零不丢、删除与重填的完成通知分别核实，受控拒绝保原值与通知计数。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/p2-otp.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+        "scope": "P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：Select→下一项×5。合成输入六位只计一次完成并标“未验证”；字母被拒，六位保留；拒绝 Backspace 后值与次数不变。",
+        "limitations": "仅本地样例，不验证真实验证码或真实输入法。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "speech",
+    "phase": "P8",
+    "nativeStatus": "blocked",
+    "api": [
+      "leaf/ui/gallery_speech.speech",
+      "leaf/gallery_speech_protocol.SpeechConfig"
+    ],
+    "example": [
+      "examples/component_gallery/speech_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_speech_protocol.nim",
+      "tests/nim/test_ui_gallery_p8d.nim",
+      "tests/windows/test_win32_gallery_p8d.nim",
+      "tests/windows/manual/speech_live_opt_in.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p8；P8d，非真窗验收。"
+    ],
+    "limitations": [
+      "只接显式审核的 Windows Desktop SAPI 英语（美国）/简体中文本地引擎。默认无配置、无麦克风许可、不采集，不安装或回退。",
+      "实际引擎及语言资源离线性须部署前核验；未编译原生 C、链接或执行，麦克风/权限/设备/结果/COM 现场待单独授权。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "blocked",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/speech/commits.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/speech/retained-otp-tree.json"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent.md",
+        "scope": "P8 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19）：表单→OTP→下一项，正式 ELF 明确拒绝：backend does not support Desktop SAPI Speech；已接受树和窗口均保留 OTP，没有替代页。",
+        "limitations": "GTK 语音未实现／阻塞。正确拒绝不等于录音、识别或播报通过；未查询或打开音频设备、未联网。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "color-picker",
+    "phase": "P3",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/format_input.colorPicker"
+    ],
+    "example": [
+      "examples/component_gallery/structured_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_structured_input_formats.nim",
+      "tests/nim/test_ui_gallery_p3.nim",
+      "tests/windows/test_win32_gallery_p3.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/otp-color-calendar-final/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。Win32/UIA 轨道、草稿与预览一致；应用才更改接受值，取消恢复已应用颜色；旧非法输入未应用。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/p2-color.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+        "scope": "P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：顶栏表单→第二行“表单”→上一项。滚至操作区可见四个 GtkScale 和透明度预览；应用 #12345680、无效提示、取消还原均正常。Left 将 alpha 从 128 调到 127，拒绝时只变草稿与预览，允许后可应用 7F。",
+        "limitations": "限此样例的 RGBA 草稿、预览和提交。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "form",
+    "phase": "P1",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "examples/component_gallery/view.nim:galleryView; model.nim:submitDraft/cancelDraft"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/windows/test_win32_gallery.nim",
+      "tests/nim/test_native_gallery_model.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/input-combo-form-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真实提交后改稿，取消恢复同一 EDIT 的保存值并无错误；仅内存，不声明磁盘或实际 IME。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux/p1-form.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-r1-independent.md",
+        "scope": "R1 正式 Gallery 入口（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 4d243b30831ef3a3e921e7d52cfa36ddc0bb554a2ad7392d94dc0287d81edfcb）：空名称被拒；输入“北岸”后 Enter 保存。从表单鼠标返回“基础”进入可操作的 Accordion（P1-X11-01）。 首轮记录（旧快照）：正式 Gallery（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 4164b2bae8b941a520d930fad54b06f6f886fb79667632fbe06ef31d222cf96a）：空名称回车报错；输入“北岸”后回车保存并清错；纯空格提交被拒且旧记录保留，取消恢复“北岸”。",
+        "limitations": "仅进程内保存。 首轮结论（不适用于 R1）：仅进程内保存；离开此页返回“基础”的共用导航失败（P1-X11-01）。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-gallery-ime-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。 历史证据：Gallery P1 的 ABI9/10 owner 与 SDK34 JVM Views 分段复验：提交校验、取消 reset；不从 Submit 按钮抢回焦点。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：待设备验收。旧 P1 APK 仅核静态身份，未在设备复跑；分段结果不能移签到该 APK。"
+      }
+    }
+  },
+  {
+    "id": "description-list",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery.descriptionList"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-select-focus/independent/image-description-switch-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 与已实测场景。590 px 的三组键值和长中文完整可读，外部静态文本与画面相符，沿用深色原件。",
+      "不外推混合 DPI、高对比、任意图像或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-description-list.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式默认入口：“布局”首项：在 360×520 下中文长句完整换行、字段仍可辨，恢复默认大小后可继续切页。",
+        "limitations": "只验默认和该窄窗。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。JVM View 显示“文件／更新记录／来源”和长中文值；未验设备窄窗换行或辅助技术阅读。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。"
+      }
+    }
+  },
+  {
+    "id": "group-box",
+    "phase": "P2",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery.groupBox"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/nim/test_ui_gallery_p2.nim",
+      "tests/windows/test_win32_gallery_p2.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-controlled-state/independent/label-group-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI 和实测场景。正式 590 px 窄窗外部读名为「预览偏好」，原生为 BS_GROUPBOX；Tab/Shift+Tab 验证跳过禁用项。",
+      "双主题沿用已证范围；不外推至混合 DPI、高对比或完整验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux/p2-group-box.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/p2-native-images-and-lifecycle.log"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p2-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 6cda97cf141b9e95378a9af6a391d736c7b752e14b9f80d552e0be8bb4bb6a65。正式默认入口：“布局”→下一项：GROUP 名“预览偏好”与可见标题一致，勾选、Space 取消、禁用拒绝正确，浅深主题末行完整。",
+        "limitations": "正式样例标题固定；动态改名仅见冻结测试。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。“预览偏好”组绑定两个 CheckBox：“显示组件边界”启用，“策略限制”禁用；未验设备读屏分组。 另在 ABI12 owner 抽查系统 Back begin/confirm 返回原分页，不是设备按键或手势。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。"
+      }
+    }
+  },
+  {
+    "id": "root",
+    "phase": "P1",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf.componentApplication; leaf/ui.theme"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/windows/test_win32_gallery.nim",
+      "tests/nim/test_ui_gallery_theme.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/dock-grid-root-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。实际 Space 切浅深，同 Host、标题、代表子 HWND 及原生父链不变，焦点留触发器。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "examples/bookshelf/main.nim",
+          "tests/linux/test_bookshelf_gtk.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux/p1-root-dark.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-r1-independent.md",
+        "scope": "R1 正式 Gallery 入口（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 4d243b30831ef3a3e921e7d52cfa36ddc0bb554a2ad7392d94dc0287d81edfcb）：根容器从浅色切到深色；从布局用键盘或鼠标返回“基础”，同一窗口可操作 Accordion 并能切入 Checkbox。P1-X11-01 在 R1 关闭。 首轮记录（旧快照）：正式 Gallery（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 4164b2bae8b941a520d930fad54b06f6f886fb79667632fbe06ef31d222cf96a）：布局页的 gallery-root 浅转深，根表面与卡片一同换色且 X 窗口 ID 不变。 先前相关材料：书架应用根容器启停；非 Gallery 示例。",
+        "limitations": "返回 Accordion 仅验证导航目的页可操作，不是 P5 验收，也不证明覆盖层或通用焦点管理。 首轮结论（不适用于 R1）：根容器自身限定通过；Linux P1 整体不通过：P1-X11-01，从表单或布局无法返回“基础”分类，影响连续访问。此项不证明覆盖层或焦点管理。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "tests/android/views/views_probe.nim",
+          "target/verification/native-five-platform/s2/views/functional-review.md",
+          "examples/bookshelf/main.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/bookshelf-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-gallery-ime-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。 历史证据：旧版基础行列、文本及按钮夹具（独立报告限定的历史快照）。 书架仅核 APK、签名、ABI，未上机。 Gallery P1 的 ABI9/10 owner 与 SDK34 JVM Views 分段复验：同一 owner 可经上一项/下一项抵达 Root。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：并非本版 Gallery 组件或书架 APK 的设备验收；不外推其他设备或版本。 待设备验收。旧 P1 APK 仅核静态身份，未在设备复跑；分段结果不能移签到该 APK。"
+      }
+    }
+  },
+  {
+    "id": "theme",
+    "phase": "P1",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/native_theme.galleryLight/galleryDark; leaf/ui.theme"
+    ],
+    "example": [
+      "examples/component_gallery/main.nim",
+      "examples/component_gallery/view.nim"
+    ],
+    "tests": [
+      "tests/windows/test_win32_gallery.nim",
+      "tests/nim/test_ui_gallery_theme.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/theme-textarea-editor-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真实浅深切换保原 RichEdit HWND、公示草稿与精确选区，符合不重建合同。UIA Invoke 后焦点移到主题按钮，不签该路径焦点保持。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "tests/linux/test_gtk_theme.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/notes-gtk-gates.log",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux/p1-theme-light.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p1-linux-r1-independent.md",
+        "scope": "R1 正式 Gallery 入口（Linux x86_64，GTK 4.14.5/X11，默认 900×640；ELF SHA256 4d243b30831ef3a3e921e7d52cfa36ddc0bb554a2ad7392d94dc0287d81edfcb）：进入 Theme 时继承深色，经 Tab 将焦点移到样例按钮，Space 切回浅色，背景与卡片同步变化，窗口不变。 首轮记录（旧快照）：正式 Gallery（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 4164b2bae8b941a520d930fad54b06f6f886fb79667632fbe06ef31d222cf96a）：主题页继承深色，Tab 聚焦后 Space 切回浅色；全局及样例按钮反向切换时，文字、按钮状态、背景与同一窗口一致。 先前相关材料：GTK 主题夹具；早期书架报告的 --dark 缺陷不能直接作为当前失败。",
+        "limitations": "未验草稿、选区保持或其他显示后端。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-gallery-ime-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/gallery-catalog-p2.apk",
+          "agent-artifacts/leaf/2026-12-03-three-platform/android-catalog-p2/independent.md"
+        ],
+        "scope": "正式目录 APK SHA256 52406e05bafaff60a4a65693c3ced8ed3defa8c993aeccc7f3eb41a2332307f9 静态已核。ABI11/12 冻结 owner 均可从目录打开本页，页内返回恢复原分类和原分页；JVM 用对应帧绑定真实 View。 历史证据：Gallery P1 的 ABI9/10 owner 与 SDK34 JVM Views 分段复验：切主题及回放保留编辑焦点。",
+        "limitations": "待设备验收。owner 与 JVM 之间的 JNI 为替身，不是设备端到端运行。 历史快照的限制：待设备验收。旧 P1 APK 仅核静态身份，未在设备复跑；分段结果不能移签到该 APK。"
+      }
+    }
+  },
+  {
+    "id": "dialog",
+    "phase": "P4",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.dialog"
+    ],
+    "example": [
+      "examples/component_gallery/action_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_action_protocol.nim",
+      "tests/nim/test_ui_gallery_p4.nim",
+      "tests/windows/test_win32_gallery_p4.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p4；仅共享测试与 Win32 目标检查。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-controlled-state/independent/dialog-popover-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI 和正式 590 px 窄窗：拒绝 Esc 不关闭、底层 Host 禁用、Tab 留在模态内；接受 Esc 后关闭并原生回焦触发器。",
+      "不外推至混合 DPI、高对比或 Windows 全量通过。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent-captures/dialog.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 ea2b9f57bf83780569fc9164b114196a4408083b6ce1c7a595d670d00814ee81：布局→主题→下一项。单层 transient modal 居中，Tab/Shift+Tab 在取消与确认之间循环，遮罩挡住背景导航。模型拒绝时 Esc、系统关闭、遮罩和取消均不关闭；只有显式确认归档。允许关闭后 Esc、遮罩、系统关闭均还焦打开按钮。",
+        "limitations": "仅单层 Dialog；AlertDialog 的安全行为来自另一夹具，不是正式页。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "notification",
+    "phase": "P4",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_actions.notifications"
+    ],
+    "example": [
+      "examples/component_gallery/action_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_action_protocol.nim",
+      "tests/nim/test_ui_gallery_p4.nim",
+      "tests/windows/test_win32_gallery_p4.nim",
+      "tests/nim/test_gallery_action_review.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p4；仅共享测试与 Win32 目标检查。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/notification-command-textview-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真实拒绝关闭保卡片，定时逾期原生对象退役；Close 持焦回触发，明确继续操作的焦点不被夺。现场不单独证明 KillTimer。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/p5-clean-notify-light.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/p5-clean-notify-dark.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent-captures/notification-light.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent-captures/notification-dark.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+        "scope": "P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：布局→主题→下一项×2。P4-X11-01 在本正式版本关闭：浅深主题均完整显示标题下缘，背景仍可操作。计时 6001 / 5999 ms，接受时消失、拒绝仅请求一次；手动拒绝及接受正常，离页返回无旧条目或迟到事件。 历史观察：GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 ea2b9f57bf83780569fc9164b114196a4408083b6ce1c7a595d670d00814ee81：布局→主题→下一项×2。背景可操作；定时关闭请求在 6000 / 6002 ms 发出，接受后消失，拒绝后保留且不重复请求；手动关闭可拒绝或接受。到期前离页再返回无旧条目，跨过到期点也无旧关闭事件。",
+        "limitations": "仅限此冻结版本的正式 X11 路径及上述行为。 历史限制：P4-X11-01：默认窗内浅色及深色主题均裁掉通知标题下部，无观察器也复现；计时与关闭通过不抵消显示缺陷。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "popover",
+    "phase": "P4",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.popover"
+    ],
+    "example": [
+      "examples/component_gallery/action_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_action_protocol.nim",
+      "tests/nim/test_ui_gallery_p4.nim",
+      "tests/windows/test_win32_gallery_p4.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p4；仅共享测试与 Win32 目标检查。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-narrow-popover/independent/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI 和正式 590 px 窄窗：背景接受关闭回归触发器，拒绝保持面板且不抢焦点；实际点击可聚焦控件后保留该目标。已有 Esc 与标准 Win32 Popover 定点回归。",
+      "未外推至混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent-captures/popover.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent.md",
+        "scope": "GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 ea2b9f57bf83780569fc9164b114196a4408083b6ce1c7a595d670d00814ee81：布局→主题→下一项×3。非模态浮层锚在“视图选项”下方，勾选网格即时更新宿主。拒绝时完成、Esc、外点均保留浮层；允许时三者均可关闭，Esc 还焦触发器，重开仍已勾选。",
+        "limitations": "仅此锚点、窗口和 X11 环境。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "resizable",
+    "phase": "P5",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_navigation.resizable"
+    ],
+    "example": [
+      "examples/component_gallery/navigation_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_navigation_protocol.nim",
+      "tests/nim/test_ui_gallery_p5.nim",
+      "tests/windows/test_win32_gallery_p5.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p5；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/resizable-scrollable-tooltip-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真实鼠标捕获后 Esc 取消并释放，焦点留在柄且未提交比例；本轮未证瞬时预览几何位移。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+        "scope": "P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：布局→主题→下一项×4。End 设为 75%，拒绝 Home 后仍为 75%；拖动中 Esc 取消，再次完整拖放后模型和分隔条均为 60%。",
+        "limitations": "仅限此冻结版本的正式 X11 路径及上述行为。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "scrollable",
+    "phase": "P5",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_navigation.scrollable"
+    ],
+    "example": [
+      "examples/component_gallery/navigation_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_navigation_protocol.nim",
+      "tests/nim/test_ui_gallery_p5.nim",
+      "tests/windows/test_win32_gallery_p5.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p5；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/resizable-scrollable-tooltip-plus/summary.md。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/scrollable-focus-causal/product/independent/scrollable-final/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px：真实正反 Tab、Down/End/Home、同原生 HWND 的具名 UIA 焦点、系统 ScrollPattern 与真实子树、离页退役通过。",
+      "未注入原生样式写失败；非混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent-captures/scroll-end.png",
+          "examples/bookshelf/main.nim",
+          "tests/linux/test_bookshelf_gtk.nim"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+        "scope": "P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：Resizable→下一项。点击首条静态文本，Down、End 令内层纵向滚动量 0→15→64，末行完整可见；Home 回零，滚轮可再移动，切到 Sheet 后旧内容卸载。 历史观察：书架列表内滚动。",
+        "limitations": "仅限此冻结版本的正式 X11 路径及上述行为。 历史限制：不等于 Gallery 独立滚动区、横向与键盘。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "sheet",
+    "phase": "P4",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui.sheet"
+    ],
+    "example": [
+      "examples/component_gallery/action_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_action_protocol.nim",
+      "tests/nim/test_ui_gallery_p4.nim",
+      "tests/windows/test_win32_gallery_p4.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p4；仅共享测试与 Win32 目标检查。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-narrow-popover/independent/select-sheet-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 窄窗：拒绝关闭时可见且 Host 禁用、Tab 留在抽屉内；应用草稿与正常 Esc 关闭，焦点回原触发器。",
+      "未外推至混合 DPI、高对比或 Windows 全量通过。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/p5-sheet-formal.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-selected-start-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent-captures/sheet-scrolled.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent.md"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+        "scope": "P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：布局→主题→Dialog→Notification→Popover→Resizable→Scrollable→Sheet。右侧单层子模态位于 (540,0)，大小 360×640，初始输入框得焦。拒绝时 Esc、系统关闭与关闭按钮均不收起；应用后关闭并还焦，允许时 Esc 也关闭并还焦。 历史观察：GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 ea2b9f57bf83780569fc9164b114196a4408083b6ce1c7a595d670d00814ee81：Popover 后的 Resizable 因 split-grip 缺角色被拒，仍在 Popover。 仅诊断 ELF SHA256 44817476a93f3f2d6bd280ae7b6d1d9c84f1df7d8645b5f8c88b84dd71bd7005（START_DEMO=sheet）：单层 Sheet 贴右，Entry 初始得焦；Tab 留在子窗，模型拒绝 Esc 和系统关闭。缩到 164 高后滚动可见取消/应用，提交 desktop；恢复允许后 Esc 卸载并还焦。",
+        "limitations": "仅限此冻结版本的正式 X11 路径及上述行为。 历史限制：仅此冻结诊断 ELF 的单层交互通过，不据其他版本推定正式可达。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "sidebar",
+    "phase": "P5",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_navigation.sidebar"
+    ],
+    "example": [
+      "examples/component_gallery/navigation_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_navigation_protocol.nim",
+      "tests/nim/test_ui_gallery_p5.nim",
+      "tests/windows/test_win32_gallery_p5.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p5；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/menu-disabled-sidebar-toolbar-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。折叠销毁原 HWND 并使 UIA 消失，焦点在可见按钮；展开后活动栏目和正文保留且可达。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+        "scope": "P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：Scrollable→Sheet→下一项。鼠标选项切换正文，折叠卸载栏项但保留正文，展开仍保留选中；Tab 进入已选概览，Down 仅移焦，Space 才提交组件选项。",
+        "limitations": "仅限此冻结版本的正式 X11 路径及上述行为。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "status-bar",
+    "phase": "P5",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_navigation.statusBar"
+    ],
+    "example": [
+      "examples/component_gallery/navigation_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_navigation_protocol.nim",
+      "tests/nim/test_ui_gallery_p5.nim",
+      "tests/windows/test_win32_gallery_p5.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p5；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/settings-stepper-status-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。同一原生栏与三槽，具名 UIA 连接状态正确更新，其余不变且可见；不声明实时播报。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+        "scope": "P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：Sidebar→下一项。连接状态、main 和 UTF-8 可辨；点击变离线，Space 恢复连接，分支及编码保持不变。",
+        "limitations": "仅限此冻结版本的正式 X11 路径及上述行为。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "toolbar",
+    "phase": "P5",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_navigation.toolbar"
+    ],
+    "example": [
+      "examples/component_gallery/navigation_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_navigation_protocol.nim",
+      "tests/nim/test_ui_gallery_p5.nim",
+      "tests/windows/test_win32_gallery_p5.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p5；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/menu-disabled-sidebar-toolbar-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真 Tab 到恢复／Space 重置并能 Tab 离开；UIA 与平移／网格模型一致。正式此页无禁用工具，未测试禁用。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent-captures/toolbar-formal.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/toolbar-fixture"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+        "scope": "P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：StatusBar→下一项。正式四项工具栏中鼠标平移、网格、恢复均更新模型；Right 仅移焦，Space 切换模式；Tab/Space 切网格，Tab/Return 恢复选择并关闭网格。",
+        "limitations": "仅限此冻结版本的正式 X11 路径及上述行为。 另测 12 项压力夹具（SHA256 33ae88f4d430c3745dad90705f79717b39f5d94a2f1b5e6ab92ed7e9ff212f58）：245 DIP 四行、1080 DIP 单行，验证滚动、禁用项与重挂；不是正式四项页的布局结果。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "diff",
+    "phase": "P8",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_documents.diff"
+    ],
+    "example": [
+      "examples/component_gallery/document_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_document_protocol.nim",
+      "tests/nim/test_ui_gallery_p8a.nim",
+      "tests/windows/test_win32_gallery_p8a.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p8；P8a，非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/command-diff-chart-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。只读 RichEdit 七行现场可读，原生选择上下文、实际键入被拒；未触剪贴板，不签复制字节。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/docs/diff.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent.md",
+        "scope": "P8 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19）：高级首项。选区经 Ctrl+C 复制出旧行、新行及上下文（半径 10px→6px）；键入和 Ctrl+Z 均不改只读内容。切到未改版本，仅保留上下文。",
+        "limitations": "只验该只读差异样例。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "calendar",
+    "phase": "P3",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/temporal_input.calendar"
+    ],
+    "example": [
+      "examples/component_gallery/structured_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_structured_input_temporal.nim",
+      "tests/nim/test_ui_gallery_p3.nim",
+      "tests/windows/test_win32_gallery_p3.nim",
+      "tests/nim/test_structured_input_review.nim"
+    ],
+    "evidence": [
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/otp-color-calendar-final/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真实 Left/Right 移动原生焦点并跳过禁用23，Enter 接受24；拒绝时仍选24，日期焦点留在21。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p3-linux/blocked-routes.jsonl"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-unlocked-independent.md",
+        "scope": "P8 正式 ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19，GTK 4.14.5/X11、默认 900×640：从默认 Button 经高级首项 Diff→按目录顺序抵达 calendar（2/14）。独立日历 11/22，Right 跳过禁用 23 到 24，Return 接受 11/24；拒绝点 25 时保留 24，允许后写回 25。不是 DatePicker 的内嵌日历。 历史观察（仅对应各自工件）：P3 正式默认入口（Linux x86_64，GTK 4.14.5/X11，900×640；ELF SHA256 66b3fbb48b3d84075beb5693d05cd8b0d6f5db5751c00622b60f6c13af47328f）：尝试从顶栏进入“高级”，窗口留在原页；未找到公开可达的独立 Calendar 页。",
+        "limitations": "仅限上述正式路径、窗口及交互，不外推其他后端或版本。 历史限制：高级首项 Diff 的 document 被 standard UI role 拒绝，分类内快捷入口未出现。DatePicker 的内嵌日历通过不能作为此页证据。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "carousel",
+    "phase": "P8",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_visuals.carousel"
+    ],
+    "example": [
+      "examples/component_gallery/visual_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_visual_protocol.nim",
+      "tests/nim/test_ui_gallery_p8b.nim",
+      "tests/windows/test_win32_gallery_p8b.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p8；P8b，非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/messages-questionnaire-carousel-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。实机自动换页、内部焦点时暂停、解除未立即补发、手动暂停及非循环末项禁用已证；仅涵盖所测暂停条件。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/carousel/carousel-hover.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/carousel/carousel-timed.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent.md",
+        "scope": "P8 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19）：高级→Diff→Calendar→Carousel。拒绝时保留页 1，允许后到页 2；按钮 Right/Home 切页，编辑框 Home 不切页，重返编辑页保留草稿。轮播内焦点或悬停均超过 3.5 秒不翻页，移出后自动 1→2，显式暂停不翻。离页释放旧对象及定时源，下一周期仍在 Command。",
+        "limitations": "仅此样例的计时和离页清理，不是性能测量。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "command",
+    "phase": "P4",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_actions.command"
+    ],
+    "example": [
+      "examples/component_gallery/action_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_action_protocol.nim",
+      "tests/nim/test_ui_gallery_p4.nim",
+      "tests/windows/test_win32_gallery_p4.nim",
+      "tests/nim/test_gallery_action_review.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p4；仅共享测试与 Win32 目标检查。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/notification-command-textview-plus/summary.md。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/command-diff-chart-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真实 Down 到候选后 Enter 只提交一条并回同一 EDIT；旧 Esc 与 EDIT 路径复用，未验实际 IME。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-selected-start-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-unlocked-independent.md",
+        "scope": "P8 正式 ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19，GTK 4.14.5/X11、默认 900×640：从默认 Button 经高级首项 Diff→按目录顺序抵达 command（4/14）。End/Space 插入记录，End/Return 清空；“检”过滤后 Return 执行匹配项，zzzz 无匹配。仅本地样例，不执行外部命令。 历史观察（仅对应各自工件）：GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 ea2b9f57bf83780569fc9164b114196a4408083b6ce1c7a595d670d00814ee81：高级首项 Diff 的 document 缺标准角色，仍在 Button。 仅诊断 ELF SHA256 44817476a93f3f2d6bd280ae7b6d1d9c84f1df7d8645b5f8c88b84dd71bd7005（START_DEMO=command）：End 跳过禁用清空项，Enter 插入；启用后 End/Space 清空。“检”可过滤并执行匹配项，zzzz 显示无匹配。",
+        "limitations": "仅限上述正式路径、窗口及交互，不外推其他后端或版本。 历史限制：诊断交互通过，仅本地命令，不代表正式入口可达。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "chart",
+    "phase": "P8",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_visuals.chart"
+    ],
+    "example": [
+      "examples/component_gallery/visual_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_visual_protocol.nim",
+      "tests/nim/test_ui_gallery_p8b.nim",
+      "tests/windows/test_win32_gallery_p8b.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p8；P8b，非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/command-diff-chart-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。实测同数据、同 Canvas 浅深饼图；真实 End 到代表末项，原生/UIA/可见数值一致。采样上缘裁切，不声明全图同时可见或高对比。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/chart/details.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/chart-tail/details-day7.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent.md",
+        "scope": "P8 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19）：高级经 Command→Chart。浅深主题下核对折线缺值断点、正负分组柱、面积、饼图、蜡烛实体与影线。开关明细实际挂载／移除表行；缺值、负值及首末日开高低收与画面相符。",
+        "limitations": "160 px 图表视口需滚动才能看完整绘图区，不是一屏全图。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "list",
+    "phase": "P6",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_data.list"
+    ],
+    "example": [
+      "examples/component_gallery/data_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_data_protocol.nim",
+      "tests/nim/test_ui_gallery_p6.nim",
+      "tests/windows/test_win32_gallery_p6.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p6；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-controlled-state/independent/summary.md（新冻结 c6c93145…）。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/list-virtual-collapsible-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。stock ListView 实键接受、受控拒绝时 Native/UIA/模型一致，空态0行；外部同步 Select 的 0x80131509 限制不变，#44 不是此控件。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/gallery-selected-start-x86_64",
+          "examples/bookshelf/main.nim",
+          "tests/linux/test_bookshelf_gtk.nim"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-unlocked-independent.md",
+        "scope": "P8 正式 ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19，GTK 4.14.5/X11、默认 900×640：从默认 Button 经高级首项 Diff→按目录顺序抵达 list（6/14）。选中 draft-2，拒绝改选和 Enter 后原生选区、模型均保留。允许后 Down 越过禁用 3 到 4，End/Return 激活 42，Home 回 1。空、单条、长列表可切换，离页卸载行。 历史观察（仅对应各自工件）：P6 正式 Gallery（GTK 4.14.5/X11，默认 900×640；ELF SHA256 0be717d1892ec57edf233dcb474d0e474b2126722056879fd7ab9e5f36337c35）阻塞：高级首项 Diff 的 document 缺标准 UI role，仍在 Button，未到本页。 仅诊断 ELF SHA256 07ebc9877e6a0271dd499ac786bb605167e5de5dbd98aacd4326a6c47a1d0d88（START_DEMO=list）：点击选中 draft-2，拒绝点击及 Enter 后模型和原生选区保持一致。恢复接受后 Down 越过禁用第 3 条，End、Enter 选中并激活第 42 条，Home 回首条；切换空、单条、长列表后仍可到 42，离页卸载原生行。 历史书架范围：书架等高列表展示与过滤。",
+        "limitations": "仅限上述正式路径、窗口及交互，不外推其他后端或版本。 历史限制：仅验证诊断直达后的交互，未证明冻结正式入口可达。 书架旧证据的限制：不是 gallery_data.list 的选择、激活与受控拒绝。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "examples/bookshelf/main.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/bookshelf-independent.md"
+        ],
+        "scope": "书架有列表及 APK 工件。",
+        "limitations": "未在设备上验证，书架筛选也不等于 Gallery 选择列表。"
+      }
+    }
+  },
+  {
+    "id": "menu",
+    "phase": "P4",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_actions.menu"
+    ],
+    "example": [
+      "examples/component_gallery/action_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_action_protocol.nim",
+      "tests/nim/test_ui_gallery_p4.nim",
+      "tests/windows/test_win32_gallery_p4.nim",
+      "tests/nim/test_gallery_action_review.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p4；仅共享测试与 Win32 目标检查。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/menu-dropdown-tabs-plus/summary.md。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/menu-disabled-sidebar-toolbar-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。禁用项可获原生高亮但 Enter 不调用，保计数并回触发；旧实际 Esc 与启用选择证据有效。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p4-linux/gallery-selected-start-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-unlocked-independent.md",
+        "scope": "P8 正式 ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19，GTK 4.14.5/X11、默认 900×640：从默认 Button 经高级首项 Diff→按目录顺序抵达 menu（7/14）。“远端操作”不敏感，点击不改最近操作，Esc 收起；重开点“标记已读”后为 read · 1 次，菜单关闭。 历史观察（仅对应各自工件）：GTK 4.14.5/X11，默认 900×640；正式 ELF SHA256 ea2b9f57bf83780569fc9164b114196a4408083b6ce1c7a595d670d00814ee81：高级首项 Diff 的 document 缺标准角色，仍在 Button。 仅诊断 ELF SHA256 44817476a93f3f2d6bd280ae7b6d1d9c84f1df7d8645b5f8c88b84dd71bd7005（START_DEMO=menu）：禁用的远端操作不改计数；Esc 收起，重开选择“标记已读”得到 read/1 并关闭。",
+        "limitations": "仅限上述正式路径、窗口及交互，不外推其他后端或版本。 历史限制：诊断菜单交互通过，不代表正式入口可达。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "settings",
+    "phase": "P5",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_navigation.settings"
+    ],
+    "example": [
+      "examples/component_gallery/navigation_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_navigation_protocol.nim",
+      "tests/nim/test_ui_gallery_p5.nim",
+      "tests/windows/test_win32_gallery_p5.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p5；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/settings-stepper-status-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真实草稿应用、取消恢复、重置默认而不改已应用内存状态；非 IME，未声明磁盘持久化。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-selected-start-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-unlocked-independent.md",
+        "scope": "P8 正式 ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19，GTK 4.14.5/X11、默认 900×640：从默认 Button 经高级首项 Diff→按目录顺序抵达 settings（8/14）。非法密度提示错误，取消恢复标准；输入“紧凑”后可应用，关闭提醒并应用，恢复默认后密度标准且提醒开启。仅内存状态。 历史观察（仅对应各自工件）：P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：高级首项 Diff 缺标准角色，留在 Button。 诊断 ELF SHA256 7efa28d8fca56100acb5b3cb12e265d25ec219d94546e859f537d2825408649a（START_DEMO=settings）：非法密度报错，取消恢复标准；输入“紧凑”可应用。切换通知组、关闭提醒并应用，恢复默认后为标准且提醒开启；只验内存状态。",
+        "limitations": "仅限上述正式路径、窗口及交互，不外推其他后端或版本。 历史限制：仅诊断启动验证了页内行为，不算正式入口通过。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "data-table",
+    "phase": "P6",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_data.dataTable",
+      "leaf/ui/gallery_data.TableSortChange"
+    ],
+    "example": [
+      "examples/component_gallery/data_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_table_sort.nim",
+      "tests/nim/test_gallery_data_protocol.nim",
+      "tests/nim/test_ui_gallery_p6.nim",
+      "tests/windows/test_win32_gallery_p6.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p6；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/final-controlled-state/independent/summary.md（新冻结 c6c93145…）。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI 的正式 Gallery：表头与键盘按钮排序取得相同结果，跨页选择、三态及拒绝行为已实证。",
+      "未外推至混合 DPI、高对比或完整辅助技术覆盖；不等于 Windows 全量通过。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/gallery-selected-start-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-unlocked-independent.md",
+        "scope": "P8 正式 ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19，GTK 4.14.5/X11、默认 900×640：从默认 Button 经高级首项 Diff→按目录顺序抵达 data-table（9/14）。点 KB 列头数值升序 3、4、18；拒绝排序和勾选均不漂移，禁用行不可勾。Tab/Space 得降序 105、42、42，Enter 回升序。第二页全选令跨页计数 1→4，回首页保留原勾选；过滤后 1/1、计数 2，离页卸载。 历史观察（仅对应各自工件）：P6 正式 Gallery（GTK 4.14.5/X11，默认 900×640；ELF SHA256 0be717d1892ec57edf233dcb474d0e474b2126722056879fd7ab9e5f36337c35）阻塞：高级首项 Diff 的 document 缺标准 UI role，仍在 Button，未到本页。 仅诊断 ELF SHA256 07ebc9877e6a0271dd499ac786bb605167e5de5dbd98aacd4326a6c47a1d0d88（START_DEMO=data-table）：点击 KB 列头按数值升序 3、4、18；拒绝排序与勾选保留原状，禁用行不能勾。键盘 Space 降序为 105、42、42，Enter 恢复升序。第二页全选令跨页计数 1→4，首页原勾选仍在；过滤后钳至 1/1，计数变 2，离页清除表格行。",
+        "limitations": "仅限上述正式路径、窗口及交互，不外推其他后端或版本。 历史限制：仅验证诊断直达后的交互，未证明冻结正式入口可达。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "dock",
+    "phase": "P8",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_workspace.dock",
+      "leaf/ui/gallery_workspace.encodeWorkspace",
+      "leaf/ui/gallery_workspace.decodeWorkspace"
+    ],
+    "example": [
+      "examples/component_gallery/workspace_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_workspace_protocol.nim",
+      "tests/nim/test_ui_gallery_p8c.nim",
+      "tests/windows/test_win32_gallery_p8c.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p8；P8c，非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/dock-grid-root-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。分隔真实键盘请求拒绝时几何、草稿、选区和 HWND 不变，内存往返保几何；隐藏编辑器时焦点到可见标签。不声明序列化字节或跨 owner。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/workspace/dock.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/rollback-fixture/bad-preserved.png"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent.md",
+        "scope": "P8 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19）：高级经 DataTable→Dock。拒绝切换时保留记录页，允许后隐藏编辑框，返回恢复含 -P8-kept 的草稿。鼠拖分隔、Left 微调、Esc 取消及锁定均实测，内存往返原样。",
+        "limitations": "坏候选回滚仅在额外 520×360 X11 夹具 p8-work-driver（SHA256 afa0c8635508ef06c16d944670dee15df05d48552bf059e25198a869dd2f1882）验证：缺 body 被拒、原 GtkEntry 身份和文字不变，下一合法 Grid 可进入。正式页没有坏候选入口。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "grid-layout",
+    "phase": "P8",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_workspace.gridLayout",
+      "leaf/ui/gallery_workspace.encodeWorkspace",
+      "leaf/ui/gallery_workspace.decodeWorkspace"
+    ],
+    "example": [
+      "examples/component_gallery/workspace_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_workspace_protocol.nim",
+      "tests/nim/test_ui_gallery_p8c.nim",
+      "tests/windows/test_win32_gallery_p8c.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p8；P8c，非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/dock-grid-root-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。键盘移到真实空槽且子编辑 HWND 不变、拒绝请求保留几何；不是面板互换。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/workspace/grid.png",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent-evidence/workspace/commits.jsonl"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-independent.md",
+        "scope": "P8 正式默认入口（GTK 4.14.5/X11，900×640；ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19）：Dock→下一项，草稿保留。拒绝 Down 不移动，允许后进入空格；Right 碰撞不移动也不发提案。鼠拖移回，键盘跨度变更获接受，锁定后句柄无效，内存往返原样。回 Dock 时跨度控件已卸载，草稿仍在。",
+        "limitations": "只验此内存样例，不签磁盘持久化。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "tabs",
+    "phase": "P5",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_navigation.tabs"
+    ],
+    "example": [
+      "examples/component_gallery/navigation_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_navigation_protocol.nim",
+      "tests/nim/test_ui_gallery_p5.nim",
+      "tests/windows/test_win32_gallery_p5.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p5；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/calendar-key-causal/independent/menu-dropdown-tabs-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。原生候选和已选分离，End 跳过禁用项，Space 接受、受控拒绝 Enter 保持原模型、面板和原生焦点。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p5-linux/gallery-selected-start-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-unlocked-independent.md",
+        "scope": "P8 正式 ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19，GTK 4.14.5/X11、默认 900×640：从默认 Button 经高级首项 Diff→按目录顺序抵达 tabs（12/14）。End 仅移焦到改动；拒绝点击不换页，接受后换面板并卸载编辑器。Home/Return 回概览仍有草稿，禁用说明不切页，离页无旧编辑器。 历史观察（仅对应各自工件）：P5 正式 ELF SHA256 101039f85e0438d612b93dc3fc7560f2aca19b278858491651d1dad9dd5bd7c6，GTK 4.14.5/X11，默认 900×640：高级首项 Diff 缺标准角色，留在 Button。 诊断 ELF SHA256 7efa28d8fca56100acb5b3cb12e265d25ec219d94546e859f537d2825408649a（START_DEMO=tabs）：End 仅移焦；拒绝点击不换面板，允许切换后旧编辑器卸载。Home/Return 回概览草稿仍在；禁用说明不切页，离页卸载旧面板。",
+        "limitations": "仅限上述正式路径、窗口及交互，不外推其他后端或版本。 历史限制：仅诊断启动验证了页内行为，不算正式入口通过。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "tree",
+    "phase": "P6",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_data.tree"
+    ],
+    "example": [
+      "examples/component_gallery/data_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_data_protocol.nim",
+      "tests/nim/test_ui_gallery_p6.nim",
+      "tests/windows/test_win32_gallery_p6.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p6；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/field-six/review/routes.tsv、gap-recheck.md；g4 正式 P6 套件。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、实际测试窗口与动作；双主题核实原生非零几何、项目及加载失败后可重试；补用 P6 键盘和受控回归。未覆盖完整读屏。",
+      "未外推到混合 DPI 或高对比。不等于 Windows 全量通过。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/gallery-selected-start-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-unlocked-independent.md",
+        "scope": "P8 正式 ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19，GTK 4.14.5/X11、默认 900×640：从默认 Button 经高级首项 Diff→按目录顺序抵达 tree（13/14）。拒绝选 README 或 Right 展开时选择不变、没有新子项；允许后 Right 加载，模拟失败再 Right 重试，本地成功显示 main.nim，可选 example-main。Left 收起、Right 恢复，离页卸载。不是网络 I/O。 历史观察（仅对应各自工件）：P6 正式 Gallery（GTK 4.14.5/X11，默认 900×640；ELF SHA256 0be717d1892ec57edf233dcb474d0e474b2126722056879fd7ab9e5f36337c35）阻塞：高级首项 Diff 的 document 缺标准 UI role，仍在 Button，未到本页。 仅诊断 ELF SHA256 07ebc9877e6a0271dd499ac786bb605167e5de5dbd98aacd4326a6c47a1d0d88（START_DEMO=tree）：拒绝选择或 Right 展开时保留 examples，无子项。允许后 Right 进入加载、模拟失败；再按 Right 重试，本地加载成功，可选 main.nim（example-main）。Left 收起、Right 恢复，离页清除原生行；不是网络加载验证。",
+        "limitations": "仅限上述正式路径、窗口及交互，不外推其他后端或版本。 历史限制：仅验证诊断直达后的交互，未证明冻结正式入口可达。"
+      },
+      "android": "no-implementation-evidence"
+    }
+  },
+  {
+    "id": "virtual-list",
+    "phase": "P6",
+    "nativeStatus": "passed-scoped",
+    "api": [
+      "leaf/ui/gallery_data.virtualRows"
+    ],
+    "example": [
+      "examples/component_gallery/data_examples.nim",
+      "examples/component_gallery/main.nim"
+    ],
+    "tests": [
+      "tests/nim/test_gallery_data_protocol.nim",
+      "tests/nim/test_ui_gallery_p6.nim",
+      "tests/windows/test_win32_gallery_p6.nim"
+    ],
+    "evidence": [
+      "本地证据索引：agent-artifacts/leaf/2026-11-22-component-gallery/native-p6；非真窗验收。",
+      "Windows 独立原件：agent-artifacts/leaf/2026-11-22-component-gallery/windows-final/command-enter-causal/independent/list-virtual-collapsible-plus/summary.md。"
+    ],
+    "limitations": [
+      "限定 Windows 11 x64、96 DPI、正式 590 px 和实测场景。真首尾、末项稳定 ID、有限原生行及跟踪 HWND 退役；复用旧布局时延样本，不外推首帧、无泄漏或 #44 资源门通过。",
+      "不外推混合 DPI、高对比或整体验收。"
+    ],
+    "platforms": {
+      "windows": "legacy",
+      "linux": {
+        "status": "passed-scoped",
+        "evidence": [
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/bookshelf-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux/virtual-before/gallery-x86_64",
+          "examples/bookshelf/main.nim",
+          "tests/linux/test_bookshelf_gtk.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux-independent.md",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/gallery-x86_64",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/blocked-routes.jsonl",
+          "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p6-linux/gallery-selected-start-x86_64"
+        ],
+        "observation": "agent-artifacts/leaf/2026-12-03-three-platform/gallery-p8-linux-unlocked-independent.md",
+        "scope": "P8 正式 ELF SHA256 24d770b77e6aca959c9a77ccaf0e8c7d4350277c410fcc6b657bb201fb7b4c19，GTK 4.14.5/X11、默认 900×640：从默认 Button 经高级首项 Diff→按目录顺序抵达 virtual-list（14/14）。10,000 个唯一 ID，两版跳尾时 offset 339780、视口高 220、末行 y=186。P8 同版修前对照 ELF SHA256 593ae7d5b3c50d144ffc70da91eab981057caf3d18dff4533b795fe7fa339533（不是 P6）：点击后模型选中 record-10000，但焦点落在 9992，offset 339694，末行 y=272 移出视口，映射 11 行。正式修后同样选中 record-10000，实际焦点为 10000，offset 保持 339780、y=186 可见，映射 9 行。两版显式跳首均归零，拒选第 2 条均保留模型 10000；修前焦点为第 1 条，修后在所点第 2 条（y=34）。两版返回 Tree 后均无虚拟行，原 GtkScrolledWindow 在窗口仍开着时已销毁。 历史观察（仅对应各自工件）：书架 58 px 等高行，筛选 4→2→4；缩至 360×210 后滚至末项。 以上限定通过仅属书架。P6 正式 Gallery（GTK 4.14.5/X11，默认 900×640；ELF SHA256 0be717d1892ec57edf233dcb474d0e474b2126722056879fd7ab9e5f36337c35）阻塞：高级首项 Diff 的 document 缺标准 UI role，仍在 Button，未到本页。 仅诊断 ELF SHA256 07ebc9877e6a0271dd499ac786bb605167e5de5dbd98aacd4326a6c47a1d0d88（START_DEMO=virtual-list）：10,000 个唯一 ID，实挂 9–11 行（初始 9、滚后 11、跳尾 9、回头 9，离页降至 0）。实滚后点击第 8 条选中 record-8，跳尾可见并点中 record-10000。回头后拒选第 2 条保留末项 ID，允许后可选第 2 条；Tab、Space 可选首行。",
+        "limitations": "仅限上述正式路径、窗口及交互，不外推其他后端或版本。 历史限制：书架原验收范围：不含 Gallery 跳转、万行、非等高测量、冷态资源预算或泄漏验收。 P6 诊断中有一次点选末项后视口提前数行，选中 ID 正确；不签选中后保持滚动位置，亦不签正式 Gallery 导航。"
+      },
+      "android": {
+        "status": "unverified",
+        "evidence": [
+          "tests/android/lists/lists_probe.nim",
+          "target/verification/native-five-platform/s2/lists/functional-review.md",
+          "examples/bookshelf/main.nim",
+          "agent-artifacts/leaf/2026-12-03-three-platform/bookshelf-independent.md"
+        ],
+        "scope": "旧版虚拟列表、行与移动视口夹具（独立报告限定的历史快照）。 书架仅核 APK、签名、ABI，未上机。",
+        "limitations": "并非本版 Gallery 组件或书架 APK 的设备验收；不外推其他设备或版本。"
+      }
+    }
+  }
+]

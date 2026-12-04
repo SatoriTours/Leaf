@@ -1,4 +1,5 @@
-## Dedicated live semantics for status/alert HWNDs only. No EDIT provider changes.
+## Status/alert semantics and trackbar RangeValue share snapshot retirement.
+## No EDIT provider changes.
 ## Stage during native apply, mark accepted without effects, flush on a safe turn.
 ##
 ## Lifecycle contract for callers:
@@ -24,7 +25,7 @@ when defined(leafProtocolProbes):
 type
   Context {.importc:"LeafLiveContext",header:Header,incompleteStruct.}=object
   Provider {.importc:"LeafLiveProvider",header:Header,incompleteStruct.}=object
-  LiveKind* {.pure.}=enum status=1,alert=2
+  LiveKind* {.pure.}=enum status=1,alert=2,scrollPane=5
   LiveContext* = ref object
     native:ptr Context
   LiveProvider* = ref object
@@ -32,6 +33,14 @@ type
 proc contextNew(outp:ptr ptr Context):int32 {.importc:"leaf_live_context_new",header:Header.}
 proc contextClose(p:ptr ptr Context):int32 {.importc:"leaf_live_context_close",header:Header.}
 proc create(c:ptr Context,w:pointer,k:cint,n:ptr uint16,outp:ptr ptr Provider):int32 {.importc:"leaf_live_create",header:Header.}
+proc createRange(c:ptr Context,w:pointer,n:ptr uint16,cookie:uint,message:uint32,controlType:cint,
+    outp:ptr ptr Provider):int32 {.importc:"leaf_range_create",header:Header.}
+proc createExpand(c:ptr Context,w:pointer,n:ptr uint16,cookie:uint,message:uint32,
+    outp:ptr ptr Provider):int32 {.importc:"leaf_expand_create",header:Header.}
+proc stageExpand(p:ptr Provider,n:ptr uint16,expanded,enabled:cint):int32
+    {.importc:"leaf_expand_stage",header:Header.}
+proc stageRange(p:ptr Provider,n:ptr uint16,minimum,maximum,step,value,enabled,readOnly:cint):int32
+    {.importc:"leaf_range_stage",header:Header.}
 proc stageNative(p:ptr Provider,k:cint,n:ptr uint16):int32 {.importc:"leaf_live_stage",header:Header.}
 proc acceptNative(p:ptr Provider) {.importc:"leaf_live_accept",header:Header,raises:[].}
 proc discardNative(p:ptr Provider) {.importc:"leaf_live_discard",header:Header,raises:[].}
@@ -50,6 +59,25 @@ proc newLiveProvider*(c:LiveContext,w:HWND,kind:LiveKind,name:string):LiveProvid
   let wide=checkedWide(name)
   result=LiveProvider()
   check(create(c.native,cast[pointer](w),cint(ord(kind)),unsafeAddr wide[0],addr result.native),"Create live provider")
+proc newRangeProvider*(c:LiveContext,w:HWND,name:string,cookie:uint,message:UINT,divider=false):LiveProvider =
+  if c==nil:fail("range provider requires a context")
+  let wide=checkedWide(name)
+  result=LiveProvider()
+  check(createRange(c.native,cast[pointer](w),unsafeAddr wide[0],cookie,message,
+    (if divider:50038.cint else:50015.cint),addr result.native),"Create range provider")
+proc newExpandProvider*(c:LiveContext,w:HWND,name:string,cookie:uint,message:UINT):LiveProvider =
+  if c==nil:fail("disclosure provider requires a context")
+  let wide=checkedWide(name)
+  result=LiveProvider()
+  check(createExpand(c.native,cast[pointer](w),unsafeAddr wide[0],cookie,message,addr result.native),
+    "Create ExpandCollapse provider")
+proc stageDisclosure*(p:LiveProvider,name:string,expanded,enabled:bool) =
+  let wide=checkedWide(name)
+  check(stageExpand(p.native,unsafeAddr wide[0],cint(ord(expanded)),cint(ord(enabled))),"Stage ExpandCollapse")
+proc stageSlider*(p:LiveProvider,name:string,minimum,maximum,step,value:int,enabled,readOnly:bool) =
+  let wide=checkedWide(name)
+  check(stageRange(p.native,unsafeAddr wide[0],cint(minimum),cint(maximum),cint(step),cint(value),
+    cint(ord(enabled)),cint(ord(readOnly))),"Stage RangeValue")
 proc stage*(p:LiveProvider,kind:LiveKind,name:string)=
   if p==nil:fail("live provider is missing")
   let wide=checkedWide(name)

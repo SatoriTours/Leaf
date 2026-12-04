@@ -49,7 +49,7 @@ suite "Android guarded owner ABI":
     check calls[7] == 3 # detach, failed close, successful retry
 
   test "invalid callbacks and dirty output slots never enter the business factory":
-    var callbacks = AndroidCallbacks(abiVersion:6, structSize:uint32(sizeof(AndroidCallbacks)),command:command)
+    var callbacks = AndroidCallbacks(abiVersion:13, structSize:uint32(sizeof(AndroidCallbacks)),command:command)
     var id: uint64
     check leaf_android_create(addr callbacks,addr id) == 1 and id == 0
     callbacks.abiVersion = 1

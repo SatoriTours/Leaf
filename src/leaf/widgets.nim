@@ -61,5 +61,13 @@ proc tag*(label: string, key = "", variant = "primary",
     attributes = style({"variant": variant}))
 proc separator*(key = "", styles: Styles = default(Styles)): Node =
   ui(NodeKind.separator, key = key, styles = styles)
+proc spacer*(key = "", flex = 1.0, styles: Styles = default(Styles)): Node =
+  ## Adaptive flex spacer along the enclosing row or column's main axis.
+  if classify(flex) in {fcNan, fcInf, fcNegInf} or flex < 0.0 or flex > 1_000_000.0:
+    fail("spacer flex must be finite and in 0..1000000")
+  var layout = styles
+  if "flex_grow" notin layout:
+    layout["flex_grow"] = $flex
+  ui(NodeKind.column, key = key, styles = layout)
 proc spinner*(key = "", styles: Styles = default(Styles)): Node =
   ui(NodeKind.spinner, key = key, styles = styles)

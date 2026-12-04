@@ -12,5 +12,6 @@ else:
   export widgets except canvasNodeInternal
   export height_index, view, routing, native_theme
   export components
-  import leaf/runner
-  export runner
+  when not defined(js):
+    import leaf/runner
+    export runner

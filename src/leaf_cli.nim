@@ -5,7 +5,8 @@ import std/[os, json, strtabs, options]
 import leaf/android_run
 import leaf/[cli_options, core, project, project_context, build, doctor,
   developer_options, diagnostics, process_io, pack, scaffold, sdk, db_cli,
-  migrations, targets]
+  migrations, targets, web_dev]
+when defined(windows) and defined(amd64): import leaf/watch
 export build
 
 const HelpText = """Leaf Nim developer tools
@@ -19,6 +20,7 @@ const HelpText = """Leaf Nim developer tools
                                    Compile the current project
   leaf run [--target TARGET] [--backend native] [--device SERIAL]
                                    Compile and open the current project
+  leaf run --target web [--no-open]  Build an offline page and request the default browser
   leaf pack --target TARGET [--binary EXE] [--output DIR] [--backend native]
   leaf doctor [--json] [--target TARGET] [--backend native]
                                    Show the local build environment
@@ -26,8 +28,10 @@ const HelpText = """Leaf Nim developer tools
   leaf --check [DIAGNOSTICS]       Compile and validate the current application
   leaf --headless [EVENTS] [DIAGNOSTICS] [--stats]
                                    Compile and run ordered events
-  leaf                             Compile and open the Windows system-native controls
-  leaf --watch [DIAGNOSTICS]       Rebuild and replace ready desktop windows
+  leaf                             Compile and open the native window on Windows or macOS
+  leaf --watch [DIAGNOSTICS]       Rebuild and replace the ready Windows x64 native window
+  leaf --watch --target web [--no-open]
+                                   Rebuild offline pages; request the browser only once
   leaf db init [--dry-run]         Install database configuration and catalog
   leaf db migrate [--to VERSION] [--dry-run] [--json]
   leaf db rollback [--steps N] [--dry-run] [--json]
@@ -37,9 +41,16 @@ const HelpText = """Leaf Nim developer tools
   leaf db status [--json]
   DIAGNOSTICS: --trace, --log-file FILE, --dump-tree FILE
 
-Commands operate on the nearest project containing leaf.json; run them from the
-project directory or one of its subdirectories. Applications are native
-executables. TARGET: linux, macos, windows, android; packaging: windows or android; Linux/macOS GUI is not implemented.
+Project commands operate on the nearest project containing leaf.json; run them from the
+project directory or one of its subdirectories. TARGET: linux, macos, windows, android, web.
+Web pages are offline. Open each new watch path manually; open tabs do not refresh.
+Build only: ios (arm64 iOS Simulator on an Apple silicon Mac with Xcode).
+Packaging: windows, local macos, android or web.
+  leaf doctor --target web [--json]        Probe DOM compilation without a project or browser.
+  leaf pack --target web [--output DIR]    Build a ZIP (no --binary or --backend).
+Linux x86_64 GTK4 supports plain containers, labels, buttons, separators,
+single/multiline editors, and uniform or measured lists.
+macOS supports plain AppKit containers, labels and buttons.
 """
 
 proc execute(exe: string, args: seq[string], workingDir: string): int =
@@ -115,8 +126,19 @@ proc main*(args: seq[string]): int =
       return executeDatabaseCommand(project, command.request, command.dryRun,
         command.jsonOutput)
     of ccDeveloper:
-      fail("native --watch is not supported in this batch")
+      if command.target == "web":
+        return watchWeb(requireProjectDirectory(), command.noOpen)
+      when defined(windows) and defined(amd64):
+        let project = requireCurrentProject()
+        let options = parseDeveloperOptions(@["--watch"] & command.runArgs, project.root)
+        let diagnostics = options.diagnostics()
+        defer: diagnostics.close()
+        return runWatch(project, diagnostics)
+      else:
+        fail("--watch requires a Windows x64 host and the native desktop backend")
     of ccRun:
+      if command.target == "web":
+        return runWeb(requireCurrentProject(), command.noOpen)
       if command.runArgs.len == 0:
         let found = findCurrentProject()
         if found.isNone:

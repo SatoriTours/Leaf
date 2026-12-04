@@ -35,7 +35,11 @@ proc runHeadless*(app: Application, args: seq[string], cleanupOwner: ptr Runtime
       var i = 0
       var includeStats = false
       var checkOnly = false
-      if runtime.managed:discard runtime.useNativePolicy(fullCapabilities())
+      if runtime.managed:
+        var capabilities = fullCapabilities()
+        # Validate the icon in the snapshot without claiming a native renderer.
+        capabilities.controls.incl(cfStandardVectorButton)
+        discard runtime.useNativePolicy(capabilities)
       else:runtime.setValidator(proc(snapshot:Snapshot)=validateProps(snapshot.root))
       proc next(): string =
         inc i

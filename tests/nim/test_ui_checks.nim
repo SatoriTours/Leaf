@@ -52,9 +52,13 @@ suite "standard checkbox and switch contract":
       (NodeKind.checkbox,style({"ui_role":"checkbox","ui_indeterminate":"true"}))]:
       for mode in [nativeStrict,hostCompatible]:
         expect UiError: discard normalizeHostProps(core.ui(kind,text="label",attributes=attrs),mode)
+    let node=standard.checkbox("旧主题不支持标准语义",false)
+    # A skinned family is a real standard-UI surface; only the classic system
+    # controls still refuse the required semantics.
+    for theme in [matsuLight, workbenchDark, leafLight, cobaltDark]:
+      check checkTypedCapabilities("box",node.kind,normalizeProps(node),win32Capabilities(theme),strict).len==0
     expect UiError:
-      let node=standard.checkbox("旧主题不支持标准语义",false)
-      discard checkTypedCapabilities("box",node.kind,normalizeProps(node),win32Capabilities(matsuLight),strict)
+      discard checkTypedCapabilities("box",node.kind,normalizeProps(node),win32Capabilities(systemTheme),strict)
 
   test "check palette follows Neutral and composites disabled opacity once":
     let white=srgb(1,1,1)

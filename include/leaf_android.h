@@ -8,14 +8,19 @@ extern "C" {
 /* Internal synchronous Views ABI: version 1 basic controls, version 2 adds
  * controlled input/reset, version 3 adds remaining basic controls/checked facts,
  * version 4 adds typed virtual lists and scroll facts,
- * version 5 adds typed navigation and begin/cancel/confirm back facts.
+ * version 5 adds typed navigation and begin/cancel/confirm back facts,
+ * version 6 adds the multiline input creation mode; version 7 adds bounded
+ * explicit font_size in DIP for ordinary text, button and input; version 8
+ * adds exact weight for the same widgets on API 28+. ABI9 adds typed P1
+ * roles, vectors, bounded images and field links to LAV7; ABI10 (LAVA)
+ * includes those same records with the LAV8 font-weight field.
  * Borrowed payloads expire when
  * command returns. All calls require the Nim initialization UI thread.
  * command tags: 1 measure, 2 stage, 3 apply, 4 discard, 5 replay, 6 rebind,
  * 7 dispose, 8 editor effects, 9 resume editor facts, 10 pause editor facts,
  * 11 query current UTF16 selection (two doubles; no business callback),
  * 12 replay accepted geometry using the existing Views (no creates/writes).
- * LAV1 (basic) / LAV2 (input) / LAV3 (checked/progress) / LAV4 (lists) / LAV5 (navigation) are payloads
+ * LAV1 (basic) / LAV2 (input) / LAV3 (checked/progress) / LAV4 (lists) / LAV5 (navigation) / LAV6 (multiline) / LAV7 (font size) / LAV8 (weight) are payloads
  * documented by wire.nim and LeafView.kt; the callback structure is unchanged.
  * A command must report Java exceptions as failure, clearing them temporarily
  * to permit accepted replay; the enclosing JNI call restores the primary one. */
@@ -53,6 +58,14 @@ int32_t leaf_android_create_with_resources(const LeafAndroidCallbacks *,
                                           const LeafAndroidResources *,uint64_t *owner);
 
 int32_t leaf_android_attach(uint64_t,double,double,double,uint64_t *mount);
+/* Resize an existing foreground mount in DIP; preserves event/editor bindings.
+ * Requires the ABI4+ geometry callback. Older hosts need not call it. */
+int32_t leaf_android_resize(uint64_t owner,uint64_t mount,double width,double height);
+/* Detailed resize: 0 committed, 7 previous geometry intact (no self-retry),
+ * any other status cannot be used to continue this request. Legacy ABI above
+ * still maps 7 to its original failure status 6. */
+#define LEAF_ANDROID_RESIZE_RESTORED 7
+int32_t leaf_android_resize_result(uint64_t owner,uint64_t mount,double width,double height);
 /* phases 1 resume, 2 pause, 3 turn, 4 detach; rejected/stale = 5, failure = 6 */
 int32_t leaf_android_phase(uint64_t,uint64_t,uint32_t);
 int32_t leaf_android_event(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
@@ -68,6 +81,10 @@ int32_t leaf_android_input(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
  * No composition/selection/text facts apply to these controls. */
 int32_t leaf_android_checked(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
                             uint64_t,uint64_t,uint64_t,uint32_t);
+/* ABI9/10 optional P1 Views: typed off/on/mixed request (0/1/2).
+ * The ABI3 checked function still rejects tri-state handles. */
+int32_t leaf_android_check_state(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+                                 uint64_t,uint64_t,uint64_t,uint32_t);
 /* ABI4: owner/activity/session/event-mount/list/sequence/revision/source.
  * A finite desired DIP offset only records an intent. No row builder or native
  * layout runs here. Accepted per-list sequences must increase in this mount. */
@@ -90,6 +107,43 @@ typedef struct LeafAndroidBackFact {
     uint32_t depth, phase;
 } LeafAndroidBackFact;
 int32_t leaf_android_back(uint64_t,uint64_t,const LeafAndroidBackFact *);
+/* ABI15: owner/activity/session/event-mount/trigger/sequence/revision/binding.
+ * The owner revalidates the accepted frame, trigger identity, revision and
+ * current enabled actions, records a menu receipt, then asks the host to show
+ * the transient list. Opening is not a business click. */
+int32_t leaf_android_menu(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+                          uint64_t,uint64_t,uint64_t);
+/* ABI15: same identities plus the owner-confirmed per-open generation and a
+ * bounded UTF-8 stable action id. The owner matches the generation to the
+ * current receipt exactly and still checks session/mount/trigger/binding/
+ * revision/current actions before one click fact. A popup from an older open
+ * is rejected even if its event sequence is later and normally ordered. */
+int32_t leaf_android_action(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+                            uint64_t,uint64_t,uint64_t,uint64_t,
+                            const uint8_t*,size_t);
+/* ABI15: owner/activity/session/event-mount/close-control/sequence/revision/
+ * binding/generation/reason (0 manual, 1 timeout). The owner checks the
+ * accepted close button and its current toast generation, claims that
+ * generation once per request, queues one click fact ("timeout" or empty) and
+ * settles it. Same generation is not re-armed; pause marks its timer expired
+ * so a stale timeout cannot fire while manual requests remain allowed. */
+int32_t leaf_android_toast(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+                           uint64_t,uint64_t,uint64_t,uint64_t,uint32_t);
+/* Private 15/16 only: a controlled Dialog onDismiss request, never a click.
+ * source: Escape=0, standard X=1, scrim=2, system Back=4. */
+int32_t leaf_android_overlay_dismiss(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint64_t,uint32_t);
+/* Private ABI15/16 Popover request: 0 trigger toggle; otherwise
+ * 1 + PopoverDismiss (Esc, outside, close, Tab, Shift-Tab, system Back). */
+int32_t leaf_android_popover(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint64_t,uint32_t);
+/* Private ABI15/16: submit the accepted Command query with StructuredKey.enter.
+ * The ordinary editor binding is checked before minting a revision-bound fact. */
+int32_t leaf_android_command_submit(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint64_t);
+/* Private 15/16: request the accepted Tab strip's enabled item at index. */
+int32_t leaf_android_tab(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint32_t);
 int32_t leaf_android_close(uint64_t);
 #ifdef __cplusplus
 }

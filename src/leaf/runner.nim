@@ -18,6 +18,10 @@ else:
   import ./[developer_options, diagnostics]
   when defined(windows):
     import ./backends/win32
+  elif defined(linux) and defined(leafGtk4):
+    import ./backends/gtk4
+  elif defined(macosx) and not defined(ios):
+    import ./backends/appkit
 
   proc run*(app: Application, args: seq[string], cleanupOwner: ptr Runtime = nil): int =
     if cleanupOwner != nil and cleanupOwner[] != nil: fail("cleanup owner slot must be empty")
@@ -25,6 +29,10 @@ else:
     if args == @["--help"] or args == @["-h"]:
       when defined(windows):
         stdout.writeLine("Without arguments, launch the Win32 native controls window.")
+      elif defined(linux) and defined(leafGtk4):
+        stdout.writeLine("Without arguments, launch the Linux GTK4 window.")
+      elif defined(macosx) and not defined(ios):
+        stdout.writeLine("Without arguments, launch the macOS AppKit window.")
       else:
         stdout.writeLine("Native GUI backend not implemented on this platform; use --headless or --check.")
       stdout.write(helpText())
@@ -43,6 +51,10 @@ else:
       try:
         when defined(windows):
           return runNative(app, diagnostics = diagnostics, cleanupOwner = cleanupOwner)
+        elif defined(linux) and defined(leafGtk4):
+          return runGtk(app, diagnostics, cleanupOwner)
+        elif defined(macosx) and not defined(ios):
+          return runAppKit(app, diagnostics = diagnostics, cleanupOwner = cleanupOwner)
         else:
           fail("native GUI backend not implemented on this platform; use --headless or --check")
       except CatchableError as error:

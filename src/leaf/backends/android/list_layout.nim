@@ -2,13 +2,13 @@
 ## ordinary row subtrees; one immutable list geometry supplies their logical
 ## positions. No Views, business rendering or native callbacks run here.
 import std/[tables, options, algorithm, sets, math]
-import ../../[core, backend, native_layout]
+import ../../[core, backend, native_layout, ui_contract]
 import ./list_geometry
 
 type
   ListEntry = ref object
     geometry: AndroidListGeometry
-    queuedToken: uint64
+    queuedToken, acceptedJump: uint64
     failedIntent: Option[uint64]
     scrollMount, scrollSequence: uint64
   AndroidListAttempt* = object
@@ -25,6 +25,7 @@ type
     rows*: seq[AndroidRowSlot]
     protected*: seq[int]
     token*: uint64
+    jump: uint64
     owner: ListEntry
   AndroidListLayout* = ref object
     boxes*: seq[LayoutBox]
@@ -141,19 +142,29 @@ proc prepareListLayout*(lists:AndroidLists,
         samples.add(RowHeightSample(index:row.binding.itemIndex,height:measured.height))
     var pinned:seq[int]
     for index in protectedRows.getOrDefault(box.handle):pinned.add(index)
+    let marker=entity.props.standardUi
+    let jump=if marker.isSome and marker.get.role==UiRole.galleryVirtualViewport:marker.get.dataJump else:(serial:0'u64,last:false)
+    # A jump participates in the same accepted geometry transaction. No row is
+    # built by this phase; the normal next turn materializes the new window.
+    let absolute=if jump.serial!=0 and jump.serial!=owner.acceptedJump:
+        some(if jump.last:float64(meta.itemCount)*meta.rowHeight else:0.0)
+      else:none(float64)
     let frame=owner.geometry.prepareListGeometry(meta,box.rect.width,box.rect.height,
-      scale,fontEpoch,bindings,samples,pinned)
+      scale,fontEpoch,bindings,samples,pinned,absolute)
     prepared.add(owner)
     candidate.owners[box.handle]=owner
     candidate.projections.add(AndroidListProjection(handle:box.handle,
       metadata:meta,geometry:frame,viewport:box.rect,rows:rows,protected:pinned,
-      token:lists.nextToken,owner:owner))
+      token:lists.nextToken,jump:jump.serial,owner:owner))
     let clip=clippedViewport(box.clip,box.rect)
     for row in rows:
       let index=row.binding.itemIndex
       let rect=DipRect(x:box.rect.x,y:box.rect.y+frame.prefix(index)-frame.offset,
         width:box.rect.width,height:frame.prefix(index+1)-frame.prefix(index))
-      candidate.boxes.add(scope.layoutSubtree(row.root,rect,clip))
+      if meta.heightMode==HostHeightMode.uniform:
+        candidate.boxes.add(scope.layoutUniformRow(row.root,rect,clip))
+      else:
+        candidate.boxes.add(scope.layoutSubtree(row.root,rect,clip))
   if visited.len!=entities.len:fail("Android list layout has unreachable entities")
   lists.pending=candidate
   complete=true
@@ -163,6 +174,7 @@ proc publishListLayout*(lists:AndroidLists):bool {.raises:[].} =
   if lists.pending==nil:return false
   for projection in lists.pending.projections:
     discard projection.owner.geometry.publishListGeometry()
+    projection.owner.acceptedJump=projection.jump
   swap(lists.retired,lists.accepted)
   swap(lists.accepted,lists.pending)
   true

@@ -23,21 +23,26 @@ proc loadProject(directory: string): Project =
     raise newException(UiError,
       "invalid project configuration " & (directory / "leaf.json") & ": " & error.msg)
 
-proc findCurrentProject*(start = getCurrentDir()): Option[Project] =
-  ## Return the nearest project containing `start`, or none when no ancestor
-  ## has a `leaf.json`. A corrupt nearest manifest raises UiError.
+proc findProjectDirectory(start: string): Option[string] =
+  ## Discovery is separate from validation so watch can recover a broken manifest.
   var directory = normalizedPath(absolutePath(start))
   if not dirExists(directory): directory = directory.parentDir
   while true:
-    if configPresent(directory): return some(loadProject(directory))
+    if configPresent(directory): return some(directory)
     let parent = directory.parentDir
     if parent == directory: break
     directory = parent
-  none(Project)
+  none(string)
+
+proc findCurrentProject*(start = getCurrentDir()): Option[Project] =
+  let directory = findProjectDirectory(start)
+  if directory.isSome: some(loadProject(directory.get())) else: none(Project)
+
+proc requireProjectDirectory*(start = getCurrentDir()): string =
+  let directory = findProjectDirectory(start)
+  if directory.isSome: return directory.get()
+  fail("no Leaf project found for " & absolutePath(start) &
+    "; cd into a project directory containing leaf.json")
 
 proc requireCurrentProject*(start = getCurrentDir()): Project =
-  ## Like findCurrentProject, but an absent project asks the caller to enter one.
-  let project = findCurrentProject(start)
-  if project.isSome: return project.get()
-  raise newException(UiError, "no Leaf project found for " & absolutePath(start) &
-    "; cd into a project directory containing leaf.json")
+  loadProject(requireProjectDirectory(start))

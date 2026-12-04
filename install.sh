@@ -76,8 +76,28 @@ for file in bin/leaf src/leaf.nim toolchain/nim/bin/nim toolchain/nim/lib/system
 done
 LC_ALL=C grep -Eq '"schema"[[:space:]]*:[[:space:]]*2([,[:space:]]|$)' "$staging/leaf-sdk/sdk.json" || fail 'native SDK schema 2 required'
 LC_ALL=C grep -Eq '"backend"[[:space:]]*:[[:space:]]*"native"' "$staging/leaf-sdk/sdk.json" || fail 'native SDK backend required'
-"$staging/leaf-sdk/bin/leaf" --verify-sdk "$channel" "$target" "$version" || fail 'SDK metadata or executable does not match this installation'
-"$staging/leaf-sdk/bin/leaf" --version || fail 'SDK executable cannot run on this system'
+probe() {
+    if [ "$target" = linux-x86_64 ]; then
+        (cd "$staging" && HOME="$staging" timeout -k 2 10 "$@" </dev/null)
+    else
+        "$@"
+    fi
+}
+if [ "$target" = linux-x86_64 ]; then
+    command -v timeout >/dev/null 2>&1 || fail 'timeout is required for Linux SDK validation'
+    for file in bin/leaf toolchain/nim/bin/nim; do
+        [ -x "$staging/leaf-sdk/$file" ] || fail "SDK file not executable: $file"
+    done
+    LC_ALL=C grep -Eq '"nim_version"[[:space:]]*:[[:space:]]*"2\.2\.6"' "$staging/leaf-sdk/sdk.json" || fail 'Linux SDK must declare Nim 2.2.6'
+fi
+probe "$staging/leaf-sdk/bin/leaf" --verify-sdk "$channel" "$target" "$version" || fail 'SDK metadata or executable does not match this installation'
+probe "$staging/leaf-sdk/bin/leaf" --version || fail 'SDK executable cannot run on this system'
+if [ "$target" = linux-x86_64 ]; then
+    # Probe only the compiler from this verified archive, never PATH or a project.
+    # Like the CLI probe above, this checks operability, not publisher identity.
+    (ulimit -f 16 && probe "$staging/leaf-sdk/toolchain/nim/bin/nim" --version >"$staging/nim-version" 2>&1) || fail 'bundled Nim --version failed or timed out'
+    IFS= read -r banner <"$staging/nim-version" && [ "$banner" = 'Nim Compiler Version 2.2.6 [Linux: amd64]' ] || fail 'bundled Nim version or target differs from the Linux x86_64 SDK'
+fi
 installed=$prefix/versions/$channel-$(basename "$staging" | sed 's/^\.install\.//')
 mv "$staging/leaf-sdk" "$installed"
 entry_tmp=$bin_dir/.leaf-install-$$

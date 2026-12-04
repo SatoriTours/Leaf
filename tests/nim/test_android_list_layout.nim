@@ -188,3 +188,12 @@ suite "Android typed list layout":
     let expanded=l.prepare(t)
     check expanded.box(10).rect.width==300
     check l.publishListLayout()
+
+  test "uniform row slots stay 24 DIP tall across a 90 DIP viewport":
+    let plan = newAndroidLists().prepareListLayout(tree(@[1, 3, 7]),
+      DipSize(width: 300, height: 90), measure, 1, 1)
+    # This producer places the empty intersection at y=168; LAV4 does not require an empty origin.
+    for (handle, y, visible) in [(10'u64, 24.0, 24.0), (11'u64, 72.0, 18.0), (12'u64, 168.0, 0.0)]:
+      let row = plan.box(handle)
+      check row.rect == DipRect(y: y, width: 300, height: 24)
+      check row.clip == DipRect(y: y, width: 300, height: visible)

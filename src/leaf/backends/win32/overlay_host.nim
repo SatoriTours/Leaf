@@ -1,3 +1,4 @@
+import ../../gallery_action_protocol
 ## Owned modal windows for the standard Dialog/AlertDialog.
 ##
 ## One level is a non-topmost layered scrim plus the dialog surface. Both are
@@ -590,7 +591,7 @@ proc placeOrder(host: Win32Overlay) {.raises: [CatchableError].} =
     nativeError("SetWindowPos scrim order")
 
 proc placementFor*(host: Win32Overlay, widthDip, heightDip: float64,
-                   ownerWindow: HWND): OverlayPlacement {.raises: [CatchableError].} =
+                   ownerWindow: HWND,dockRight=false): OverlayPlacement {.raises: [CatchableError].} =
   ## Strict variant: the caller has already validated that this size fits, so
   ## the result is never silently narrowed. A size that no longer fits fails
   ## explicitly instead of being clamped in a second stage.
@@ -613,6 +614,26 @@ proc placementFor*(host: Win32Overlay, widthDip, heightDip: float64,
   if hasWork: work = info.rcWork
   var widthPx = int32(round(widthDip * scale))
   var heightPx = int32(round(heightDip * scale))
+  if dockRight:
+    var client:RECT
+    var origin:POINT
+    if GetClientRect(owner,addr client)==0 or ClientToScreen(owner,addr origin)==0:
+      nativeError("Sheet owner client rectangle")
+    let area:ActionRect=(int(origin.x),int(origin.y),int(client.right),int(client.bottom))
+    let bounds:ActionRect=if hasWork:
+      (int(work.left),int(work.top),int(work.right)-int(work.left),int(work.bottom)-int(work.top))
+      else:area
+    var dock=rightDock(area,bounds,int(widthPx))
+    if dock.width==0 or dock.height==0:
+      # An offscreen/minimized owner has no visible dock area. Keep the owned
+      # surface within the owner's frame so a later move can republish it.
+      dock=rightDock(area,area,int(widthPx))
+    if dock.width==0 or dock.height==0:
+      raise newException(OverlayGeometryError,"Sheet has no owner client area")
+    return OverlayPlacement(x:int32(dock.x),y:int32(dock.y),
+      widthPx:int32(dock.width),heightPx:int32(dock.height),owner:owner,
+      scrimLeft:frame.left,scrimTop:frame.top,scrimRight:frame.right,scrimBottom:frame.bottom,
+      clientWidth:float64(dock.width)/scale,clientHeight:float64(dock.height)/scale)
   if widthPx < 1: widthPx = 1
   if heightPx < 1: heightPx = 1
   if hasWork:

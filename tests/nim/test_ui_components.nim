@@ -57,8 +57,9 @@ suite "standard UI typed facade and host contract":
     let p = normalizeProps(standard.button("Save"))
     expect UiError:
       discard checkTypedCapabilities("save", NodeKind.button, p, win32Capabilities(systemTheme))
-    expect UiError:
-      discard checkTypedCapabilities("save", NodeKind.button, p, win32Capabilities(matsuLight))
+    # A skinned modern family is a real standard-UI surface now.
+    for theme in [matsuLight, workbenchDark, galleryLight, leafLight, inkDark]:
+      check checkTypedCapabilities("save", NodeKind.button, p, win32Capabilities(theme)).len == 0
     check checkTypedCapabilities("save", NodeKind.button, p, win32Capabilities(shadcnLight), strict).len == 0
 
   test "malformed raw metadata cannot claim another kind or silently downgrade":

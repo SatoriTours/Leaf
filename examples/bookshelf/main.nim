@@ -1,5 +1,6 @@
 import std/strutils
 import leaf
+when defined(android): import leaf/native_theme
 
 type
   Book = object
@@ -40,7 +41,9 @@ proc bookshelfApp*(theme = matsuLight): Application =
   app(Bookshelf, title = "Leaf · 我的书架", width = 460, height = 380)
     .withNativeTheme(theme)
 
-when isMainModule:
+when defined(android):
+  registerAndroidApplication(proc(): Application = bookshelfApp())
+elif isMainModule:
   import std/os
   var args = commandLineParams()
   let dark = args.len > 0 and args[0] == "--dark"

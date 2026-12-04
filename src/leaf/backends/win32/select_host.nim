@@ -34,6 +34,9 @@ type
     classRegistered*, rootPublished*: bool
     popup*: HWND
 
+  SelectPointerClose* {.pure.} = enum
+    none, activatingOwner, ownerFocusLost, backgroundDown
+
   Win32Select* = ref object
     ## Target state and delivered state are separate: shown is set only after
     ## ShowWindow really ran, and the class/window receipts stay explicit.
@@ -59,6 +62,9 @@ type
     prefix: string
     notice*: SelectNotice
     hasNotice*: bool
+    pointerClose*: SelectPointerClose
+    outsideCloseSequence*: uint64
+    returnOutsideFocus*: bool
     tabPending*: int      # 0 none, 1 forward, -1 backward
     needsLayout*: bool
     focusBefore: HWND
@@ -135,20 +141,20 @@ proc ownerCheck(host: Win32Select) {.raises: [CatchableError].} =
     fail("Win32 select popup must run on its owning UI thread")
 
 proc popupFill(theme: NativeTheme): uint32 {.raises: [].} =
-  if theme.isShadcn:
+  if theme.hasRuntimeUiTheme:
     try: colorRef(theme.palette.surface)
     except CatchableError: 0x00ffffff'u32
   else: 0x00ffffff'u32
 
 proc popupBorder(theme: NativeTheme): uint32 {.raises: [].} =
-  if theme.isShadcn:
+  if theme.hasRuntimeUiTheme:
     try: colorRef(theme.palette.line)
     except CatchableError: 0'u32
   else: 0'u32
 
 proc itemColors(theme: NativeTheme, disabled, selected, candidate: bool):
     tuple[fill, text: uint32] {.raises: [].} =
-  if not theme.isShadcn: return (popupFill(theme), 0'u32)
+  if not theme.hasRuntimeUiTheme: return (popupFill(theme), 0'u32)
   try:
     if selected or candidate:
       (colorRef(theme.palette.accentSoft), colorRef(theme.palette.ink))
@@ -315,6 +321,9 @@ proc keyDown(host: Win32Select, key: int32) {.raises: [].} =
     host.noteNotice(snClose)
   else: discard
 
+proc editKey*(host:Win32Select,key:int32) {.raises:[].} =
+  if host!=nil and host.shown:host.keyDown(key)
+
 proc typeahead(host: Win32Select, code: int32) {.raises: [].} =
   if code < 0x20 or code == 0x7f or code > 0xffff: return
   let text = $char(code and 0xff)
@@ -416,13 +425,19 @@ proc selectProc(window: HWND, message: UINT, wp: WPARAM,
       if GetCapture() == window: return 0
       return DefWindowProcW(window, message, wp, lp)
     of WmKillFocus:
-      # Closing on focus loss never steals focus back: the owner decides where
-      # focus went and the accepted state decides whether the popup stays open.
-      # A focus change caused by our own hide is not a user request.
-      if not host.hiding and cast[HWND](wp) != window: host.noteNotice(snClose)
+      # Only the first notice can carry this activation. Arbitrary focus loss
+      # and changes caused by our own hide do not authorize a focus return.
+      if not host.hiding and cast[HWND](wp) != window:
+        host.pointerClose =
+          if host.pointerClose == SelectPointerClose.activatingOwner and not host.hasNotice and
+              cast[HWND](wp) == host.ownerWindow: SelectPointerClose.ownerFocusLost
+          else: SelectPointerClose.none
+        host.noteNotice(snClose)
       return 0
     of WmActivateApp:
-      if wp == 0: host.noteNotice(snClose)
+      if wp == 0:
+        host.pointerClose = SelectPointerClose.none
+        host.noteNotice(snClose)
       return 0
     of WmSize, WmDpiChanged, WmWindowPosChanged, WmThemeChanged:
       host.needsLayout = true
@@ -508,11 +523,17 @@ proc openPopupWindow*(host: Win32Select) {.raises: [CatchableError].} =
     host.popupProvider = newPopup(host.context, host.windows.popup)
     host.provider.link(host.popupProvider)
 
+proc clearOutsideFocus*(host: Win32Select) =
+  host.pointerClose = SelectPointerClose.none
+  host.outsideCloseSequence = 0
+  host.returnOutsideFocus = false
+
 proc closePopupWindow*(host: Win32Select): ref CatchableError {.raises: [].} =
   ## Retires the popup element and destroys its window while the trigger element
   ## stays live: a closed select owns no popup resource and the trigger still
   ## answers UIA.
   if host == nil: return nil
+  host.clearOutsideFocus()
   var first: ref CatchableError
   if host.popupProvider != nil:
     var popup = host.popupProvider
@@ -567,10 +588,16 @@ proc resourcesReleased*(host: Win32Select): bool =
 proc applyProps*(host: Win32Select, props: SelectProps, theme: NativeTheme) =
   if host.closed: return
   host.theme = theme
+  let previous=host.props.candidateValue(host.candidate)
   host.props = props
-  if not props.usable(host.candidate):
+  if props.editable:
+    let matching=props.optionIndex(previous)
+    host.candidate=if props.usable(matching):matching else:props.initialCandidate
+  elif not props.usable(host.candidate):
     host.candidate = props.initialCandidate
   host.ensureCandidateVisible()
+  if host.shown and host.windows.popup!=nil:
+    discard host.calls.invalidate(host.windows.popup,nil,0)
 
 proc planPlacement*(host: Win32Select, placement: SelectPlacement) =
   ## Store the pure candidate plan; no OS mutation happens here.
@@ -607,6 +634,7 @@ proc showPopup*(host: Win32Select, pixelX, pixelY, pixelWidth, pixelHeight: int3
 
 proc hidePopup*(host: Win32Select) {.raises: [CatchableError].} =
   host.ownerCheck()
+  host.clearOutsideFocus()
   if host.windows.popup == nil:
     host.shown = false
     return

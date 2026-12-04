@@ -167,7 +167,7 @@ proc generateScaffold*(options: ScaffoldOptions, root: string): seq[string] =
           fail("migration already exists: create_tasks")
       result = appFiles(name, migrations.nextMigrationVersion(existingFiles, getTime()))
       # Guard every retained minimal artifact before reading it for the matcher.
-      for retained in ["leaf.json", "assets/message.txt", "src/main.nim", "src/app.nim", "src/mobile.nim"]:
+      for retained in ["leaf.json", "assets/message.txt", "src/main.nim", "src/app.nim", "src/mobile.nim", "src/web.nim", "src/ios.nim"]:
         discard guardedPath(normalized, retained)
       if matchesMinimalTemplate(normalized):
         # Untouched `leaf init` upgrade: only leaf.json and the example asset are

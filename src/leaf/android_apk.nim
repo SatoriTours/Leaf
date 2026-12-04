@@ -62,8 +62,63 @@ proc elfStep(tools:AndroidTools,library,abi,directory:string):AndroidStep =
     workingDirectory:directory,timeoutMilliseconds:10_000)
   result.accept=proc(output:string)=validateAndroidElf(abi,output)
 
+# Build Tools 36's binary XML reader and JDK ZipFile avoid parsing human-readable
+# (and potentially truncated) verbose tool output. Run in JDK source-file mode.
+const ApkStorageProbe = """
+import com.android.apksig.apk.ApkUtils;
+import com.android.apksig.internal.apk.AndroidBinXmlParser;
+import com.android.apksig.util.DataSources;
+import java.io.RandomAccessFile;
+import java.util.zip.*;
+
+class LeafApkStorage {
+  static boolean allowsExtraction(RandomAccessFile apk) throws Exception {
+    var xml = new AndroidBinXmlParser(ApkUtils.getAndroidManifest(DataSources.asDataSource(apk)));
+    boolean found = false, extract = true; // Android package parser default when omitted
+    for (int e; (e = xml.next()) != xml.EVENT_END_DOCUMENT;) {
+      if (e != xml.EVENT_START_ELEMENT || xml.getDepth() != 2 ||
+          !xml.getName().equals("application") || !xml.getNamespace().isEmpty()) continue;
+      if (found) throw new IllegalArgumentException("duplicate APK application");
+      found = true;
+      for (int i = 0; i < xml.getAttributeCount(); i++) {
+        if (xml.getAttributeNameResourceId(i) != 0x010104ea) continue; // android.R.attr.extractNativeLibs
+        if (xml.getAttributeValueType(i) != xml.VALUE_TYPE_BOOLEAN)
+          throw new IllegalArgumentException("extractNativeLibs must be a literal boolean");
+        extract = xml.getAttributeBooleanValue(i);
+      }
+    }
+    if (!found) throw new IllegalArgumentException("missing APK application");
+    return extract;
+  }
+  public static void main(String[] args) throws Exception {
+    try (var apk = new RandomAccessFile(args[0], "r")) {
+      if (allowsExtraction(apk)) return;
+    }
+    try (var zip = new ZipFile(args[0])) {
+      for (var entries = zip.entries(); entries.hasMoreElements();) {
+        var entry = entries.nextElement();
+        String name = entry.getName();
+        if (name.startsWith("lib/") && name.endsWith(".so") && entry.getMethod() != ZipEntry.STORED)
+          throw new IllegalArgumentException("extractNativeLibs=false requires STORED: " + name);
+      }
+    }
+  }
+}
+"""
+
 proc androidVerificationSteps*(project:Project,tools:AndroidTools,apk,directory:string,
     assets:seq[AndroidAssetInput]):seq[AndroidStep] =
+  # Check the final archive without rewriting it. -P applies to stored native libraries;
+  # compressed .so entries are compatible only when the manifest permits extraction.
+  result.add(AndroidStep(executable:tools.zipalign,arguments: @["-c","-P","16","-v","4",apk],
+    workingDirectory:directory,timeoutMilliseconds:30_000))
+  let storageProbe = directory / "LeafApkStorage.java"
+  writeFile(storageProbe, ApkStorageProbe)
+  result.add(AndroidStep(executable:tools.java,
+    arguments: @["-Xmx128m","--class-path",tools.apksignerJar,storageProbe,apk],
+    workingDirectory:directory,timeoutMilliseconds:30_000))
+  result.add(AndroidStep(executable:tools.java,arguments: @["-jar",tools.apksignerJar,"verify","--verbose",apk],
+    workingDirectory:directory,timeoutMilliseconds:30_000))
   let metadata=AndroidStep(executable:tools.aapt2,arguments: @["dump","badging",apk],
     workingDirectory:directory,timeoutMilliseconds:30_000,
     accept:proc(output:string)=validateAndroidBadging(project,output))

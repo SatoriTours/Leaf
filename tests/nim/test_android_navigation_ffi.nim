@@ -18,13 +18,13 @@ proc application(): Application =
 
 registerAndroidApplication(application)
 suite "Android navigation ABI gate":
-  test "ABI5 creates an owner and ABI6 does not enter the factory":
+  test "ABI5 creates an owner and an unknown ABI does not enter the factory":
     var callbacks = AndroidCallbacks(abiVersion: 5, structSize: uint32(sizeof(AndroidCallbacks)), command: command)
     var owner: uint64
     check leaf_android_create(addr callbacks, addr owner) == 0
     check owner != 0 and factories == 1
     check leaf_android_close(owner) == 0
-    callbacks.abiVersion = 6
+    callbacks.abiVersion = 13
     owner = 0
     check leaf_android_create(addr callbacks, addr owner) == 1
     check owner == 0 and factories == 1

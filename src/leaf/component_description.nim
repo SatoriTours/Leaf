@@ -59,9 +59,53 @@ type
     updateRowsByKey: bool
     outlet:PageOutletSpec
 
+when defined(js) and defined(leafWebPortableIds):
+  import std/[os,strutils]
+  const
+    leafWebProjectRoot {.strdefine.} = ""
+    leafWebLibraryRoot {.strdefine.} = ""
+
+  proc webPath(p: string): string {.compileTime.} =
+    # JS is the target: DirSep/defined(windows) do not describe the compiler host.
+    when defined(leafWebWindowsPaths): p.replace('\\', '/')
+    else: p
+
+  proc webComponentId(file, name: string): string {.compileTime.} =
+    let path = webPath(file)
+    let project = webPath(leafWebProjectRoot)
+    let library = webPath(leafWebLibraryRoot)
+    if project.len == 0 or library.len == 0 or project == library:
+      error("Web component identities need distinct project and Leaf source roots")
+    var root, domain: string
+    for (base, label) in [(project, "project"), (library, "leaf")]:
+      let boundary = if base.endsWith("/"): base else: base & "/"
+      if path.startsWith(boundary) and base.len > root.len:
+        root = base
+        domain = label
+    if root.len == 0:
+      error("Web component definition outside project and Leaf source roots")
+    let relative = path[root.len + ord(not root.endsWith("/")) .. ^1]
+    # Require actual on-disk segment spelling; reject aliases and symlink escapes.
+    # Only inspect directory entries along this declaration, never read module contents.
+    var parent = root
+    let parts = relative.split('/')
+    for i, part in parts:
+      if part in ["", ".", ".."]: error("non-canonical Web component module path")
+      let expected = if i == parts.high: pcFile else: pcDir
+      var found = false
+      for kind, basename in walkDir(parent, relative=true):
+        if basename == part and kind == expected:
+          found = true
+          break
+      if not found: error("Web component module path must use canonical, non-symlink entries")
+      parent = parent / part
+    # Length in bytes frames the module even for ':' in a filename or arbitrary names.
+    "web:" & domain & ":" & $relative.len & ":" & relative & ":" & name
+
 var componentDeclarations {.compileTime.}:Table[string,string]
 macro componentIdentity(name:static[string],file:static[string],line,column:static[int],P,M:typedesc):untyped=
-  let id=file & "::" & name
+  let id = when defined(js) and defined(leafWebPortableIds): webComponentId(file, name)
+           else: file & "::" & name
   let declaration = $line & ":" & $column & ":" & P.getTypeInst.repr & ":" & M.getTypeInst.repr
   if componentDeclarations.hasKey(id) and componentDeclarations[id]!=declaration:
     error("duplicate component definition name in the same module: " & name)
@@ -248,6 +292,11 @@ proc keyedComponentListInternal*(key:string,keys:seq[string],
     estimatedHeight=40.0,overscan=2,styles:Styles=default(Styles)):UiDescription =
   result = componentList(key,keys,builder,rowHeight,estimatedHeight,overscan,styles)
   result.updateRowsByKey = true
+proc keyedNodeListInternal*(node:Node):UiDescription =
+  ## Keep existing keyed rows while updating their callbacks and props.
+  if node.kind!=NodeKind.virtualList or node.listSource==nil:fail("a keyed host list requires a ListSource")
+  result=host(node)
+  result.updateRowsByKey=true
 proc updatesRowsByKeyInternal*(description:UiDescription):bool = description.updateRowsByKey
 proc buildDescriptionRow*(description:UiDescription,index:int):UiDescription=
   if description.rowFactory!=nil:description.rowFactory(index)

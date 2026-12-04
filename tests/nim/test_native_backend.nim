@@ -1,7 +1,7 @@
 import ../fixture_app
 import std/[unittest, json, tables, options, strutils]
-import leaf/[core, widgets, styles, backend, backend_session, native_edit]
-import leaf/backends/headless
+import leaf/[core, widgets, styles, backend, backend_session, native_edit, native_layout, select_protocol, popover_protocol, overlay_protocol]
+import leaf/backends/[headless, apple_views]
 
 proc app(render: proc(): Node): Application =
   fixtureApplication(render, "backend", 800, 600)
@@ -257,6 +257,369 @@ suite "Recording backend sessions":
       discard attachBackend(runtime, recording.backend, makeHost())
     check recording.creates == 0
     check recording.applyCalls == 0
+
+  test "only a host declaring untitled containers rejects their owned text":
+    let props = normalizeProps(ui(NodeKind.column,text="Group title"))
+    var caps = fullCapabilities()
+    for mode in [compatible,strict]:
+      check checkTypedCapabilities("group",column,props,caps,mode,text="Group title").len == 0
+    caps.untitledContainersOnly = true
+    for mode in [compatible,strict]:
+      expect UiError:
+        discard checkTypedCapabilities("group",column,props,caps,mode,text="Group title")
+      check checkTypedCapabilities("group",column,props,caps,mode).len == 0
+      check checkTypedCapabilities("child",text,normalizeProps(text("child")),caps,mode,text="child").len == 0
+
+  test "named semantic groups require an exact title role opt-in":
+    let roles = {UiRole.alert, UiRole.galleryGroupBox, UiRole.radioGroup}
+    for mode in [compatible, strict]:
+      for role in roles:
+        for kind in [NodeKind.column, NodeKind.row]:
+          if kind == NodeKind.row and role != UiRole.radioGroup: continue
+          var attributes = style({"ui_role": $role})
+          if role == UiRole.radioGroup: attributes["radio_value"] = ""
+          let props = normalizeProps(ui(kind, text="中文标题", attributes=attributes))
+          var caps = fullCapabilities()
+          caps.untitledContainersOnly = true
+          # Existing untitled hosts (Apple and DOM included) opt in to nothing.
+          check caps.titledContainerRoles == {}
+          expect UiError:
+            discard checkTypedCapabilities("group", kind, props, caps, mode, text="中文标题")
+          caps.titledContainerRoles = roles
+          discard checkTypedCapabilities("group", kind, props, caps, mode, text="中文标题")
+          expect UiError:
+            discard checkTypedCapabilities("group", kind, props, caps, mode, text="Other title")
+          if role != UiRole.radioGroup:
+            expect UiError:
+              discard checkTypedCapabilities("group", NodeKind.row, props, caps, mode, text="中文标题")
+          caps.standardUi.excl(role)
+          expect UiError:
+            discard checkTypedCapabilities("group", kind, props, caps, mode, text="中文标题")
+      var caps = fullCapabilities()
+      caps.untitledContainersOnly = true
+      caps.titledContainerRoles = roles + {UiRole.card}
+      for attrs in [default(Styles), style({"ui_role": "card"})]:
+        let runtime = newRuntime(app(proc():Node=ui(NodeKind.column,text="not supported",attributes=attrs)))
+        let recording = newRecordingBackend(caps)
+        expect UiError: discard attachBackend(runtime, recording.backend, makeHost(), mode)
+        check recording.creates == 0 and recording.applyCalls == 0
+        runtime.closeRuntime()
+
+  test "typed popup titles cannot borrow another sidecar or role":
+    for mode in [compatible,strict]:
+      var caps = fullCapabilities()
+      caps.untitledContainersOnly = true
+      caps.titledContainerRoles = {UiRole.select,UiRole.popover}
+      caps.selects = {sfSingle}
+      caps.popovers = {pfNonModal}
+      caps.controls.incl(cfGalleryStructuredInputs)
+      let popup = PopoverProps(name:"日期")
+      let panel = normalizeProps(ui(column,text=popup.name,attributes=style({"ui_role":"popover"}),popover=some(popup)))
+      for editable in [false,true]:
+        let choice = SelectProps(label:"地区",placeholder:"请选择",editable:editable,
+          value:"a",options: @[SelectOption(key:"a",label:"杭州")])
+        let name = if editable: choice.label else: choice.accessibleName
+        let props = normalizeProps(ui(column,text=name,attributes=style({"ui_role":"select"}),select=some(choice)))
+        template selectCheck(c,k,p,n,s,pop,ov:untyped):untyped =
+          checkTypedCapabilities("select",k,p,c,mode,text=n,select=s,popover=pop,overlay=ov)
+        discard selectCheck(caps,column,props,name,some(choice),none(PopoverProps),none(OverlayProps))
+        for missing in 0..3:
+          var c=caps
+          case missing
+          of 0:c.titledContainerRoles.excl(UiRole.select)
+          of 1:c.standardUi.excl(UiRole.select)
+          of 2:c.selects.excl(sfSingle)
+          else:
+            if not editable:continue
+            c.controls.excl(cfGalleryStructuredInputs)
+          expect UiError:discard selectCheck(c,column,props,name,some(choice),none(PopoverProps),none(OverlayProps))
+        expect UiError:discard selectCheck(caps,row,props,name,some(choice),none(PopoverProps),none(OverlayProps))
+        expect UiError:discard selectCheck(caps,column,props,name,none(SelectProps),none(PopoverProps),none(OverlayProps))
+        expect UiError:discard selectCheck(caps,column,props,name,some(choice),some(popup),none(OverlayProps))
+        expect UiError:discard selectCheck(caps,column,props,name,some(choice),none(PopoverProps),some(OverlayProps()))
+        expect UiError:discard selectCheck(caps,column,panel,popup.name,some(choice),none(PopoverProps),none(OverlayProps))
+        expect UiError:discard selectCheck(caps,column,normalizeProps(ui(column,text=name)),name,some(choice),none(PopoverProps),none(OverlayProps))
+        var bad=choice
+        bad.width=1
+        expect UiError:discard selectCheck(caps,column,props,name,some(bad),none(PopoverProps),none(OverlayProps))
+        var mismatched=choice
+        mismatched.label="另一个标签"
+        expect UiError:discard selectCheck(caps,column,props,name,some(mismatched),none(PopoverProps),none(OverlayProps))
+      discard checkTypedCapabilities("popup",column,panel,caps,mode,text=popup.name,popover=some(popup))
+      var noPopup=caps
+      noPopup.popovers.excl(pfNonModal)
+      expect UiError:discard checkTypedCapabilities("popup",column,panel,noPopup,mode,text=popup.name,popover=some(popup))
+      expect UiError:discard checkTypedCapabilities("popup",column,panel,caps,mode,text=popup.name,popover=some(PopoverProps(name:"其他")))
+      noPopup=caps
+      noPopup.titledContainerRoles.excl(UiRole.popover)
+      expect UiError:discard checkTypedCapabilities("popup",column,panel,noPopup,mode,text=popup.name,popover=some(popup))
+      expect UiError:discard checkTypedCapabilities("popup",row,panel,caps,mode,text=popup.name,popover=some(popup))
+      expect UiError:discard checkTypedCapabilities("popup",column,panel,caps,mode,text=popup.name,popover=some(PopoverProps(name:popup.name,width:1)))
+      # Full managed attach must fail before a single native widget is made.
+      let runtime=newRuntime(app(proc():Node=ui(column,text="wrong",attributes=style({"ui_role":"popover"}),popover=some(popup))))
+      let recording=newRecordingBackend(caps)
+      expect UiError:discard attachBackend(runtime,recording.backend,makeHost(),mode)
+      check recording.applyCalls==0 and recording.creates==0
+      runtime.closeRuntime()
+
+  test "named modal root requires its exclusive exact overlay kind":
+    for mode in [compatible,strict]:
+      for kind in [overlayDialog,overlayAlertDialog]:
+        let role = if kind==overlayDialog:UiRole.dialog else:UiRole.alertDialog
+        let sidecar = defaultOverlayProps(kind)
+        let props = normalizeProps(ui(column,text="归档",attributes=style({"ui_role": $role}),overlay=some(sidecar)))
+        var caps = fullCapabilities()
+        caps.untitledContainersOnly=true
+        caps.titledContainerRoles={role}
+        template verify(k,p,c,n,s,sel,pop:untyped):untyped =
+          checkTypedCapabilities("modal",k,p,c,mode,text=n,overlay=some(s),select=sel,popover=pop)
+        discard verify(column,props,caps,"归档",sidecar,none(SelectProps),none(PopoverProps))
+        expect UiError:discard verify(row,props,caps,"归档",sidecar,none(SelectProps),none(PopoverProps))
+        expect UiError:discard verify(column,props,caps,"错误标题",sidecar,none(SelectProps),none(PopoverProps))
+        let wrong=defaultOverlayProps(if kind==overlayDialog:overlayAlertDialog else:overlayDialog)
+        expect UiError:discard verify(column,props,caps,"归档",wrong,none(SelectProps),none(PopoverProps))
+        expect UiError:discard verify(column,props,caps,"归档",sidecar,some(SelectProps()),none(PopoverProps))
+        expect UiError:discard verify(column,props,caps,"归档",sidecar,none(SelectProps),some(PopoverProps(name:"归档")))
+        var invalid=sidecar
+        invalid.scrim=false
+        expect UiError:discard verify(column,props,caps,"归档",invalid,none(SelectProps),none(PopoverProps))
+        if kind==overlayDialog:
+          var sheet=sidecar
+          sheet.dockRight=true
+          expect UiError:discard verify(column,props,caps,"归档",sheet,none(SelectProps),none(PopoverProps))
+          caps.controls.incl(cfGalleryActions)
+          discard verify(column,props,caps,"归档",sheet,none(SelectProps),none(PopoverProps))
+        for missing in 0..2:
+          var c=caps
+          case missing
+          of 0:c.standardUi.excl(role)
+          of 1:c.titledContainerRoles.excl(role)
+          else:c.overlays.excl(kind)
+          expect UiError:discard verify(column,props,c,"归档",sidecar,none(SelectProps),none(PopoverProps))
+
+  test "named navigation containers require the exact role, kind and viewport mode":
+    for mode in [compatible,strict]:
+      for role in [UiRole.galleryStepperRail,UiRole.galleryTabPanel,UiRole.galleryStatusBar,UiRole.galleryToolbar,UiRole.scrollArea]:
+        let kind=if role in {UiRole.galleryStatusBar,UiRole.galleryToolbar}:row else:column
+        var p=normalizeProps(ui(kind,text="导航",styles=style({"height":"96"}),attributes=style({"ui_role": $role})))
+        var caps=fullCapabilities()
+        caps.controls.incl(cfGalleryNavigation)
+        caps.untitledContainersOnly=true
+        caps.titledContainerRoles={role}
+        if role==UiRole.scrollArea:p.standardUi.get.galleryScrollable=true
+        template verify(k,props,c:untyped):untyped =
+          checkTypedCapabilities("nav",k,props,c,mode,text="导航")
+        discard verify(kind,p,caps)
+        expect UiError:discard verify((if kind==NodeKind.row:NodeKind.column else:NodeKind.row),p,caps)
+        for cap in 0..2:
+          var c=caps
+          case cap
+          of 0:c.controls.excl(cfGalleryNavigation)
+          of 1:c.titledContainerRoles.excl(role)
+          else:c.standardUi.excl(role)
+          expect UiError:discard verify(kind,p,c)
+        for sidecar in 0..2:
+          expect UiError:discard checkTypedCapabilities("nav",kind,p,caps,mode,text="导航",
+            select=(if sidecar==0:some(SelectProps()) else:none(SelectProps)),
+            popover=(if sidecar==1:some(PopoverProps(name:"导航")) else:none(PopoverProps)),
+            overlay=(if sidecar==2:some(defaultOverlayProps(overlayDialog)) else:none(OverlayProps)))
+        if role==UiRole.scrollArea:
+          p.standardUi.get.galleryScrollable=false
+          expect UiError:discard verify(kind,p,caps)
+          p.standardUi.get.toolbarCount=4
+          discard verify(kind,p,caps)
+          var noBar=caps
+          noBar.standardUi.excl(UiRole.galleryToolbar)
+          expect UiError:discard verify(kind,p,noBar)
+          p.standardUi.get.galleryScrollable=true
+          expect UiError:discard verify(kind,p,caps)
+          p.standardUi.get.galleryScrollable=false
+          for invalid in [-1,33]:
+            p.standardUi.get.toolbarCount=invalid
+            expect UiError:discard verify(kind,p,caps)
+          p.standardUi.get.toolbarCount=2
+          var noScroll=caps
+          noScroll.scrollAreas.excl(saVertical)
+          expect UiError:discard verify(kind,p,noScroll)
+          p.layout.height=default(typeof(p.layout.height))
+          expect UiError:discard verify(kind,p,caps)
+
+  test "restricted workspace titles belong only to typed roots and panel bodies":
+    let meta=WorkspaceMeta(panels: @[PanelSpec(id:"p",minWidth:140,minHeight:100)],
+      layout:WorkspaceLayout(dock: @[DockNode(tabs: @["p"],active:"p")]))
+    let body=WorkspacePiece(part:WorkspacePart.body,id:"p")
+    for mode in [compatible,strict]:
+      for root in [true,false]:
+        let role=if root:UiRole.galleryWorkspace else:UiRole.galleryWorkspacePanel
+        var caps=fullCapabilities()
+        caps.untitledContainersOnly=true
+        caps.titledContainerRoles={role}
+        caps.controls.incl(cfGalleryWorkspace)
+        var p=normalizeProps(ui(column,text="标题"))
+        p.standardUi=some(StandardUiProps(role:role))
+        p.control.label=some("标题");p.accessibility.label=some("标题")
+        if root:p.standardUi.get.workspace=some(meta)
+        else:p.standardUi.get.workspacePiece=some(body)
+        template verify(k,pp,c,n:untyped):untyped=checkTypedCapabilities("workspace",k,pp,c,mode,text=n)
+        discard verify(NodeKind.column,p,caps,"标题")
+        for title in ["","别名"]:
+          expect UiError:discard verify(NodeKind.column,p,caps,title)
+        expect UiError:discard verify(NodeKind.row,p,caps,"标题")
+        for missing in 0..2:
+          var c=caps
+          case missing
+          of 0:c.controls.excl(cfGalleryWorkspace)
+          of 1:c.titledContainerRoles={}
+          else:c.standardUi.excl(role)
+          expect UiError:discard verify(NodeKind.column,p,c,"标题")
+        for shape in 0..8:
+          var q=p
+          case shape
+          of 0:q.standardUi=none(StandardUiProps)
+          of 1:q.control.label=some("其他")
+          of 2:q.accessibility.label=none(string)
+          of 3:q.standardUi.get.workspace=some(meta);q.standardUi.get.workspacePiece=some(body)
+          of 4:q.standardUi=some(StandardUiProps(role:role))
+          of 5:
+            if root:q.standardUi.get.workspace.get.layout.dock[0].active="absent"
+            else:q.standardUi.get.workspacePiece.get.part=WorkspacePart.commands
+          of 6:
+            if root:q.standardUi.get.role=UiRole.galleryWorkspacePanel
+            else:q.standardUi.get.workspacePiece.get.id="bad id"
+          of 7:q.standardUi.get.toolbarCount=2
+          else:q.standardUi.get.historyGeneration=some(0'u64)
+          expect UiError:discard verify(NodeKind.column,q,caps,"标题")
+        for other in 0..2:
+          expect UiError:discard checkTypedCapabilities("workspace",column,p,caps,mode,text="标题",
+            select=(if other==0:some(SelectProps()) else:none(SelectProps)),
+            popover=(if other==1:some(PopoverProps(name:"标题")) else:none(PopoverProps)),
+            overlay=(if other==2:some(defaultOverlayProps(overlayDialog)) else:none(OverlayProps)))
+
+  test "named message viewport cannot borrow a navigation or unnamed scroll root":
+    for mode in [compatible,strict]:
+      var caps=fullCapabilities()
+      caps.untitledContainersOnly=true
+      caps.namedMessageViewport=true
+      caps.titledContainerRoles={UiRole.scrollArea}
+      caps.controls.incl(cfGalleryMessages)
+      caps.controls.excl(cfGalleryNavigation)
+      let raw=ui(column,text="消息",styles=style({"height":"160"}),attributes=style({"ui_role":"scrollArea","ui_message_tail":"0"}))
+      let p=normalizeProps(raw)
+      template verify(k,pp,c,n:untyped):untyped=checkTypedCapabilities("messages",k,pp,c,mode,text=n)
+      discard verify(NodeKind.column,p,caps,"消息")
+      for title in ["","别名"]:
+        expect UiError:discard verify(NodeKind.column,p,caps,title)
+      expect UiError:discard verify(NodeKind.row,p,caps,"消息")
+      for missing in 0..4:
+        var c=caps
+        case missing
+        of 0:c.namedMessageViewport=false
+        of 1:c.controls.excl(cfGalleryMessages)
+        of 2:c.scrollAreas.excl(saVertical)
+        of 3:c.titledContainerRoles={}
+        else:c.standardUi.excl(UiRole.scrollArea)
+        expect UiError:discard verify(NodeKind.column,p,c,"消息")
+      caps.controls.incl(cfGalleryNavigation)
+      for shape in 0..6:
+        var pp=p
+        case shape
+        of 0:pp.standardUi.get.messageTail=none(uint64)
+        of 1:pp.standardUi.get.galleryScrollable=true
+        of 2:pp.standardUi.get.toolbarCount=2
+        of 3:pp.accessibility.label=some("其他")
+        of 4:pp.control.label=some("其他")
+        of 5:pp.layout.height=default(typeof(pp.layout.height))
+        else:pp.standardUi.get.role=UiRole.galleryStepperRail
+        expect UiError:discard verify(NodeKind.column,pp,caps,"消息")
+      for sidecar in 0..2:
+        expect UiError:discard checkTypedCapabilities("messages",column,p,caps,mode,text="消息",
+          select=(if sidecar==0:some(SelectProps()) else:none(SelectProps)),
+          popover=(if sidecar==1:some(PopoverProps(name:"消息")) else:none(PopoverProps)),
+          overlay=(if sidecar==2:some(defaultOverlayProps(overlayDialog)) else:none(OverlayProps)))
+
+  test "direct managed message and popover roots validate raw input on mount and refresh":
+    for mode in [compatible,strict]:
+      for popup in [false,true]:
+        var caps=fullCapabilities()
+        caps.untitledContainersOnly=true
+        caps.namedMessageViewport=true
+        caps.controls.incl(cfGalleryMessages)
+        caps.titledContainerRoles={UiRole.scrollArea,UiRole.popover}
+        caps.popovers={pfNonModal}
+        var name="阅读区"
+        var serial=0
+        proc render():Node =
+          let child=button("更新",key="rename",onClick=proc(e:Event)=
+            name="新阅读区";inc serial)
+          if popup:
+            return ui(column,key="owner",text=name,children= @[child],attributes=style({"ui_role":"popover"}),
+              popover=some(PopoverProps(name:name)))
+          ui(column,key="owner",text=name,styles=style({"height":"160"}),attributes=style({
+            "ui_role":"scrollArea","ui_message_tail": $serial}),
+            children= @[ui(column,attributes=style({"ui_role":"scrollAreaContent"}),children= @[child])])
+        let parent=defineComponent[int,int]("Owner",
+          proc(c:MountContext,p:int):int=0,
+          proc(c:ComponentContext,p,m:int):UiDescription=hostShell(column(@[]),@[host(render())]))
+        let runtime=if popup:newRuntime(componentApplication(component(parent,0),"owner",400,300))
+          else:newRuntime(app(render))
+        let recording=newRecordingBackend(caps)
+        let session=attachBackend(runtime,recording.backend,makeHost(),mode)
+        let handle=session.handleFor(runtime.find("owner").id)
+        check session.acceptedEntities[handle].props.control.label==some("阅读区")
+        let creates=recording.creates
+        check runtime.dispatchRefresh("rename",Event(kind:click))
+        check recording.creates==creates
+        check session.acceptedEntities[handle].props.control.label==some("新阅读区")
+        session.dispose();runtime.closeRuntime()
+      for invalid in 0..2:
+        let node=if invalid==2:ui(column,text="普通具名容器")
+          else:ui(column,text=(if invalid==0:"" else:"消息"),styles=style({"height":"160"}),
+            attributes=style({"ui_role":"scrollArea","ui_message_tail":"0"}),
+            popover=(if invalid==1:some(PopoverProps(name:"消息")) else:none(PopoverProps)))
+        var caps=fullCapabilities()
+        caps.untitledContainersOnly=true;caps.namedMessageViewport=true
+        caps.controls.incl(cfGalleryMessages);caps.titledContainerRoles={UiRole.scrollArea}
+        let recording=newRecordingBackend(caps)
+        expect UiError:
+          let runtime=newRuntime(app(proc():Node=node))
+          defer:runtime.closeRuntime()
+          discard attachBackend(runtime,recording.backend,makeHost(),mode)
+        check recording.creates==0 and recording.applyCalls==0
+
+  test "Apple plain ports reject a named container before creating any views":
+    var creates = 0
+    let ports = ApplePorts(
+      create: proc(h:NodeHandle,k:NodeKind,b:uint64):pointer =
+        inc creates
+        nil,
+      write: proc(v:pointer,e:MountedEntity)=discard,
+      measure: proc(v:pointer,a:DipSize):DipSize=a,
+      place: proc(v:pointer,frame,clip:DipRect,i:int)=discard,
+      drop: proc(v:pointer) {.raises:[].}=discard)
+    for attrs in [default(Styles), style({"ui_role": "galleryGroupBox"})]:
+      let runtime = newRuntime(app(proc():Node=ui(column,text="组",attributes=attrs)))
+      expect UiError: discard mountApple(runtime,ports,DipSize(width:320,height:240),1,"Apple test")
+      check creates == 0
+      runtime.closeRuntime()
+
+  test "accepted group title update reaches the existing native binding":
+    var title = "原始标题"
+    let runtime = newRuntime(app(proc():Node =
+      ui(NodeKind.column,key="group",text=title,attributes=style({"ui_role":"galleryGroupBox"}),
+        children= @[button("rename",key="rename",onClick=proc(e:Event)=title="更新后")])) )
+    var caps = fullCapabilities()
+    caps.untitledContainersOnly = true
+    caps.titledContainerRoles = {UiRole.galleryGroupBox}
+    let recording = newRecordingBackend(caps)
+    let session = attachBackend(runtime, recording.backend, makeHost(), strict)
+    let group = session.handleFor(runtime.find("group").id)
+    check session.acceptedEntities[group].props.accessibility.label == some("原始标题")
+    let creates = recording.creates
+    check runtime.dispatchRefresh("rename", Event(kind: click))
+    check session.acceptedEntities[group].props.accessibility.label == some("更新后")
+    check recording.creates == creates
+    session.dispose()
+    runtime.closeRuntime()
 
   test "100000 rows mount only viewport":
     var items: seq[string]

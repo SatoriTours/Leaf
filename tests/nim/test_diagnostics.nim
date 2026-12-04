@@ -124,6 +124,22 @@ suite "Nim diagnostics and build pipeline":
     let report = doctorReport()
     check report["implementation"].getStr == "nim"
     check "2.2.6" in report["tools"]["nim"].getStr
-    when not defined(windows): check not report["host_available"].getBool
+    when defined(linux) and defined(amd64):
+      require findExe("gcc").len > 0 and fileExists(report["library"].getStr / "leaf.nim")
+      require execCmdEx("pkg-config --atleast-version=4.14 gtk4").exitCode == 0
+      check report["host_available"].getBool
+      let empty = root / "no-gtk-pc"
+      createDir(empty)
+      let oldLib = getEnv("PKG_CONFIG_LIBDIR"); let hadLib = existsEnv("PKG_CONFIG_LIBDIR")
+      let oldPath = getEnv("PKG_CONFIG_PATH"); let hadPath = existsEnv("PKG_CONFIG_PATH")
+      defer:
+        if hadLib: putEnv("PKG_CONFIG_LIBDIR", oldLib) else: delEnv("PKG_CONFIG_LIBDIR")
+        if hadPath: putEnv("PKG_CONFIG_PATH", oldPath) else: delEnv("PKG_CONFIG_PATH")
+      putEnv("PKG_CONFIG_LIBDIR", empty); delEnv("PKG_CONFIG_PATH")
+      require execCmdEx("pkg-config --exists gtk4").exitCode != 0
+      let missing = doctorReport()
+      check not missing["host_available"].getBool
+      check "gtk4 >= 4.14" in missing["host_error"].getStr
+    elif not defined(windows): check not report["host_available"].getBool
     check report["desktop_backend"].getStr == "native"
     check not report.hasKey("gpui")

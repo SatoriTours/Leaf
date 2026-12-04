@@ -59,6 +59,7 @@ type Win32Calls* = object
   themePartSize*: proc(theme: HTHEME, dc: HDC, part,state: int32, rect: ptr RECT, mode: int32, size: ptr SIZE): int32 {.closure, raises: [CatchableError].}
   themeMargins*: proc(theme: HTHEME, dc: HDC, part,state,property: int32, rect: ptr RECT, margins: ptr MARGINS): int32 {.closure, raises: [CatchableError].}
   rectRegion*: proc(left,top,right,bottom: int32): HRGN {.closure, raises: [CatchableError].}
+  unionRegion*: proc(dest, part: HRGN): int32 {.closure, raises: [CatchableError].}
   setRegion*: proc(window: HWND, region: HRGN, redraw: BOOL): int32 {.closure, raises: [CatchableError].}
   scrollInfo*: proc(window: HWND, bar: int32, info: ptr SCROLLINFO): BOOL {.closure, raises: [CatchableError].}
   setScrollInfo*: proc(window: HWND, bar: int32, info: ptr SCROLLINFO, redraw: BOOL): int32 {.closure, raises: [CatchableError].}
@@ -155,6 +156,7 @@ proc systemWin32Calls*(): Win32Calls =
   result.themePartSize = proc(theme: HTHEME, dc: HDC, part,state: int32, rect: ptr RECT, mode: int32, size: ptr SIZE): int32 = GetThemePartSize(theme,dc,part,state,rect,mode,size)
   result.themeMargins = proc(theme: HTHEME, dc: HDC, part,state,property: int32, rect: ptr RECT, margins: ptr MARGINS): int32 = GetThemeMargins(theme,dc,part,state,property,rect,margins)
   result.rectRegion = proc(left,top,right,bottom: int32): HRGN = CreateRectRgn(left,top,right,bottom)
+  result.unionRegion = proc(dest, part: HRGN): int32 = CombineRgn(dest, dest, part, 2) # RGN_OR
   result.setRegion = proc(window: HWND, region: HRGN, redraw: BOOL): int32 = SetWindowRgn(window,region,redraw)
   result.scrollInfo = proc(window: HWND, bar: int32, info: ptr SCROLLINFO): BOOL = GetScrollInfo(window,bar,info)
   result.setScrollInfo = proc(window: HWND, bar: int32, info: ptr SCROLLINFO, redraw: BOOL): int32 = SetScrollInfo(window,bar,info,redraw)

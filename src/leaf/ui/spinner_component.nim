@@ -7,6 +7,7 @@ import ../[core, component_description, animation, animation_state]
 type SpinnerProps = object
   label: string
   key: string
+  rail: bool
 
 let SpinnerComponent = defineComponent[SpinnerProps, Animation[float64]]("StandardSpinner",
   proc(ctx: MountContext, p: SpinnerProps): Animation[float64] =
@@ -14,10 +15,15 @@ let SpinnerComponent = defineComponent[SpinnerProps, Animation[float64]]("Standa
       repeat=forever, autoplay=true)),
   proc(ctx: ComponentContext, p: SpinnerProps, rot: Animation[float64]): UiDescription =
     host(core.ui(NodeKind.tag, text=p.label, key=p.key,
-      styles=style({"width": "16", "height": "16"}),
-      attributes=style({"ui_role": "spinner", "ui_angle": $int(round(ctx.value(rot)))}))))
+      styles=(if p.rail:style({"width":"full","height":"8"}) else:style({"width":"16","height":"16"})),
+      attributes=style({"ui_role": (if p.rail:"galleryIndeterminateProgress" else:"spinner"),
+        "ui_angle": $int(round(ctx.value(rot)))}))))
 
 proc spinner*(label = "Loading", key = ""): UiDescription =
   ## Fixed 16 DIP square geometry, non-empty accessible name, managed animation loop.
   if label.len == 0: fail("spinner requires non-empty label")
   component(SpinnerComponent, SpinnerProps(label: label, key: key), key=key)
+
+proc progressSpinner*(label,key:string):UiDescription =
+  if label.len==0:fail("indeterminate progress requires a non-empty label")
+  component(SpinnerComponent, SpinnerProps(label:label,key:key,rail:true),key=key)

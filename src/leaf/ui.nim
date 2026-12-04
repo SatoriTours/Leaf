@@ -4,11 +4,12 @@
 import std/[tables, math, options]
 from ./styles import MaxStyleNumber, normalizeProps
 import ./[core, ui_contract, overlay_protocol, select_protocol,
-  popover_protocol, scroll_area_protocol, radio_group_protocol]
+  popover_protocol, scroll_area_protocol, radio_group_protocol,
+  component_description]
 export select_protocol, popover_protocol, scroll_area_protocol, radio_group_protocol
 import ./ui/tokens
-import ./ui/[skeleton_component, spinner_component]
-export skeleton_component, spinner_component
+import ./ui/[skeleton_component, spinner_component, desktop]
+export skeleton_component, spinner_component, desktop
 export ui_contract, tokens
 
 proc attributes(role: UiRole, variant = UiVariant.default,
@@ -107,9 +108,17 @@ proc fieldError*(value: string, key = ""): Node =
 
 proc checkbox*(label: string, checked: bool, onChange: Callback = nil,
     key = "", disabled = false, invalid = false): Node =
-  ## Boolean controlled subset; mixed/indeterminate is not implemented.
+  ## Legacy Boolean controlled subset.
   var attrs=attributes(UiRole.checkbox,invalid=invalid)
   attrs["checked"] = $checked
+  core.ui(NodeKind.checkbox,key=key,text=label,disabled=disabled,
+    onChange=(if disabled:nil else:onChange),attributes=attrs,
+    styles=style({"height":"20"}))
+
+proc checkbox*(label: string, state: CheckState, onChange: Callback = nil,
+    key = "", disabled = false, invalid = false): Node =
+  var attrs = attributes(UiRole.checkbox,invalid=invalid)
+  attrs["check_state"] = $state
   core.ui(NodeKind.checkbox,key=key,text=label,disabled=disabled,
     onChange=(if disabled:nil else:onChange),attributes=attrs,
     styles=style({"height":"20"}))
@@ -123,13 +132,16 @@ proc switch*(label: string, checked: bool, onChange: Callback = nil,
     styles=style({"height":"20"}))
 
 proc radioItem(value, label, key: string, disabled, checked: bool,
-    handler: Callback): Node =
+    handler: Callback,mark=RatingMark.none): Node =
   var attrs = attributes(UiRole.radioGroupItem)
   attrs["radio_value"] = value
   attrs["checked"] = $checked
+  let layout=if mark==RatingMark.none:style({"height":"20"})
+    else:style({"width":"34","height":"34"})
+  if mark!=RatingMark.none:attrs["ui_rating_mark"]= $mark
   core.ui(NodeKind.checkbox, key=key, text=label, disabled=disabled,
     onChange=(if disabled or handler == nil: nil else: handler),
-    attributes=attrs, styles=style({"height":"20"}))
+    attributes=attrs, styles=layout)
 
 proc radioRequest(value: string, handler: Callback): Callback =
   ## A radio option never owns the business callback: activation becomes one
@@ -145,20 +157,22 @@ proc radioGroupItem*(value, label: string, key = "", disabled = false): Node =
   ## interactive on its own and carries no boolean business callback.
   radioItem(value, label, key, disabled, false, nil)
 
-proc radioGroup*(items: openArray[Node], value: string, label = "", key = "",
-    disabled = false, onChange: Callback = nil): Node =
-  ## Controlled vertical single selection over real native radio buttons.
+proc buildRadioGroup(items: openArray[Node], value, label, key: string,
+    disabled:bool,onChange:Callback,horizontal:bool): Node =
+  ## Controlled single selection over real native radio buttons.
   ## The accepted value is state held by the caller; an empty value means
   ## nothing is selected, and a click or Space key only requests a value.
   ## Options must be non-empty and unique, and an accepted value that no longer
   ## exists is refused instead of silently falling back to the first option.
   var states: seq[RadioItem]
+  var marks:seq[RatingMark]
   for item in items:
     if item == nil: fail("radio group requires standard options")
     let props = normalizeProps(item)
     if props.standardUi.isNone or props.standardUi.get.role != UiRole.radioGroupItem:
       fail("radio group requires standard radio options")
     let optionValue = props.control.radioValue.get("")
+    marks.add(props.standardUi.get.ratingMark)
     states.add(RadioItem(value: optionValue, enabled: not (item.disabled or disabled),
       checked: value.len != 0 and optionValue == value))
   let reason = radioSelectionReason(states, value)
@@ -168,12 +182,23 @@ proc radioGroup*(items: openArray[Node], value: string, label = "", key = "",
     let optionValue = states[index].value
     options.add(radioItem(optionValue, item.text, item.key,
       item.disabled or disabled, optionValue == value,
-      radioRequest(optionValue, onChange)))
+      radioRequest(optionValue,onChange),marks[index]))
   var attrs = attributes(UiRole.radioGroup)
   attrs["radio_value"] = value
-  core.ui(NodeKind.column, key=key, text=label, children=options,
-    disabled=disabled, styles=style({"gap":"12", "width":"full"}),
+  let layout=if horizontal:style({"gap":"6","padding":"16","width":"full"})
+    else:style({"gap":"12","width":"full"})
+  core.ui((if horizontal:NodeKind.row else:NodeKind.column), key=key, text=label, children=options,
+    disabled=disabled, styles=layout,
     attributes=attrs)
+
+proc radioGroup*(items: openArray[Node], value: string, label = "", key = "",
+    disabled = false, onChange: Callback = nil): Node =
+  buildRadioGroup(items,value,label,key,disabled,onChange,false)
+
+proc horizontalRadioGroup*(items:openArray[Node],value:string,label="",key="",
+    disabled=false,onChange:Callback=nil):Node =
+  ## In a row, horizontal and vertical arrows also request the focused option.
+  buildRadioGroup(items,value,label,key,disabled,onChange,true)
 
 proc theme*(mode: UiColorMode, child: Node, key = ""): Node =
   ## Explicit window-root configuration, not a nested/local theme component.
@@ -183,6 +208,13 @@ proc theme*(mode: UiColorMode, child: Node, key = ""): Node =
   attrs["ui_color_mode"] = $mode
   core.ui(NodeKind.column, key=key, children= @[child],
     styles=style({"width":"full"}), attributes=attrs)
+
+proc theme*(mode: UiColorMode, child: UiDescription, key = ""): UiDescription =
+  ## Managed-description overload for window-root runtime theme switching.
+  var attrs = attributes(UiRole.theme)
+  attrs["ui_color_mode"] = $mode
+  hostShell(core.ui(NodeKind.column, key=key,
+    styles=style({"width":"full"}), attributes=attrs), @[child])
 
 proc badge*(value: string, key = "", variant = UiVariant.default): Node =
   ## Noninteractive text badge. link is a color variant, not a hyperlink.
@@ -398,12 +430,13 @@ proc alertDialogAction*(label: string, onClick: Callback, key = "",
 
 proc overlayNode(kind: OverlayKind, title: string, open: bool,
                  children: seq[Node], onDismiss: Callback, key: string,
-                 closable: bool, width: float64): Node =
+                 closable: bool, width: float64,dockRight=false): Node =
   if title.len == 0: fail("modal overlay requires a title")
   var overlay = defaultOverlayProps(kind)
   overlay.open = open
   overlay.closable = closable
   overlay.width = width
+  overlay.dockRight = dockRight
   let reason = invalidOverlayReason(overlay)
   if reason.len != 0: fail(reason)
   core.ui(NodeKind.column, key = key, text = title, children = children,
@@ -424,6 +457,15 @@ proc dialog*(title: string, open: bool, content: seq[Node] = @[],
   if content.len > 0: children.add(dialogContent(content))
   if footer.len > 0: children.add(dialogFooter(footer))
   overlayNode(overlayDialog, title, open, children, onDismiss, key, closable, width)
+
+proc sheet*(title:string,open:bool,content:seq[Node],description="",footer:seq[Node]= @[],
+    onDismiss:Callback=nil,key="",width=360.0):Node =
+  ## Controlled modal right-edge Sheet, fixed requested DIP width (not resizable).
+  var header= @[dialogTitle(title)]
+  if description.len>0:header.add(dialogDescription(description))
+  var children= @[dialogHeader(header,trailing=dialogClose()),dialogContent(content)]
+  if footer.len>0:children.add(dialogFooter(footer))
+  overlayNode(overlayDialog,title,open,children,onDismiss,key,true,width,dockRight=true)
 
 proc alertDialog*(title: string, cancel: Node, open: bool, action: Node = nil,
              description = "", content: seq[Node] = @[], onDismiss: Callback = nil,

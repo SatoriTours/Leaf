@@ -63,8 +63,17 @@ type
 proc compatibleNode(node: Node): Node =
   # Compatibility normalization ignores unknown attributes and uses permissive widget defaults.
   # Keep that behavior while converting recognized properties once.
+  let source = node.attributes
+  let galleryText = block:
+    if node.kind != NodeKind.text or "ui_role" notin source:
+      false
+    else:
+      try:
+        parseEnum[UiRole](source["ui_role"]) in {UiRole.galleryAvatar, UiRole.galleryIcon}
+      except ValueError:
+        false # The role itself is retained for normalizeProps to reject.
   var attrs: Styles
-  for name, value in node.attributes:
+  for name, value in source:
     case name
     of "ui_role", "ui_variant", "ui_size", "ui_invalid", "ui_loading", "ui_color_mode", "ui_opacity", "ui_angle":
       # Required standard semantics are never sanitized into legacy defaults.
@@ -76,7 +85,11 @@ proc compatibleNode(node: Node): Node =
           "warning", "info", "outline", "ghost", "secondary", "selected"]: value
           else: "default"
     of "button_icon", "button_leading":
-      if node.kind == NodeKind.button: attrs[name] = value
+      if node.kind == NodeKind.button or (name=="button_icon" and
+          (galleryText or (node.kind==NodeKind.checkbox and source.getOrDefault("ui_role","")=="galleryToggle"))):
+        attrs[name] = value
+    of "check_state":
+      attrs[name] = value
     of "single_line", "reading_role":
       if node.kind == NodeKind.text: attrs[name] = value
     of "checked":
@@ -86,7 +99,9 @@ proc compatibleNode(node: Node): Node =
       # A radio option's declared value and a radio group's accepted value are
       # required semantics, not an optional decoration: the compatible policy
       # keeps them on the only kinds that can carry them.
-      if node.kind in {NodeKind.column, NodeKind.checkbox}: attrs[name] = value
+      if node.kind in {NodeKind.column, NodeKind.checkbox} or
+          (node.kind==NodeKind.row and source.getOrDefault("ui_role","")=="radioGroup"):
+        attrs[name] = value
     of "value":
       if node.kind == NodeKind.progress:
         if "ui_role" in node.attributes:

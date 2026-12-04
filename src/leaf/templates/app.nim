@@ -1,6 +1,6 @@
 import leaf
 import leaf/app_resources
-when not defined(android): import leaf/project
+when not (defined(android) or defined(js)): import leaf/project
 
 component ProjectDemo:
   prop message: string
@@ -22,6 +22,6 @@ component ProjectDemo:
 proc projectDemoApp*(resources: HostResources = nil): Application =
   let message = if resources != nil: resources.readAsset("message.txt")
     else:
-      when defined(android): raise newException(UiError, "Android application requires HostResources")
+      when defined(android) or defined(js): raise newException(UiError, "this application host requires HostResources")
       else: readFile(asset("message.txt"))
   app(ProjectDemo, (message: message), title = "Leaf Project Demo")

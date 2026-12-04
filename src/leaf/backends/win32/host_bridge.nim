@@ -15,8 +15,12 @@ type
     matchesSession*: proc(session: BackendSession): bool {.closure, raises: [].}
     modalTarget*: proc(): HWND {.closure, raises: [].}
     pointerButton*: proc(window: HWND) {.closure, raises: [].}
-      ## Called from the production dispatch for a real mouse-button press with
-      ## the window the message targeted. Owned-scope decisions stay in the backend.
+      ## Called from the real mouse-button dispatch before dialog routing.
+    observePointer*: proc(window:HWND,message:UINT) {.closure,raises:[].}
+      ## Optional motion/leave observation, including ordinary native children.
+      ## No new pump or polling; the backend owns any tracking receipt.
+    observeEscape*: proc() {.closure,raises:[].}
+      ## Close transient help before USER32 may translate Escape. Never consumes it.
     modalScrollable*: proc(): bool {.closure, raises: [].}
       ## The top modal level scrolls its content. Tab then belongs to the modal's
       ## logical focus order instead of USER32's traversal, which cannot reach a

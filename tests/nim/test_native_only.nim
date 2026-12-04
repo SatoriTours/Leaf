@@ -29,7 +29,12 @@ suite "native-only product contract":
     check not report["tools"].hasKey("rustc")
 
   test "unimplemented desktop targets are explicit, with headless still available":
-    when not defined(windows):
+    when defined(linux) and defined(amd64):
+      let path = getEnv("PATH")
+      defer: putEnv("PATH",path)
+      putEnv("PATH","")
+      expect UiError: resolveBuild(backendNative).validateHost()
+    elif not defined(windows):
       var refused = false
       try: resolveBuild(backendNative).validateHost()
       except UiError as error:

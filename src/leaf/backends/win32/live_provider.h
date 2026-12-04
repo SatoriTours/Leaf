@@ -9,7 +9,7 @@
 typedef struct LeafLiveContext LeafLiveContext;
 typedef struct LeafLiveProvider LeafLiveProvider;
 /* All owner operations require the context UI thread. Names are nonempty,
-   valid UTF-16 with at most 65535 code units. Kinds: 1=status, 2=alert. */
+   valid UTF-16 with at most 65535 code units. Kinds: 1=status, 2=alert, 5=scroll pane. */
 int32_t leaf_live_context_new(LeafLiveContext **out);
 int32_t leaf_live_context_close(LeafLiveContext **context);
 /* Only at an ordinary owner turn, outside synchronous SendMessage/COM input.
@@ -23,6 +23,14 @@ int32_t leaf_live_drain(LeafLiveContext *context);
 int32_t leaf_live_context_set_wake(LeafLiveContext *context,void *window,uint32_t message);
 int32_t leaf_live_create(LeafLiveContext *,void *window,int kind,const uint16_t *name,LeafLiveProvider **out);
 int32_t leaf_live_stage(LeafLiveProvider *,int kind,const uint16_t *name);
+/* RangeValue on a real trackbar. The accepted snapshot owns the range and
+   reportable value. A SetValue request posts one scalar guarded by its cookie. */
+int32_t leaf_range_create(LeafLiveContext *,void *window,const uint16_t *name,
+                          uintptr_t cookie,uint32_t message,int controlType,LeafLiveProvider **out);
+int32_t leaf_expand_create(LeafLiveContext *,void *,const uint16_t *,uintptr_t,uint32_t,LeafLiveProvider **);
+int32_t leaf_expand_stage(LeafLiveProvider *,const uint16_t *,int expanded,int enabled);
+int32_t leaf_range_stage(LeafLiveProvider *,const uint16_t *name,int minimum,int maximum,
+                         int step,int value,int enabled,int readOnly);
 /* accept is pointer-only: no COM, OS calls, allocation, deallocation or events. */
 void leaf_live_accept(LeafLiveProvider *);
 void leaf_live_discard(LeafLiveProvider *);

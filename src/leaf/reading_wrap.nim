@@ -12,6 +12,8 @@ proc readingLineDip*(role: ReadingRole): float64 =
   case role
   of ReadingRole.title: 36
   of ReadingRole.heading: 28
+  of ReadingRole.messageBody: 18
+  of ReadingRole.messageCaption: 16
   else: 27.5
 
 proc scalar8(text: string, start: int): Scalar =

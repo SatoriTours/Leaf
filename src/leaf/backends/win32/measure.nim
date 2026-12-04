@@ -1,7 +1,8 @@
 ## Owned system-font/GDI/theme measurement. Native acquisition is lazy, after lease.
-import std/[math, unicode]
+import std/[math, unicode, options, tables, sets]
 import ../../[core, styles, native_layout]
-import ./[api, calls, reading_text]
+import ../../ui/gallery_tokens
+import ./[api, calls, reading_text, capabilities]
 
 type
   PendingDC = object
@@ -10,11 +11,13 @@ type
     old: HGDIOBJ
     selected: bool
   NativeFontRole* = enum defaultFont, headingFont, captionFont, controlFont, smallControlFont, cardTitleFont, labelFont, hintFont, emptyTitleFont, readingFont, readingTitleFont, readingHeadingFont
+  FontKey* = tuple[role: NativeFontRole, height, weight: int32] # zero means inherit, never an explicit size
   NativeMeasure* = ref object
     calls: Win32Calls
     parent: HWND
     fonts: array[NativeFontRole, HFONT]
-    themed, standardFonts: bool
+    styled: Table[FontKey, HFONT]
+    themed, standardFonts, galleryFonts: bool
     dpi: int
     pending: seq[PendingDC]
     themes: seq[HTHEME]
@@ -27,7 +30,14 @@ const
   BpCheckBox = 3'i32
   TsTrue = 1'i32
   TmtContentMargins = 3602'i32
-  EditStyle = WS_CHILD or WS_BORDER or 0x80'u32 # ES_AUTOHSCROLL, as in backend
+  SingleEditMeasureStyle* = WS_CHILD or WS_BORDER or 0x80'u32 # legacy single-line intrinsic
+
+func stockEditStyle*(multiline, border: bool): DWORD =
+  result = WS_CHILD or WS_CLIPSIBLINGS or WS_TABSTOP
+  if multiline:
+    result = result or 4'u32 or 0x40'u32 or 0x1000'u32 or WS_VSCROLL # wrap, autovscroll, wantreturn
+  else: result = result or 0x80'u32 # ES_AUTOHSCROLL
+  if border: result = result or WS_BORDER
 
 proc checkedWide*(text: string): seq[WCHAR] =
   if text.len > MaxStringBytes or validateUtf8(text) != -1 or '\0' in text:
@@ -98,19 +108,30 @@ proc finish(m: NativeMeasure, primary: var ref CatchableError) =
   if primary != nil: raise primary
 
 proc newNativeMeasure*(parent: HWND, calls: Win32Calls, themed = false,
-                       standardFonts = false): NativeMeasure =
+                       standardFonts = false, galleryFonts = false): NativeMeasure =
   let dpi = calls.dpi(parent)
   if dpi == 0: error("GetDpiForWindow")
-  NativeMeasure(parent: parent, calls: calls, dpi: int(dpi), themed: themed, standardFonts: standardFonts)
+  NativeMeasure(parent: parent, calls: calls, dpi: int(dpi), themed: themed,
+    standardFonts: standardFonts, galleryFonts: galleryFonts)
 
-proc ensureFont*(m: NativeMeasure, role = defaultFont): HFONT =
-  if m.fonts[role] == nil:
+proc fontKey*(m: NativeMeasure, role: NativeFontRole, d: DecorationProps): FontKey =
+  result.role = role
+  if d.fontSize.isSome:
+    result.height = fontPixelHeight(d.fontSize.get, m.dpi)
+  if d.weight.isSome:
+    result.weight = [400'i32, 500, 600, 700][ord(d.weight.get)]
+
+proc ensureFont*(m: NativeMeasure, key: FontKey): HFONT =
+  let role = key.role
+  let styled = key.height != 0 or key.weight != 0
+  result = if styled: m.styled.getOrDefault(key) else: m.fonts[role]
+  if result == nil:
     var ncm: NONCLIENTMETRICSW
     ncm.cbSize = UINT(sizeof(ncm))
     if m.calls.systemParameters(SPI_GETNONCLIENTMETRICS, ncm.cbSize,
         addr ncm, 0, UINT(m.dpi)) == 0: error("SystemParametersInfoForDpi")
     if m.themed:
-      let size = case role
+      var size = case role
         of defaultFont: 14
         of headingFont: 24
         of captionFont, smallControlFont: 12
@@ -120,6 +141,8 @@ proc ensureFont*(m: NativeMeasure, role = defaultFont): HFONT =
         of readingTitleFont: 27
         of readingHeadingFont: 17
         of emptyTitleFont: 18
+      if m.galleryFonts and role in {defaultFont,controlFont,labelFont}:
+        size = int(GalleryBodyFontSize)
       ncm.lfMessageFont.lfHeight = -int32(round(float64(size * m.dpi) / 96))
       ncm.lfMessageFont.lfWeight =
         if role in {headingFont, cardTitleFont, readingTitleFont, readingHeadingFont}: 600
@@ -135,13 +158,22 @@ proc ensureFont*(m: NativeMeasure, role = defaultFont): HFONT =
       for i,c in "Microsoft YaHei UI":
         ncm.lfMessageFont.lfFaceName[i] = WCHAR(ord(c))
       ncm.lfMessageFont.lfCharSet = 1 # DEFAULT_CHARSET
-      ncm.lfMessageFont.lfQuality = 4 # ANTIALIASED_QUALITY: grayscale, no system changes
-    m.fonts[role] = m.calls.createFont(addr ncm.lfMessageFont)
-    if m.fonts[role] == nil: error("CreateFontIndirectW")
-  m.fonts[role]
+      # CLEARTYPE_QUALITY: the modern families ask for subpixel text. The
+      # classic system theme keeps whatever the OS message font declares, so
+      # no measurement of the legacy path changes.
+      ncm.lfMessageFont.lfQuality = 5
+    if key.height != 0: ncm.lfMessageFont.lfHeight = key.height
+    if key.weight != 0: ncm.lfMessageFont.lfWeight = key.weight
+    result = m.calls.createFont(addr ncm.lfMessageFont)
+    if result == nil: error("CreateFontIndirectW")
+    if styled: m.styled[key] = result
+    else: m.fonts[role] = result
 
-proc fontDC(m: NativeMeasure, role = defaultFont): HDC =
-  let font = m.ensureFont(role)
+proc ensureFont*(m: NativeMeasure, role = defaultFont): HFONT =
+  m.ensureFont((role, 0'i32, 0'i32))
+
+proc fontDC(m: NativeMeasure, role = defaultFont, selected: HFONT = nil): HDC =
+  let font = if selected == nil: m.ensureFont(role) else: selected
   result = m.calls.getDC(m.parent)
   if result == nil: error("GetDC")
   m.pending.add(PendingDC(window: m.parent, dc: result))
@@ -179,14 +211,14 @@ proc textPixels(m: NativeMeasure, dc: HDC, value: seq[WCHAR]): SIZE =
   if result.cx < 0 or result.cy < 0: fail("invalid native text extent")
 
 proc measureText*(m: NativeMeasure, text: string, width = 0.0,
-                  role = defaultFont): DipSize =
+                  role = defaultFont, font: HFONT = nil): DipSize =
   let value = checkedWide(text)
   if classify(width) in {fcNan, fcInf, fcNegInf} or width < 0 or width > MaxStyleNumber:
     fail("native text width out of bounds")
   m.cleanResources()
   var primary: ref CatchableError
   try:
-    let dc = m.fontDC(role)
+    let dc = m.fontDC(role, font)
     var extent: SIZE
     if width > 0 and text.len > 0:
       let pixelWidth = max(1.0, round(width * float64(m.dpi) / 96.0))
@@ -218,20 +250,22 @@ proc measureReading*(m: NativeMeasure, value: string, width: float64,
   except CatchableError as error: primary = error
   m.finish(primary)
 
-proc measureButton*(m: NativeMeasure, text: string, enabled = true): DipSize =
+proc measureButton*(m: NativeMeasure, text: string, enabled = true, selected: HFONT = nil): DipSize =
   ## Use a hidden stock pushbutton with the actual message font. The v6 common
   ## controls manifest is required by BCM_GETIDEALSIZE; failure is not estimated.
   let title = checkedWide(text)
   m.cleanResources()
   var primary: ref CatchableError
   try:
-    let font = m.ensureFont()
+    let font = if selected == nil: m.ensureFont() else: selected
     let cls = checkedWide("BUTTON")
     let button = m.calls.createWindow(0, unsafeAddr cls[0], unsafeAddr title[0],
       WS_CHILD or WS_TABSTOP, 0, 0, 0, 0, m.parent, nil, GetModuleHandleW(nil), nil)
     if button == nil: error("CreateWindowExW measurement BUTTON")
     m.probes.add(button) # owner before font/state setup or query can fail
     discard m.calls.send(button, WM_SETFONT, cast[WPARAM](font), 0)
+    if selected != nil and cast[HFONT](m.calls.send(button, WM_GETFONT, 0, 0)) != font:
+      fail("measurement BUTTON did not install requested font")
     # EnableWindow returns the previous disabled state, not a success flag.
     discard m.calls.enable(button, BOOL(ord(enabled)))
     var ideal: SIZE # cx=cy=0: ask the system for both unconstrained dimensions
@@ -244,7 +278,8 @@ proc measureButton*(m: NativeMeasure, text: string, enabled = true): DipSize =
   m.finish(primary)
 
 proc measureInput*(m: NativeMeasure, value, placeholder: string,
-                   window: HWND = nil): DipSize =
+                   window: HWND = nil, selected: HFONT = nil,
+                   editStyle = SingleEditMeasureStyle): DipSize =
   ## window, when supplied, must be a real EDIT with this measurement's font/DPI.
   ## Otherwise use one hidden stock EDIT, never mutate a visible editor to measure.
   let text = checkedWide(value)
@@ -252,22 +287,28 @@ proc measureInput*(m: NativeMeasure, value, placeholder: string,
   m.cleanResources()
   var primary: ref CatchableError
   try:
-    let dc = m.fontDC()
+    let font = if selected == nil: m.ensureFont() else: selected
+    let dc = m.fontDC(selected=font)
     let fm = m.readMetrics(dc)
     let contentWidth = max(20.0 * float64(fm.tmAveCharWidth),
       max(float64(m.textPixels(dc, text).cx), float64(m.textPixels(dc, hint).cx)))
     var edit = window
-    if edit == nil:
+    if edit == nil or (selected != nil and
+        cast[HFONT](m.calls.send(edit, WM_GETFONT, 0, 0)) != font):
       let cls = checkedWide("EDIT")
-      edit = m.calls.createWindow(0, unsafeAddr cls[0], nil, EditStyle,
+      edit = m.calls.createWindow(0, unsafeAddr cls[0], nil, editStyle,
         0, 0, 0, 0, m.parent, nil, GetModuleHandleW(nil), nil)
       if edit == nil: error("CreateWindowExW measurement EDIT")
       m.probes.add(edit)
-      discard m.calls.send(edit, WM_SETFONT, cast[WPARAM](m.fonts[defaultFont]), 0)
+      discard m.calls.send(edit, WM_SETFONT, cast[WPARAM](font), 0)
+      if selected != nil and cast[HFONT](m.calls.send(edit, WM_GETFONT, 0, 0)) != font:
+        fail("measurement EDIT did not install requested font")
     let margins = cast[uint](m.calls.send(edit, EM_GETMARGINS, 0, 0))
     let horizontalMargins = float64((margins and 0xffff) + ((margins shr 16) and 0xffff))
+    # Intrinsic height is one font line, not the wrapped document height.
+    # Query EDIT text margins once; do not add a guessed scrollbar width.
     var border: RECT
-    if m.calls.adjustRect(addr border, EditStyle, 0, 0, UINT(m.dpi)) == 0:
+    if m.calls.adjustRect(addr border, editStyle, 0, 0, UINT(m.dpi)) == 0:
       error("AdjustWindowRectExForDpi EDIT")
     # Theme content margins describe the inner padding. In classic mode reserve
     # the system border units; never use a fixed DIP padding or font-height guess.
@@ -290,14 +331,12 @@ proc measureInput*(m: NativeMeasure, value, placeholder: string,
   m.finish(primary)
 
 proc measureCheckbox*(m: NativeMeasure, text: string, checked = false,
-                      disabled = false): DipSize =
+                      disabled = false, captionFont: HFONT = nil): DipSize =
   let value = checkedWide(text)
   m.cleanResources()
   var primary: ref CatchableError
   try:
     let dc = m.fontDC()
-    let fm = m.readMetrics(dc)
-    let extent = m.textPixels(dc, value)
     var glyph: SIZE
     var margins: MARGINS
     let cls = checkedWide("BUTTON")
@@ -312,6 +351,13 @@ proc measureCheckbox*(m: NativeMeasure, text: string, checked = false,
         margins = MARGINS()
     if glyph.cx <= 0 or glyph.cy <= 0:
       glyph = SIZE(cx: m.metricPixels(SmCxMenuCheck), cy: m.metricPixels(SmCyMenuCheck))
+    # Keep theme glyph/margins on the original system-DPI path. Reuse this
+    # owned DC for the caption; finish restores its original selection.
+    if captionFont != nil:
+      let old = m.calls.selectObject(dc,cast[HGDIOBJ](captionFont))
+      if old == nil or cast[int](old) == -1: error("SelectObject checkbox caption")
+    let fm = m.readMetrics(dc)
+    let extent = m.textPixels(dc,value)
     # A measured space separates text from the glyph. System border units reserve
     # the stock focus rectangle; theme content margins, if present, also apply.
     let gap = if text.len == 0: 0.0 else: float64(m.textPixels(dc, checkedWide(" ")).cx)
@@ -335,22 +381,36 @@ proc measureSeparator*(m: NativeMeasure): DipSize =
   DipSize(width: m.pixelsToDip(20.0 * float64(fm.tmAveCharWidth)),
     height: m.systemMetricDip(SmCyEdge))
 
-proc close*(m: NativeMeasure) =
+proc hasStyledFonts*(m: NativeMeasure): bool = m != nil and m.styled.len != 0
+
+proc pruneFonts*(m: NativeMeasure, held: HashSet[pointer], retiring = false) =
   if m == nil: return
   var primary: ref CatchableError
   try: m.cleanResources()
   except CatchableError as e: primary = e
-  # Pending DCs/probes can still reference the font. Keep it until they are gone.
+  # Failed DC restoration or probe destruction pins this entire pool for retry.
   if m.pending.len == 0 and m.probes.len == 0:
-    for font in m.fonts.mitems:
-      if font == nil: continue
+    var removed: seq[FontKey]
+    for key, font in m.styled:
+      if cast[pointer](font) in held: continue
       try:
-        if m.calls.deleteObject(cast[HGDIOBJ](font)) == 0: error("DeleteObject font")
-        font = nil
+        if m.calls.deleteObject(cast[HGDIOBJ](font)) == 0: error("DeleteObject styled font")
+        removed.add(key)
       except CatchableError as e: remember(primary, e)
+    for key in removed: m.styled.del(key)
+    if retiring:
+      for font in m.fonts.mitems:
+        if font == nil or cast[pointer](font) in held: continue
+        try:
+          if m.calls.deleteObject(cast[HGDIOBJ](font)) == 0: error("DeleteObject font")
+          font = nil
+        except CatchableError as e: remember(primary, e)
   if primary != nil: raise primary
 
+proc close*(m: NativeMeasure) = m.pruneFonts(default(HashSet[pointer]), retiring=true)
+
 proc liveFonts*(m: NativeMeasure): int =
+  result = m.styled.len
   for font in m.fonts:
     if font != nil: inc result
 proc liveDCs*(m: NativeMeasure): int = m.pending.len

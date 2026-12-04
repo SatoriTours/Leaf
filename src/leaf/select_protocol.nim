@@ -2,7 +2,7 @@
 ## navigation, popup anchoring and request retirement. No OS objects, no Node
 ## references, no callbacks: every refusal is a reason string or a ValueError so
 ## the caller raises its own error type.
-import std/[math, strutils]
+import std/[math, strutils, unicode]
 
 const
   MaxSelectOptions* = 1000
@@ -32,6 +32,7 @@ type
     ## open and value are the caller's accepted state; nothing in the native
     ## layer changes them on its own.
     open*: bool
+    editable*: bool ## A native EDIT owns text/focus while the SelectHost owns candidates.
     value*: string
       ## Accepted option key; "" asks the trigger to show the placeholder.
     placeholder*: string
@@ -96,7 +97,7 @@ proc invalidSelectReason*(props: SelectProps): string =
     if option.key in keys:
       return "select option keys must be unique: " & option.key
     keys.add(option.key)
-  if props.usableCount == 0:
+  if props.usableCount == 0 and not props.editable:
     return "select requires at least one enabled option"
   if props.value.len != 0:
     let index = props.optionIndex(props.value)
@@ -105,6 +106,14 @@ proc invalidSelectReason*(props: SelectProps): string =
     if props.options[index].disabled:
       return "select value names a disabled option: " & props.value
   ""
+
+proc editableOptions*(options:openArray[SelectOption],query:string):seq[SelectOption] =
+  let fragment=unicode.toLower(strutils.strip(query))
+  for option in options:
+    if fragment.len==0 or fragment in unicode.toLower(option.label):
+      result.add(option)
+  if result.len==0:
+    result.add(SelectOption(key:"__leaf_no_matches",label:"没有匹配选项",disabled:true))
 
 proc selectWidth*(props: SelectProps): float64 =
   if props.width == 0.0: DefaultSelectWidth else: props.width
@@ -196,7 +205,7 @@ proc noticeValue*(props: SelectProps, notice: SelectNotice): string =
   props.options[index].key
 
 proc openRequestAllowed*(props: SelectProps): bool =
-  props.usableCount > 0
+  props.usableCount > 0 or (props.editable and props.options.len>0)
 
 proc planSelectPlacement*(anchorX, anchorY, anchorWidth, anchorHeight: float64,
     itemHeight: float64, itemCount: int,

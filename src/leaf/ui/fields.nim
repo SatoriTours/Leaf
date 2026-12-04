@@ -40,7 +40,7 @@ proc resolveFields*(entities:Table[NodeHandle,MountedEntity]):Table[NodeHandle,F
         scopes[h]=FieldScope()
       of UiRole.label:
         if scope!=NoHandle:scopes[scope].labels.add(h)
-      of UiRole.input,UiRole.textarea,UiRole.checkbox,UiRole.switch:
+      of UiRole.input,UiRole.textarea,UiRole.checkbox,UiRole.switch,UiRole.galleryDocument:
         if scope!=NoHandle:scopes[scope].controls.add(h)
       of UiRole.fieldDescription,UiRole.fieldError:
         if scope!=NoHandle:scopes[scope].details.add(h)

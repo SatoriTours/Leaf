@@ -1,7 +1,7 @@
 ## Private candidate geometry for Android virtual rows. No Views, Runtime,
 ## materialization or native callbacks live here. The accepted frame and its
 ## HeightIndex stay immutable; the native adapter will project this exact frame.
-import std/[math, sets, unicode]
+import std/[math, sets, unicode, options]
 import ../../[core, backend, native_list_layout, height_index]
 
 type
@@ -54,7 +54,7 @@ proc sameHeightContext(f:AndroidListFrame,p:HostListProps,width,scale:float64,
 
 proc prepareListGeometry*(g:AndroidListGeometry,p:HostListProps,width,viewport,
     scale:float64,fontEpoch:uint64,rows:seq[NativeRowBinding],
-    measured:seq[RowHeightSample],protected:seq[int] = @[]):AndroidListFrame =
+    measured:seq[RowHeightSample],protected:seq[int] = @[],absolute=none(float64)):AndroidListFrame =
   if g.pending!=nil: fail("Android list already has a geometry candidate")
   let reason=p.invalidReason(MaxListItems)
   if reason.len!=0: fail(reason)
@@ -97,10 +97,10 @@ proc prepareListGeometry*(g:AndroidListGeometry,p:HostListProps,width,viewport,
       fail("Android uniform row measurement differs from its declared height")
     candidate.heights.measure(sample.index,sample.height)
     sampled.incl(sample.index)
-  var wanted=g.desired
+  var wanted=absolute.get(g.desired)
   # An explicit intent, including one received after the previous prepare,
   # outranks anchoring. Only a known stable key from the same source can anchor.
-  if old!=nil and old.props.sourceGeneration==p.sourceGeneration and
+  if absolute.isNone and old!=nil and old.props.sourceGeneration==p.sourceGeneration and
       old.intent==g.intent and old.first<old.finish:
     for anchor in old.rows:
       if anchor.itemIndex!=old.first: continue

@@ -1,6 +1,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <oleauto.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <wchar.h>
 #include <string.h>

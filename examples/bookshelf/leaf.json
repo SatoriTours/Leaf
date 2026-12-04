@@ -4,5 +4,6 @@
   "version": "0.1.0",
   "entry": "main.nim",
   "include": ["main.nim"],
+  "platforms": {"android": {"entry": "main.nim"}},
   "backend": "native"
 }

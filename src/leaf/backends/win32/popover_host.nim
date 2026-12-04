@@ -44,6 +44,9 @@ type
     tabPending*: int      # 0 none, 1 forward, -1 backward
     pendingTab*: int      # direction kept until the caller accepts the close
     requestPending*: bool # one request per input, never re-sent each turn
+    ownerClickActivation*: bool # USER32 is transferring panel focus to its owner
+    outsideCloseSequence*: uint64
+    returnOutsideFocus*: bool
     needsLayout*: bool
     scale*: float64
     needsThemeRepaint*: bool
@@ -368,6 +371,9 @@ proc hide*(host: Win32Popover) {.raises: [CatchableError].} =
     host.tabPending = 0
     host.pendingTab = 0
     host.requestPending = false
+    host.ownerClickActivation = false
+    host.outsideCloseSequence = 0
+    host.returnOutsideFocus = false
     if host.shown and host.windows.panel != nil:
       discard host.calls.showWindow(host.windows.panel, SwHide)
     host.shown = false
@@ -384,6 +390,9 @@ proc noteTemporaryHidden*(host: Win32Popover) {.raises: [].} =
   host.shown = false
   host.pendingTab = 0
   host.requestPending = false
+  host.ownerClickActivation = false
+  host.outsideCloseSequence = 0
+  host.returnOutsideFocus = false
 
 proc isVisible*(host: Win32Popover): bool {.raises: [].} =
   host != nil and host.shown and host.windows.panel != nil and

@@ -19,7 +19,7 @@ typedef struct AndroidContext {
     jobject view;
     jobject assets;
     AAssetManager *asset_manager;
-    jmethodID measure,stage,apply,discard,replay,bind,dispose,edit,active,selection,geometry,protection;
+    jmethodID measure,stage,apply,discard,replay,bind,dispose,edit,active,selection,geometry,protection,menu;
     jthrowable primary; /* local ref: cleared before the JNI entry returns */
     struct AndroidContext *next;
 } AndroidContext;
@@ -98,6 +98,7 @@ static int32_t command(void *raw,uint32_t tag,const uint8_t *data,size_t length,
     case 9: (*env)->CallVoidMethod(env,ctx->view,ctx->active,JNI_TRUE);break;
     case 10: (*env)->CallVoidMethod(env,ctx->view,ctx->active,JNI_FALSE);break;
     case 12: (*env)->CallVoidMethod(env,ctx->view,ctx->geometry,payload);break;
+    case 13: (*env)->CallVoidMethod(env,ctx->view,ctx->menu,payload);break;
     default: leaf_jni_fail(env,"java/lang/IllegalArgumentException","Unknown Android command");break;
     }
     int failed=(*env)->ExceptionCheck(env);
@@ -152,14 +153,67 @@ static void finish(JNIEnv *env,AndroidContext *ctx,int32_t status) {
     } else if(status!=0 && status!=5)
         leaf_jni_fail(env,"java/lang/IllegalStateException","Leaf Android native operation failed");
 }
-static jobject create_owner(JNIEnv *env,jobject assets,jbyteArray data,jbyteArray cache) {
+/* The original V6 bridge had no version field. Old JNI already advertises
+ * its own version; new JNI must also respect the parser in the loaded host. */
+static jint view_version(JNIEnv *env,jobject bridge) {
+    jclass cls=(*env)->GetObjectClass(env,bridge);
+    if(!cls)return 0;
+    jclass missing=(*env)->FindClass(env,"java/lang/NoSuchFieldError");
+    if(!missing)return 0;
+    jfieldID actions=(*env)->GetStaticFieldID(env,cls,"MAX_ACTION_ABI","I");
+    if(actions) {
+        jint max=(*env)->GetStaticIntField(env,cls,actions);
+        return max<16 ? max : 16;
+    }
+    jthrowable no_actions=(*env)->ExceptionOccurred(env);
+    if(!no_actions)return 0;
+    (*env)->ExceptionClear(env);
+    if(!(*env)->IsInstanceOf(env,no_actions,missing)) {
+        (*env)->Throw(env,no_actions);return 0;
+    }
+    jfieldID p2=(*env)->GetStaticFieldID(env,cls,"MAX_P2_ABI","I");
+    if(p2) {
+        jint max=(*env)->GetStaticIntField(env,cls,p2);
+        return max<12 ? max : 12;
+    }
+    jthrowable no_p2=(*env)->ExceptionOccurred(env);
+    if(!no_p2)return 0;
+    (*env)->ExceptionClear(env);
+    if(!(*env)->IsInstanceOf(env,no_p2,missing)) {
+        (*env)->Throw(env,no_p2);return 0;
+    }
+    jfieldID gallery=(*env)->GetStaticFieldID(env,cls,"MAX_GALLERY_ABI","I");
+    if(gallery) {
+        jint max=(*env)->GetStaticIntField(env,cls,gallery);
+        return max<10 ? max : 10;
+    }
+    jthrowable absent=(*env)->ExceptionOccurred(env);
+    if(!absent)return 0;
+    (*env)->ExceptionClear(env);
+    if(!(*env)->IsInstanceOf(env,absent,missing)) {
+        (*env)->Throw(env,absent);return 0;
+    }
+    jfieldID field=(*env)->GetStaticFieldID(env,cls,"MAX_VIEWS_ABI","I");
+    if(!field) {
+        jthrowable error=(*env)->ExceptionOccurred(env);
+        if(!error)return 0;
+        (*env)->ExceptionClear(env);
+        if((*env)->IsInstanceOf(env,error,missing))return 6;
+        (*env)->Throw(env,error);return 0;
+    }
+    jint max=(*env)->GetStaticIntField(env,cls,field);
+    return max<8 ? max : 8;
+}
+static jobject create_owner(JNIEnv *env,jobject bridge,jobject assets,jbyteArray data,jbyteArray cache) {
     if(!leaf_jni_check_owner(env)) return NULL;
     CallResult r=result(env);
     if(!r.object || (*env)->ExceptionCheck(env)) return NULL;
+    jint version=view_version(env,bridge);
+    if((*env)->ExceptionCheck(env))return NULL;
     AndroidContext *ctx=calloc(1,sizeof(*ctx));
     if(!ctx) { leaf_jni_fail(env,"java/lang/OutOfMemoryError","Leaf context allocation failed");return NULL; }
     if((*env)->GetJavaVM(env,&ctx->vm)!=JNI_OK) { free_context(env,ctx);return NULL; }
-    LeafAndroidCallbacks callbacks={5,sizeof(callbacks),ctx,command};
+    LeafAndroidCallbacks callbacks={(uint32_t)version,sizeof(callbacks),ctx,command};
     uint64_t owner=0;
     int32_t status;
     if(assets) {
@@ -200,8 +254,7 @@ static jobject create_owner(JNIEnv *env,jobject assets,jbyteArray data,jbyteArra
     return answer;
 }
 JNIEXPORT jobject JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_createOwner(JNIEnv *env,jobject self) {
-    (void)self;
-    return create_owner(env,NULL,NULL,NULL);
+    return create_owner(env,self,NULL,NULL,NULL);
 }
 JNIEXPORT jobject JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_createOwnerWithResources(
         JNIEnv *env,jobject self,jobject assets,jbyteArray data,jbyteArray cache) {
@@ -209,7 +262,7 @@ JNIEXPORT jobject JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_createOwnerWi
     if(!assets) {
         leaf_jni_fail(env,"java/lang/IllegalArgumentException","Missing Leaf AssetManager");return NULL;
     }
-    return create_owner(env,assets,data,cache);
+    return create_owner(env,self,assets,data,cache);
 }
 JNIEXPORT jobject JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_attach(JNIEnv *env,jobject self,
         jlong owner,jobject view,jdouble width,jdouble height,jdouble scale) {
@@ -238,6 +291,7 @@ JNIEXPORT jobject JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_attach(JNIEnv
         ctx->selection=(*env)->GetMethodID(env,cls,"selectionNative","([B)[D");
         ctx->geometry=(*env)->GetMethodID(env,cls,"geometryNative","([B)V");
         ctx->protection=(*env)->GetMethodID(env,cls,"collectProtectionNative","(J)V");
+        ctx->menu=(*env)->GetMethodID(env,cls,"menuNative","([B)V");
         (*env)->DeleteLocalRef(env,cls);
     }
     if((*env)->ExceptionCheck(env)) {
@@ -249,6 +303,24 @@ JNIEXPORT jobject JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_attach(JNIEnv
         (*env)->DeleteGlobalRef(env,ctx->view);ctx->view=NULL;
     }
     return finish_result(env,r,ctx,status,(uint64_t)owner,mount);
+}
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_resize(JNIEnv *env,jobject self,
+        jlong owner,jlong mount,jdouble width,jdouble height) {
+    (void)self;
+    if(!leaf_jni_check_owner(env))return JNI_FALSE;
+    AndroidContext *ctx=lookup((uint64_t)owner);
+    int32_t status=leaf_android_resize((uint64_t)owner,(uint64_t)mount,width,height);
+    finish(env,ctx,status);return status==0;
+}
+JNIEXPORT jobject JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_resizeResult(JNIEnv *env,jobject self,
+        jlong owner,jlong mount,jdouble width,jdouble height) {
+    (void)self;
+    if(!leaf_jni_check_owner(env))return NULL;
+    CallResult r=result(env);
+    if(!r.object || (*env)->ExceptionCheck(env))return NULL;
+    AndroidContext *ctx=lookup((uint64_t)owner);
+    int32_t status=leaf_android_resize_result((uint64_t)owner,(uint64_t)mount,width,height);
+    return finish_result(env,r,ctx,status,(uint64_t)owner,(uint64_t)mount);
 }
 JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_phase(JNIEnv *env,jobject self,
         jlong owner,jlong mount,jint phase) {
@@ -273,6 +345,246 @@ JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_event(JNIEnv
     int32_t status=leaf_android_event((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
         (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,(uint32_t)kind);
     finish(env,ctx,status);return status==0;
+}
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_menu(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding) {
+    (void)self;
+    if(!leaf_jni_check_owner(env)) return JNI_FALSE;
+    int32_t status=leaf_android_menu((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_tab(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jint index) {
+    (void)self;
+    if(!leaf_jni_check_owner(env) || index<0) return JNI_FALSE;
+    int32_t status=leaf_android_tab((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,
+        (uint32_t)index);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+/* Private Android pointer/keyboard receipt for the shared Workspace solver. */
+extern int32_t leaf_android_workspace(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint32_t,double,double);
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_workspace(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong root,jlong source,
+        jlong sequence,jlong revision,jint action,jdouble x,jdouble y) {
+    (void)self;
+    if(!leaf_jni_check_owner(env) || action<0)return JNI_FALSE;
+    int32_t status=leaf_android_workspace((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)root,(uint64_t)source,(uint64_t)sequence,(uint64_t)revision,
+        (uint32_t)action,x,y);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+/* Gallery Carousel facts are never native selection setters. */
+extern int32_t leaf_android_carousel(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint64_t,uint32_t);
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_carousel(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong root,jlong source,
+        jlong sequence,jlong revision,jlong binding,jint action) {
+    (void)self;
+    if(!leaf_jni_check_owner(env) || action<0)return JNI_FALSE;
+    int32_t status=leaf_android_carousel((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)root,(uint64_t)source,(uint64_t)sequence,(uint64_t)revision,
+        (uint64_t)binding,(uint32_t)action);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+/* Typed Editor reports canonical source and UTF-16 selection, never its folded display. */
+extern int32_t leaf_android_document_edit(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,const uint8_t *,size_t,uint32_t,uint32_t,int32_t,int32_t);
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_documentEdit(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jbyteArray value,jint phase,jboolean only,jint anchor,jint caret) {
+    (void)self;
+    if(!leaf_jni_check_owner(env) || !value || phase<0 || anchor<0 || caret<0)return JNI_FALSE;
+    jsize length=(*env)->GetArrayLength(env,value);
+    if(length>128*1024)return JNI_FALSE;
+    jbyte *bytes=length?(*env)->GetByteArrayElements(env,value,NULL):NULL;
+    if(length && !bytes)return JNI_FALSE;
+    int32_t status=leaf_android_document_edit((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,
+        (const uint8_t *)bytes,(size_t)length,(uint32_t)phase,(uint32_t)(only==JNI_TRUE),(int32_t)anchor,(int32_t)caret);
+    if(bytes)(*env)->ReleaseByteArrayElements(env,value,bytes,JNI_ABORT);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+/* A reader sends only the accepted UTF-16 span range, never an Android Intent. */
+extern int32_t leaf_android_document_link(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint32_t,uint32_t);
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_documentLink(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jint first,jint last) {
+    (void)self;
+    if(!leaf_jni_check_owner(env) || first<0 || last<=first)return JNI_FALSE;
+    int32_t status=leaf_android_document_link((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,
+        (uint32_t)first,(uint32_t)last);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+/* Private message viewport: actual DIP scroll facts and accepted model receipts. */
+extern int32_t leaf_android_message_scroll(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,double);
+extern int32_t leaf_android_message_unread(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint32_t);
+extern int32_t leaf_android_message_history(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint64_t);
+JNIEXPORT jint JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_messageScroll(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jdouble offset) {
+    (void)self;
+    if(!leaf_jni_check_owner(env))return -1;
+    return leaf_android_message_scroll((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,offset);
+}
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_messageUnread(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jint count) {
+    (void)self;
+    if(!leaf_jni_check_owner(env) || count<0)return JNI_FALSE;
+    int32_t status=leaf_android_message_unread((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,(uint32_t)count);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_messageHistory(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jlong generation) {
+    (void)self;
+    if(!leaf_jni_check_owner(env))return JNI_FALSE;
+    int32_t status=leaf_android_message_history((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,(uint64_t)generation);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+/* Private data receipts are revision-bound row or column indices. */
+extern int32_t leaf_android_data(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint32_t,uint32_t);
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_data(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jint gesture,jint index) {
+    (void)self;
+    if(!leaf_jni_check_owner(env) || gesture<0 || index<0) return JNI_FALSE;
+    int32_t status=leaf_android_data((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,
+        (uint32_t)gesture,(uint32_t)index);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+/* Private Gallery ABI15/16: no public callback-table or C header changes. */
+extern int32_t leaf_android_split(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint32_t);
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_split(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jint ratio) {
+    (void)self;
+    if(!leaf_jni_check_owner(env) || ratio<0) return JNI_FALSE;
+    int32_t status=leaf_android_split((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,
+        (uint32_t)ratio);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+extern int32_t leaf_android_select_choice(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,const uint8_t *,size_t);
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_selectChoice(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong root,
+        jlong sequence,jlong revision,jbyteArray key) {
+    (void)self;
+    if(!leaf_jni_check_owner(env) || !key)return JNI_FALSE;
+    jsize n=(*env)->GetArrayLength(env,key);
+    if(n<1 || n>128)return JNI_FALSE;
+    jbyte *bytes=(*env)->GetByteArrayElements(env,key,NULL);
+    if(!bytes)return JNI_FALSE;
+    int32_t status=leaf_android_select_choice((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)root,(uint64_t)sequence,(uint64_t)revision,
+        (const uint8_t *)bytes,(size_t)n);
+    (*env)->ReleaseByteArrayElements(env,key,bytes,JNI_ABORT);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+extern int32_t leaf_android_calendar_key(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint32_t);
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_calendarKey(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,jlong sequence,
+        jlong revision,jint code) {
+    (void)self;
+    if(!leaf_jni_check_owner(env) || code<0)return JNI_FALSE;
+    int32_t status=leaf_android_calendar_key((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint32_t)code);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+extern int32_t leaf_android_gallery_range(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,int32_t);
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_galleryRange(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,jlong sequence,
+        jlong revision,jint value) {
+    (void)self;
+    if(!leaf_jni_check_owner(env))return JNI_FALSE;
+    int32_t status=leaf_android_gallery_range((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(int32_t)value);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+extern int32_t leaf_android_structured_submit(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
+    uint64_t,uint64_t,uint64_t,uint32_t);
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_structuredSubmit(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,jlong sequence,
+        jlong revision,jlong binding,jint code) {
+    (void)self;
+    if(!leaf_jni_check_owner(env) || code<0)return JNI_FALSE;
+    int32_t status=leaf_android_structured_submit((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,(uint32_t)code);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_commandSubmit(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding) {
+    (void)self;
+    if(!leaf_jni_check_owner(env)) return JNI_FALSE;
+    int32_t status=leaf_android_command_submit((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_popover(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jint cause) {
+    (void)self;
+    if(!leaf_jni_check_owner(env)) return JNI_FALSE;
+    int32_t status=leaf_android_popover((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,
+        (uint32_t)cause);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_overlayDismiss(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jint source) {
+    (void)self;
+    if(!leaf_jni_check_owner(env)) return JNI_FALSE;
+    int32_t status=leaf_android_overlay_dismiss((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,(uint64_t)binding,
+        (uint32_t)source);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_toast(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jlong generation,jint reason) {
+    (void)self;
+    if(!leaf_jni_check_owner(env)) return JNI_FALSE;
+    int32_t status=leaf_android_toast((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,
+        (uint64_t)binding,(uint64_t)generation,(uint32_t)reason);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
+}
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_action(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jlong generation,jbyteArray id) {
+    (void)self;
+    if(!leaf_jni_check_owner(env)) return JNI_FALSE;
+    if(!id) return JNI_FALSE;
+    jsize length=(*env)->GetArrayLength(env,id);
+    if(length<1 || length>128) return JNI_FALSE;
+    jbyte *bytes=(*env)->GetByteArrayElements(env,id,NULL);
+    if(!bytes) return JNI_FALSE;
+    int32_t status=leaf_android_action((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,
+        (uint64_t)binding,(uint64_t)generation,(const uint8_t *)bytes,(size_t)length);
+    (*env)->ReleaseByteArrayElements(env,id,bytes,JNI_ABORT);
+    finish(env,lookup((uint64_t)owner),status);return status==0;
 }
 JNIEXPORT void JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_close(JNIEnv *env,jobject self,jlong owner) {
     (void)self;
@@ -314,6 +626,18 @@ JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_checked(JNIE
     int32_t status=leaf_android_checked((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
         (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,
         (uint64_t)binding,checked ? 1u : 0u);
+    finish(env,lookup((uint64_t)owner),status);
+    return status==0;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_checkState(JNIEnv *env,jobject self,
+        jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
+        jlong sequence,jlong revision,jlong binding,jint state) {
+    (void)self;
+    if(!leaf_jni_check_owner(env)) return JNI_FALSE;
+    int32_t status=leaf_android_check_state((uint64_t)owner,(uint64_t)activityMount,(uint64_t)session,
+        (uint64_t)eventMount,(uint64_t)handle,(uint64_t)sequence,(uint64_t)revision,
+        (uint64_t)binding,(uint32_t)state);
     finish(env,lookup((uint64_t)owner),status);
     return status==0;
 }

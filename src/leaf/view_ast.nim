@@ -3,11 +3,51 @@ import std/macros
 import ./core
 
 const Properties = [
-  "key", "styles", "children", "disabled", "variant", "placeholder",
+  "key", "styles", "children", "child", "disabled", "variant", "placeholder",
   "onClick", "onChange", "onSubmit", "keys", "builder", "rowHeight",
-  "estimatedHeight", "overscan", "gap", "height", "width", "align",
-  "color", "size", "value", "checked", "label", "heading", "description"
+  "estimatedHeight", "overscan", "gap", "padding", "px", "py",
+  "height", "width", "align", "justify", "flex",
+  "color", "size", "value", "checked", "label", "heading", "description",
+  "title", "subtitle", "sidebar", "sidebarWidth", "content", "contentPx",
+  "contentPy", "actions", "action", "control", "trailing", "active",
+  "selected", "icon", "badge", "meta"
 ]
+
+const SlotProperties* = [
+  "sidebar", "content", "child", "control", "action", "trailing"
+]
+
+const ContainerLayoutProperties* = [
+  "padding", "px", "py", "gap", "width", "height", "align", "justify"
+]
+
+proc isSlotProperty*(name: NimNode): bool =
+  if name.kind != nnkIdent: return false
+  for slot in SlotProperties:
+    if name.eqIdent(slot): return true
+
+proc isContainerLayoutProperty*(name: NimNode): bool =
+  if name.kind != nnkIdent: return false
+  for prop in ContainerLayoutProperties:
+    if name.eqIdent(prop): return true
+
+proc canonicalLayoutPropName*(name: NimNode): string =
+  for prop in ContainerLayoutProperties:
+    if name.eqIdent(prop): return prop
+  name.strVal
+
+proc layoutStyleEntry*(statement: NimNode): NimNode =
+  if statement[^1].len != 1: error("a layout property takes one value", statement)
+  let propName = canonicalLayoutPropName(statement[0])
+  var value = statement[^1][0]
+  if propName in ["width", "height"] and value.eqIdent("fill"):
+    value = newLit("full")
+  newTree(nnkExprColonExpr, newLit(propName), newCall(bindSym"$", value))
+
+proc hasStylesArg*(call: NimNode): bool =
+  for arg in call:
+    if arg.kind == nnkExprEqExpr and arg[0].eqIdent("styles"):
+      return true
 
 proc property*(node: NimNode): bool =
   if node.kind notin {nnkCall, nnkCommand} or node.len < 2 or

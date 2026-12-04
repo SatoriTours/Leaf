@@ -3,7 +3,8 @@ import std/[tables, deques, options]
 import ./[core, native_layout]
 const MaxMeasureEntries* = 2048 # Holds a thousand-control working set across both layout constraints.
 type
-  MeasureKey* = tuple[kind: NodeKind, label, placeholder: string, state: uint8, width, height: float64]
+  MeasureKey* = tuple[kind: NodeKind, label, placeholder: string, state: uint8, width, height: float64,
+    role: uint8, fontHeight, fontWeight: int32, multiline: bool]
   MeasureCache* = object
     entries: Table[MeasureKey, DipSize]
     order: Deque[MeasureKey]

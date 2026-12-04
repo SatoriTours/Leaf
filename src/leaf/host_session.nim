@@ -11,6 +11,8 @@ type
     apply*: proc() {.closure.}
     accept*: proc(revision:uint64) {.closure,raises:[].}
     discardPrepared*: proc() {.closure,raises:[].}
+    # Optional no-scope notification: retire external staging metadata only.
+    # Without it Leaf can clear its own pending batch/lease, not external state.
     faultPrepared*:proc() {.closure,raises:[].}
     # Optional accepted-metadata view for backend sessions. Native consumers
     # expose their prepared accepted map without duplicating it; custom test
@@ -134,9 +136,21 @@ proc attachHostSession*(runtime:Runtime,consumer:HostConsumer):HostSession=
         abort:proc(scoped:bool)=session.dropPending(scoped)))
   except CatchableError:
     session.dropPending()
-    if consumer.lease==session.lease:consumer.lease=0
-    session.disposed=true
     raise
+  finally:
+    # No committer is published until installCommitter returns. Even when the
+    # scope unwinds with a Defect, release our claim without calling it again.
+    if session.token==0:
+      defer:
+        if consumer.lease==session.lease:consumer.lease=0
+        session.disposed=true
+      if consumer.lease==session.lease and session.pendingWire.nextRevision!=0:
+        let primary=getCurrentException()
+        try: session.dropPending(scoped=false)
+        except Defect as secondary:
+          # A broken no-fail metadata hook cannot replace the install error.
+          if primary==nil:raise
+          primary.msg.add("; pending retirement failed: " & secondary.msg)
   session
 proc dispatch*(session:HostSession,handle:NodeHandle,sequence,observedRevision,generation,binding:uint64,event:Event):bool=
   if not session.alive or generation!=1 or binding!=1 or sequence<=session.lastSequence or

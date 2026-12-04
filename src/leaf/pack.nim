@@ -1,13 +1,10 @@
 ## Compile and stage whole release batches before a no-overwrite hardlink commit.
 import std/[os, tempfiles, json, tables, strutils, algorithm, strtabs, monotimes, times, options]
-import ./[targets, android_build, android_tools, android_job, android_apk]
+import ./[targets, android_build, android_tools, android_job, android_apk, web_build]
 import ./[core, project, native_binary, package_files, licenses, archives, checksum, build, process_io]
 
 proc nativeTarget*(): string =
-  when defined(linux): "linux"
-  elif defined(macosx): "macos"
-  elif defined(windows): "windows"
-  else: "unsupported"
+  hostTarget()
 
 proc publishArtifacts*(files: seq[(string, string)]) =
   var published: seq[(string, string)]
@@ -66,6 +63,42 @@ proc checkApplication(binary, cwd: string) =
     sleep(10)
   if process.code != 0: fail("packaged application --check failed (exit " & $process.code & ")\n" & process.output.diagnosticText())
 
+proc checkLinuxExecutable(path: string) =
+  # nativeBinary checks ELF64/endianness/CPU. ET_DYN also describes shared libraries:
+  # accept only x86_64 glibc executables with the runtime loader and a file-backed entry.
+  let f = open(path, fmRead)
+  defer: f.close()
+  let size = uint64(f.getFileSize())
+  proc readAt(offset: uint64, count: int): string =
+    if offset > size or uint64(count) > size - offset: fail("truncated Linux ELF executable")
+    f.setFilePos(int64(offset))
+    result = newString(count)
+    if f.readBuffer(addr result[0], count) != count: fail("truncated Linux ELF executable")
+  proc le(bytes: string, offset, count: int): uint64 =
+    for i in 0..<count: result = result or (uint64(ord(bytes[offset+i])) shl (8*i))
+  let header = readAt(0, 64)
+  let entry = le(header, 24, 8)
+  let start = le(header, 32, 8)
+  let count = le(header, 56, 2)
+  if le(header, 54, 2) != 56 or count == 0 or count > 1024 or start > size or count*56 > size-start:
+    fail("invalid Linux ELF program headers")
+  var hasLoader, hasEntry: bool
+  for i in 0..<int(count):
+    let ph = readAt(start + uint64(i)*56, 56)
+    let offset = le(ph, 8, 8)
+    let length = le(ph, 32, 8)
+    if offset > size or length > size-offset: fail("invalid Linux ELF segment")
+    case le(ph, 0, 4)
+    of 3: # PT_INTERP
+      const loader = "/lib64/ld-linux-x86-64.so.2\0"
+      hasLoader = length == uint64(loader.len) and readAt(offset, loader.len) == loader
+    of 1: # PT_LOAD, PF_X
+      let address = le(ph, 16, 8)
+      if (le(ph, 4, 4) and 1) != 0 and entry != 0 and entry >= address and entry-address < length:
+        hasEntry = true
+    else: discard
+  if not hasLoader or not hasEntry: fail("Linux package requires a glibc x86_64 executable, not a shared library")
+
 proc packAndroid(project:Project,output,binaryOverride,backend:string):seq[string] =
   discard resolveBuild(project.backend,"android",backend)
   if not project.android.enabled:fail("leaf.json requires platforms.android.entry")
@@ -112,20 +145,75 @@ proc packAndroid(project:Project,output,binaryOverride,backend:string):seq[strin
   publishArtifacts(publications)
   @[destination / name,destination / noticeName]
 
+proc packWeb(project: Project, output, binaryOverride, backend: string): seq[string] =
+  discard resolveBuild(project.backend, "web", backend)
+  if binaryOverride.len > 0: fail("--binary is not supported for web packages")
+  if project.webEntry.len == 0: fail("web pack requires platforms.web.entry")
+  validateOutput(project, output)
+  let destination = absolutePath(output)
+  let name = project.slug & "-" & project.version & "-web.zip"
+  for suffix in ["", ".sha256"]:
+    let path = destination / (name & suffix)
+    if fileExists(path) or dirExists(path) or symlinkExists(path):
+      fail("refusing to overwrite release artifact: " & path)
+
+  beginInterruptHandling()
+  defer: endInterruptHandling()
+  # Share the build layout, but keep all intermediate outputs out of the source project.
+  let work = createTempDir("leaf-web-pack-", "")
+  defer: removeDir(work)
+  let job = startWebBuild(project, libraryPath(), compiler(), work)
+  defer: job.close()
+  while not job.poll():
+    checkCancelled()
+    sleep(10)
+  if job.process.code != 0: fail("Web package build failed\n" & job.process.output.diagnosticText())
+
+  createDir(destination)
+  let stage = createTempDir(".leaf-pack-", "", destination)
+  defer: removeDir(stage)
+  let bundle = stage / project.slug
+  copyRegular(job.html, bundle / "index.html")
+  copyRegular(job.html.parentDir / "app.js", bundle / "app.js")
+  let notices = bundle / "licenses"
+  collectLicenses(notices)
+  for relative in implicitLicensePaths(project):
+    copyLicenseTree(project, relative, notices / "application" / relative)
+  writeFile(bundle / "README.txt", project.name & " " & project.version &
+    "\nExtract the entire ZIP, then open index.html in a browser. Keep app.js beside it.\n" &
+    "No server or compiler is needed. See licenses/ for notices.\n")
+  let zip = stage / name
+  writeZip(archiveFiles(bundle, ""), zip)
+  writeFile(zip & ".sha256", sha256File(zip) & "  " & name & "\n")
+  publishArtifacts(@[(zip, destination / name), (zip & ".sha256", destination / (name & ".sha256"))])
+  @[destination / name]
+
+proc linuxOutputPath(output: string): string =
+  # A parent after a directory name can mean different things before and after
+  # symlink resolution. Check the raw spelling; leading parents are unambiguous.
+  var named = false
+  for part in output.split({DirSep, AltSep}):
+    if part == "..":
+      if named: fail("ambiguous Linux release output: parent component after a directory name")
+    elif part notin ["", "."]:
+      named = true
+  normalizedPath(absolutePath(output))
+
 proc pack*(project: Project, target, output: string, binaryOverride = "", backend = ""): seq[string] =
+  if target == "web": return packWeb(project, output, binaryOverride, backend)
   if target=="android":return packAndroid(project,output,binaryOverride,backend)
-  discard resolveBuild(project.backend, target = "windows", backend = backend)
-  if target != "windows":
-    fail("native packaging not implemented for " & target & "; supported targets: windows, android")
-  let targets = @["windows"]
+  if target notin ["windows", "macos", "linux"]:
+    fail("native packaging not implemented for " & target & "; supported targets: windows, macos, linux, android, web")
+  let selection = resolveBuild(project.backend, target, backend)
+  if target == "macos": selection.validateHost()
+  let targets = @[target]
   beginInterruptHandling()
   defer: endInterruptHandling()
   let files = collectFiles(project)
   let implicitLicenses = implicitLicensePaths(project)
-  validateOutput(project, output)
-  # Child compilation and self-check use different working directories.
-  # Resolve once against the caller's cwd so staging paths remain valid there.
-  let destination = absolutePath(output)
+  # Use the same absolute path for validation and all staging/publication writes.
+  let destination = if target == "linux": linuxOutputPath(output) else: absolutePath(output)
+  validateOutput(project, destination)
   createDir(destination)
   let stage = createTempDir(".leaf-pack-", "", destination)
   defer: removeDir(stage)
@@ -150,7 +238,8 @@ proc pack*(project: Project, target, output: string, binaryOverride = "", backen
     if built:
       if item != nativeTarget(): fail("provide a native application binary for foreign target " & item)
       let staged = readProject(appRoot)
-      let job = startBuild(staged, stage / ("application-" & item).addFileExt(ExeExt), stage / ("cache-" & item), isolatedConfig = true)
+      let job = startBuild(staged, stage / ("application-" & item).addFileExt(ExeExt), stage / ("cache-" & item), isolatedConfig = true,
+        selection = some(selection))
       try:
         while not job.pollBuild():
           checkCancelled()
@@ -161,9 +250,29 @@ proc pack*(project: Project, target, output: string, binaryOverride = "", backen
     else:
       if not isAbsolute(binary): binary = absolutePath(project.root / binary)
       binary = checkBinarySource(project, binary)
-    let architecture = nativeBinary(binary, item)
-    if architecture != "x86_64": fail("native Windows packaging requires an x86_64 application")
-    copyRegular(binary, executable)
+    # Inspect the private Linux copy; keep the established Windows/macOS path unchanged.
+    if item == "linux": copyRegular(binary, executable)
+    let architecture = nativeBinary((if item == "linux": executable else: binary), item)
+    if item == "linux":
+      if architecture != "x86_64": fail("native Linux packaging requires an x86_64 application")
+      checkLinuxExecutable(executable)
+      # Compilation uses the complete include set. Keep declared data (even a .nim
+      # served as an asset), not the compiler inputs, in the Linux runtime bundle.
+      for file in files:
+        if not file.directory and not file.relative.startsWith("assets/") and
+            (file.relative.endsWith(".nim") or file.relative.endsWith(".nims") or
+             file.relative.endsWith(".nim.cfg") or file.relative.extractFilename == "nim.cfg"):
+          removeFile(appRoot / file.relative)
+      writeFile(appRoot / "leaf.json", pretty(%*{"name": project.name, "identifier": project.identifier,
+        "version": project.version, "backend": "native"}) & "\n")
+      let inventory = licenseRoot / "inventory.json"
+      var notices = parseFile(inventory)
+      notices["system_dependencies"] = %*["Linux x86_64 glibc and GTK 4 (libgtk-4.so.1) with their system dependencies",
+        "SQLite (libsqlite3.so.0) for applications using system SQLite; not bundled"]
+      writeFile(inventory, notices.pretty() & "\n")
+    if item == "windows" and architecture != "x86_64":
+      fail("native Windows packaging requires an x86_64 application")
+    if item != "linux": copyRegular(binary, executable)
     when defined(posix): setFilePermissions(executable, {fpUserRead, fpUserWrite, fpUserExec, fpGroupRead, fpGroupExec, fpOthersRead, fpOthersExec})
     if settings.icon.len > 0:
       let icon = checkSource(project.root, settings.icon)
@@ -177,7 +286,10 @@ proc pack*(project: Project, target, output: string, binaryOverride = "", backen
     writeFile(resources / "README.txt", "Native Nim application: " & project.name & " " & project.version & "\n" &
       "Executable: " & (if item == "macos": "../MacOS/" else: "bin/") & executable.extractFilename & "\n" &
       "Assets are resolved relative to the executable; working directory is unrestricted.\n" &
-      "Desktop uses Windows system-native controls; no rendering bridge is bundled.\n" &
+      (if item == "linux":
+        "Linux x86_64: compatible glibc, GTK 4 (libgtk-4.so.1), its runtime dependencies and a display.\n" &
+        "Applications using system SQLite also require libsqlite3.so.0. No compiler or SDK is needed.\n"
+       else: "Desktop uses " & (if item == "macos": "AppKit" else: "Windows") & " system-native controls.\n") &
       "Headless --check and --headless require no display. See licenses/inventory.json.\n" &
       "Application signing/notarization is a separate release step.\n")
     if built: checkApplication(executable, stage)

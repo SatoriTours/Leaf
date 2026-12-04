@@ -1,0 +1,12 @@
+{
+  "root": "agent-artifacts/leaf/2026-12-03-three-platform/linux-sdk-r3-r1",
+  "package": "package/componentgallery-0.1.0-linux-x86_64.tar.gz",
+  "package_sha256": "6160fdb48f80ce00261ac063100066b4b8f6c8074d840b912354f7ad8258798d",
+  "elf_member": "componentgallery/bin/componentgallery",
+  "elf_sha256": "8d94e356346ff08987fd1dbcf03d3cde121f252c8eaaa0c425ba6211c82d2fe7",
+  "report": "gallery-package-regression.md",
+  "report_sha256": "79bedd7fde4025bf58631d2820c0a3cd3f16fcf2d8dfbffdfade02b6320ea99e",
+  "checksums": "gallery-package-regression-evidence/SHA256SUMS",
+  "checksums_sha256": "5dbe6cea7c66d0fc17535bcfd36dcad09f9e6e73835a5ad24a773036fe38ca8e",
+  "scope": "GTK 4.14.5 / X11（Xvfb）；从默认 Button 走正式入口；范围仅为该 Gallery 包，不含 Speech。"
+}

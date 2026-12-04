@@ -1,12 +1,29 @@
 ## UI-only lifecycle registrations and accepted deferred events. This layer
 ## knows Runtime/State contracts, never component descriptions or managed trees.
 import std/[tables, sets, algorithm, monotimes, options]
-import ./[core, component_state, task_contracts, task_worker, commit_map]
+import ./[core, component_state, task_contracts, commit_map]
+when not defined(js): import ./task_worker
 
 const
   LifecycleRecordBytesInternal* = 128
   MaxLifecycleEventsInternal* = 4 * MaxNodes
   MaxCleanupRecordsInternal* = MaxLifecycleEventsInternal + MaxNodes
+
+when not defined(js):
+  type
+    TaskRequest = ref object
+      identity, generation, closeEpoch, activityEpoch: uint64
+      scope: TaskScope
+      key, input: string
+      work: TaskWork
+      onResult: TaskResultHandler
+      onError: TaskErrorHandler
+      maxResultBytes: int
+      ticket: WorkerTicket
+      current, submitted: bool
+    TaskIntent = object
+      request: TaskRequest
+      cancelId: uint64
 
 type
   OwnerStamp* = object
@@ -39,24 +56,11 @@ type
     kind: LifecyclePhase
     epoch: uint64
     active: bool
-  TaskRequest = ref object
-    identity, generation, closeEpoch, activityEpoch: uint64
-    scope: TaskScope
-    key, input: string
-    work: TaskWork
-    onResult: TaskResultHandler
-    onError: TaskErrorHandler
-    maxResultBytes: int
-    ticket: WorkerTicket
-    current, submitted: bool
-  TaskIntent = object
-    request: TaskRequest
-    cancelId: uint64
   TaskIntentFrame* = ref object
-    intents: seq[TaskIntent]
-    starts: seq[TaskRequest]
-    cancellations: seq[TaskRequest]
-    published, rejected: bool
+    when not defined(js):
+      intents: seq[TaskIntent]
+      starts, cancellations: seq[TaskRequest]
+      published, rejected: bool
   TaskAttempt* = ref object
     service: TaskService
     frame: TaskIntentFrame
@@ -73,10 +77,11 @@ type
     pendingRecords: int
     nextGeneration: uint64
     pumping, supported, retired, intentsTouched: bool
-    nextIdentity, nextRequestGeneration: uint64
-    intents: seq[TaskIntent]
-    records: array[64, TaskRequest]
-    pool: TaskWorkerPool
+    when not defined(js):
+      nextIdentity, nextRequestGeneration: uint64
+      intents: seq[TaskIntent]
+      records: array[64, TaskRequest]
+      pool: TaskWorkerPool
     closeEpoch: uint64
     cleanup: seq[LifecycleEvent]
     cleanupCursor: int
@@ -151,7 +156,8 @@ proc preparedTaskBytesInternal*(attempt: TaskAttempt): int =
 
 # An explicit thread-local owner pins pools independently of Runtime/service
 # cycles. Only finalizeTaskPoolServiceInternal removes a pin, after UI join.
-var poolPins {.threadvar.}: seq[TaskWorkerPool]
+when not defined(js):
+  var poolPins {.threadvar.}: seq[TaskWorkerPool]
 
 proc configureTaskServiceInternal*(service: TaskService, supported: bool) =
   service.requireUi()
@@ -161,8 +167,11 @@ proc configureTaskServiceInternal*(service: TaskService, supported: bool) =
   service.supported = supported
 
 proc scopeChargeInternal*(registration: OwnerRegistration): int =
-  if registration.explicitScope: fail("duplicate explicit task scope")
-  if registration.hasScope: 0 else: LifecycleRecordBytesInternal
+  when defined(js):
+    fail(BackgroundTasksUnavailableInternal) # Before charging or changing the owner.
+  else:
+    if registration.explicitScope: fail("duplicate explicit task scope")
+    if registration.hasScope: 0 else: LifecycleRecordBytesInternal
 
 proc configureScopeInternal*(registration: OwnerRegistration,
     retention: TaskRetention): TaskScope =
@@ -200,8 +209,9 @@ proc requireCancelBoundary(service: TaskService) =
 proc hasTaskIntents*(service: TaskService): bool = service.intentsTouched
 proc sealTaskIntentsInternal*(service: TaskService): TaskIntentFrame =
   service.requireUi()
-  service.intentsTouched = false
-  TaskIntentFrame(intents: move(service.intents))
+  when not defined(js):
+    service.intentsTouched = false
+    return TaskIntentFrame(intents: move(service.intents))
 
 proc utf8ScalarWidth(message: string, index: int): int =
   let first = ord(message[index])
@@ -223,157 +233,161 @@ proc utf8ScalarWidth(message: string, index: int): int =
       scalar notin 0xD800..0xDFFF
   if valid: width else: 0
 
-proc validTaskKey(key: string): bool =
-  if key.len == 0 or key.len > 256: return false
-  var index = 0
-  while index < key.len:
-    let width = utf8ScalarWidth(key, index)
-    if width == 0: return false
-    index += width
-  true
+when not defined(js):
+  proc validTaskKey(key: string): bool =
+    if key.len == 0 or key.len > 256: return false
+    var index = 0
+    while index < key.len:
+      let width = utf8ScalarWidth(key, index)
+      if width == 0: return false
+      index += width
+    true
 
-proc startTaskInternal*(service: TaskService, scope: TaskScope, key, input: string,
-    work: TaskWork, onResult: TaskResultHandler, onError: TaskErrorHandler,
-    maxResultBytes: int): TaskHandle =
-  service.requireTaskAccess(scope)
-  if not validTaskKey(key): fail("task key must be 1..256 valid UTF-8 bytes")
-  if input.len > 1048576: fail("task input exceeds 1 MiB")
-  if maxResultBytes notin 1..1048576: fail("task result reservation must be 1..1048576 bytes")
-  if work == nil or onResult == nil: fail("task requires work and onResult")
-  # Pending replacements retain only their final bytes/closures. Include every
-  # still-unsettled worker reservation, even if a cancellation is also pending.
-  var inputs = input.len
-  var results = maxResultBytes
-  var count = 1
-  if service.pool != nil:
-    let stats = service.pool.workerPoolStats()
-    inputs += stats.inputBytes
-    results += stats.resultBytes
-    count += stats.reservedTasks
-  for intent in service.intents:
-    let pending = intent.request
-    if pending != nil and not (pending.scope.taskOwnerInternal == scope.taskOwnerInternal and pending.key == key):
-      inputs += pending.input.len
-      results += pending.maxResultBytes
-      inc count
-  if count > 64 or inputs > 8388608 or results > 8388608:
-    fail("task pending reservation capacity exceeded")
-  if service.nextIdentity == high(uint64): fail("task identity exhausted")
-  inc service.nextIdentity
-  for i in countdown(service.intents.high, 0):
-    let pending = service.intents[i].request
-    if pending != nil and pending.scope.taskOwnerInternal == scope.taskOwnerInternal and pending.key == key:
-      service.intents.delete(i)
-  let request = TaskRequest(identity: service.nextIdentity, scope: scope,
-    key: key, input: input, work: work, onResult: onResult, onError: onError,
-    maxResultBytes: maxResultBytes)
-  service.intents.add(TaskIntent(request: request))
-  service.intentsTouched = true
-  newTaskHandleInternal(service, request.identity)
-
-proc cancelTaskInternal*(service: TaskService, handle: TaskHandle) =
-  service.requireCancelBoundary()
-  if handle.taskDomainInternal != service: fail("task handle belongs to another Runtime")
-  if service.retired:return
-  var found = false
-  for request in service.records:
-    if request != nil and request.current and request.identity == handle.taskIdInternal: found = true
-  for intent in service.intents:
-    if intent.request != nil and intent.request.identity == handle.taskIdInternal: found = true
-    if intent.cancelId == handle.taskIdInternal: found = false
-  if found:
-    service.intentsTouched = true
-    var pendingOnly = false
-    for i in countdown(service.intents.high, 0):
-      if service.intents[i].request != nil and service.intents[i].request.identity == handle.taskIdInternal:
-        service.intents.delete(i)
-        pendingOnly = true
-    if not pendingOnly: service.intents.add(TaskIntent(cancelId: handle.taskIdInternal))
-
-proc taskCurrentInternal*(service: TaskService, handle: TaskHandle): bool =
-  service.requireUi()
-  if handle.taskDomainInternal != service: return false
-  for request in service.records:
-    if request != nil and request.identity == handle.taskIdInternal: return request.current
-
-proc taskWorkerStatsInternal*(service: TaskService): WorkerPoolStats =
-  service.requireUi()
-  if service.pool != nil: service.pool.workerPoolStats() else: default(WorkerPoolStats)
-
-proc clearPrepared(service: TaskService, frame: TaskIntentFrame) {.raises: [].} =
-  if frame == nil or frame.published: return
-  for request in frame.starts:
+  proc startTaskInternal*(service: TaskService, scope: TaskScope, key, input: string,
+      work: TaskWork, onResult: TaskResultHandler, onError: TaskErrorHandler,
+      maxResultBytes: int): TaskHandle =
+    service.requireTaskAccess(scope)
+    if not validTaskKey(key): fail("task key must be 1..256 valid UTF-8 bytes")
+    if input.len > 1048576: fail("task input exceeds 1 MiB")
+    if maxResultBytes notin 1..1048576: fail("task result reservation must be 1..1048576 bytes")
+    if work == nil or onResult == nil: fail("task requires work and onResult")
+    # Pending replacements retain only their final bytes/closures. Include every
+    # still-unsettled worker reservation, even if a cancellation is also pending.
+    var inputs = input.len
+    var results = maxResultBytes
+    var count = 1
     if service.pool != nil:
-      try: service.pool.ackCompletion(request.ticket)
-      except ValueError as error: raiseAssert(error.msg)
-    request.ticket = default(WorkerTicket)
-  frame.starts.setLen(0)
-  frame.cancellations.setLen(0)
+      let stats = service.pool.workerPoolStats()
+      inputs += stats.inputBytes
+      results += stats.resultBytes
+      count += stats.reservedTasks
+    for intent in service.intents:
+      let pending = intent.request
+      if pending != nil and not (pending.scope.taskOwnerInternal == scope.taskOwnerInternal and pending.key == key):
+        inputs += pending.input.len
+        results += pending.maxResultBytes
+        inc count
+    if count > 64 or inputs > 8388608 or results > 8388608:
+      fail("task pending reservation capacity exceeded")
+    if service.nextIdentity == high(uint64): fail("task identity exhausted")
+    inc service.nextIdentity
+    for i in countdown(service.intents.high, 0):
+      let pending = service.intents[i].request
+      if pending != nil and pending.scope.taskOwnerInternal == scope.taskOwnerInternal and pending.key == key:
+        service.intents.delete(i)
+    let request = TaskRequest(identity: service.nextIdentity, scope: scope,
+      key: key, input: input, work: work, onResult: onResult, onError: onError,
+      maxResultBytes: maxResultBytes)
+    service.intents.add(TaskIntent(request: request))
+    service.intentsTouched = true
+    newTaskHandleInternal(service, request.identity)
+
+  proc cancelTaskInternal*(service: TaskService, handle: TaskHandle) =
+    service.requireCancelBoundary()
+    if handle.taskDomainInternal != service: fail("task handle belongs to another Runtime")
+    if service.retired:return
+    var found = false
+    for request in service.records:
+      if request != nil and request.current and request.identity == handle.taskIdInternal: found = true
+    for intent in service.intents:
+      if intent.request != nil and intent.request.identity == handle.taskIdInternal: found = true
+      if intent.cancelId == handle.taskIdInternal: found = false
+    if found:
+      service.intentsTouched = true
+      var pendingOnly = false
+      for i in countdown(service.intents.high, 0):
+        if service.intents[i].request != nil and service.intents[i].request.identity == handle.taskIdInternal:
+          service.intents.delete(i)
+          pendingOnly = true
+      if not pendingOnly: service.intents.add(TaskIntent(cancelId: handle.taskIdInternal))
+
+  proc taskCurrentInternal*(service: TaskService, handle: TaskHandle): bool =
+    service.requireUi()
+    if handle.taskDomainInternal != service: return false
+    for request in service.records:
+      if request != nil and request.identity == handle.taskIdInternal: return request.current
+
+  proc taskWorkerStatsInternal*(service: TaskService): WorkerPoolStats =
+    service.requireUi()
+    if service.pool != nil: service.pool.workerPoolStats() else: default(WorkerPoolStats)
+
+  proc clearPrepared(service: TaskService, frame: TaskIntentFrame) {.raises: [].} =
+    if frame == nil or frame.published: return
+    for request in frame.starts:
+      if service.pool != nil:
+        try: service.pool.ackCompletion(request.ticket)
+        except ValueError as error: raiseAssert(error.msg)
+      request.ticket = default(WorkerTicket)
+    frame.starts.setLen(0)
+    frame.cancellations.setLen(0)
 
 proc rejectTaskIntentsInternal*(service: TaskService, frame: TaskIntentFrame) {.raises: [].} =
-  service.clearPrepared(frame)
-  if frame != nil and not frame.published:
-    frame.rejected = true
-    frame.intents.setLen(0)
-  service.intents.setLen(0)
-  service.intentsTouched = false
-
-proc finalOwner(service: TaskService, request: TaskRequest,
-    updates: seq[OwnerUpdate]): bool =
-  let owner = request.scope.taskOwnerInternal
-  var registration = service.owners.getOrDefault(owner)
-  var active = registration != nil and registration.active
-  for update in updates:
-    if update.registration.stamp.owner == owner:
-      registration = if update.kind == LifecyclePhase.dispose: nil else: update.registration
-      active = update.active
-  registration != nil and registration.stamp.generation == request.scope.taskGenerationInternal and
-    (active or registration.scope.retention == keepWhileRetained)
-
-proc prepareIntents(service: TaskService, frame: TaskIntentFrame, updates: seq[OwnerUpdate]) =
-  if frame == nil: return
-  service.clearPrepared(frame)
-  var latest: seq[TaskRequest]
-  for intent in frame.intents:
-    if intent.request != nil:
-      let request = intent.request
-      for i in countdown(latest.high, 0):
-        if latest[i].scope.taskOwnerInternal == request.scope.taskOwnerInternal and latest[i].key == request.key:
-          latest.delete(i)
-      latest.add(request)
-    else:
-      for i in countdown(latest.high, 0):
-        if latest[i].identity == intent.cancelId: latest.delete(i)
-      for old in service.records:
-        if old != nil and old.current and old.identity == intent.cancelId:
-          frame.cancellations.add(old)
-  for old in service.records:
-    if old == nil or not old.current: continue
-    if not service.finalOwner(old, updates): frame.cancellations.add(old)
-  for request in latest:
-    if not service.finalOwner(request, updates): continue
-    for old in service.records:
-      if old != nil and old.current and old.scope.taskOwnerInternal == request.scope.taskOwnerInternal and old.key == request.key:
-        frame.cancellations.add(old)
-    frame.starts.add(request)
-  if frame.starts.len == 0: return
-  if service.pool == nil:
-    try: service.pool = newTaskWorkerPool()
-    except CatchableError as error: fail("task worker startup failed: " & error.msg)
-    poolPins.add(service.pool)
-  try:
-    for request in frame.starts:
-      request.ticket = service.pool.reserveWork(request.identity, request.input, request.work, request.maxResultBytes)
-    if uint64(frame.starts.len) > high(uint64)-service.nextRequestGeneration:
-      fail("task request generation exhausted")
-  except CatchableError as error:
+  when not defined(js):
     service.clearPrepared(frame)
-    fail("task reservation failed: " & error.msg)
+    if frame != nil and not frame.published:
+      frame.rejected = true
+      frame.intents.setLen(0)
+    service.intents.setLen(0)
+    service.intentsTouched = false
+
+when not defined(js):
+  proc finalOwner(service: TaskService, request: TaskRequest,
+      updates: seq[OwnerUpdate]): bool =
+    let owner = request.scope.taskOwnerInternal
+    var registration = service.owners.getOrDefault(owner)
+    var active = registration != nil and registration.active
+    for update in updates:
+      if update.registration.stamp.owner == owner:
+        registration = if update.kind == LifecyclePhase.dispose: nil else: update.registration
+        active = update.active
+    registration != nil and registration.stamp.generation == request.scope.taskGenerationInternal and
+      (active or registration.scope.retention == keepWhileRetained)
+
+  proc prepareIntents(service: TaskService, frame: TaskIntentFrame, updates: seq[OwnerUpdate]) =
+    if frame == nil: return
+    service.clearPrepared(frame)
+    var latest: seq[TaskRequest]
+    for intent in frame.intents:
+      if intent.request != nil:
+        let request = intent.request
+        for i in countdown(latest.high, 0):
+          if latest[i].scope.taskOwnerInternal == request.scope.taskOwnerInternal and latest[i].key == request.key:
+            latest.delete(i)
+        latest.add(request)
+      else:
+        for i in countdown(latest.high, 0):
+          if latest[i].identity == intent.cancelId: latest.delete(i)
+        for old in service.records:
+          if old != nil and old.current and old.identity == intent.cancelId:
+            frame.cancellations.add(old)
+    for old in service.records:
+      if old == nil or not old.current: continue
+      if not service.finalOwner(old, updates): frame.cancellations.add(old)
+    for request in latest:
+      if not service.finalOwner(request, updates): continue
+      for old in service.records:
+        if old != nil and old.current and old.scope.taskOwnerInternal == request.scope.taskOwnerInternal and old.key == request.key:
+          frame.cancellations.add(old)
+      frame.starts.add(request)
+    if frame.starts.len == 0: return
+    if service.pool == nil:
+      try: service.pool = newTaskWorkerPool()
+      except CatchableError as error: fail("task worker startup failed: " & error.msg)
+      poolPins.add(service.pool)
+    try:
+      for request in frame.starts:
+        request.ticket = service.pool.reserveWork(request.identity, request.input, request.work, request.maxResultBytes)
+      if uint64(frame.starts.len) > high(uint64)-service.nextRequestGeneration:
+        fail("task request generation exhausted")
+    except CatchableError as error:
+      service.clearPrepared(frame)
+      fail("task reservation failed: " & error.msg)
 
 proc retireTaskPoolServiceInternal*(service: TaskService) =
   service.requireUi()
   service.retired = true
-  if service.pool != nil: service.pool.retirePool()
+  when not defined(js):
+    if service.pool != nil: service.pool.retirePool()
 
 proc finalizeTaskPoolServiceInternal*(service: TaskService) =
   service.requireUi()
@@ -381,14 +395,15 @@ proc finalizeTaskPoolServiceInternal*(service: TaskService) =
       executionRuntimeIdentity() != 0:
     fail("task pool cleanup requires an ordinary noncallback UI finally")
   service.retireTaskPoolServiceInternal()
-  service.intents.setLen(0)
-  service.intentsTouched = false
-  if service.pool != nil:
-    service.pool.joinPool()
-    for request in service.records.mitems: request = nil
-    for i in countdown(poolPins.high, 0):
-      if poolPins[i] == service.pool: poolPins.delete(i)
-    service.pool = nil
+  when not defined(js):
+    service.intents.setLen(0)
+    service.intentsTouched = false
+    if service.pool != nil:
+      service.pool.joinPool()
+      for request in service.records.mitems: request = nil
+      for i in countdown(poolPins.high, 0):
+        if poolPins[i] == service.pool: poolPins.delete(i)
+      service.pool = nil
 
 proc prepareTasks*(service: TaskService, revision: uint64,
     transitions: seq[OwnerTransition], registrations: seq[OwnerRegistration], frame: TaskIntentFrame = nil): TaskAttempt =
@@ -405,7 +420,8 @@ proc prepareTasks*(service: TaskService, revision: uint64,
       if registration.hasScope: fail("host does not support task pumping")
     for registration in registrations:
       if registration.hasScope: fail("host does not support task pumping")
-    if frame != nil and frame.intents.len > 0: fail("host does not support task pumping")
+    when not defined(js):
+      if frame != nil and frame.intents.len > 0: fail("host does not support task pumping")
   var ordered = transitions
   ordered.sort(proc(a, b: OwnerTransition): int =
     let aEnter = a.kind in {LifecyclePhase.mount, LifecyclePhase.activate}
@@ -438,7 +454,7 @@ proc prepareTasks*(service: TaskService, revision: uint64,
         revision: revision, epoch: epoch, callback: callback, scope: registration.scope)
       if transition.kind in {LifecyclePhase.deactivate,LifecyclePhase.dispose}:exits.add(event)
       else:events.add(event)
-  service.prepareIntents(frame, result.updates)
+  when not defined(js): service.prepareIntents(frame, result.updates)
   # Prepare the accepted owner-registration delta here. Publication only moves
   # registrations; sizing and any capacity growth finish before acceptance.
   var ownerRemovals: seq[uint64]
@@ -472,24 +488,25 @@ proc publishTasks*(service: TaskService, attempt: TaskAttempt) {.raises: [].} =
     else: service.lastExit.next = attempt.exitBatch
     service.lastExit = attempt.exitBatch
   service.pendingRecords = attempt.pendingRecords
-  let frame = attempt.frame
-  if frame != nil and not frame.published:
-    for request in frame.cancellations:
-      request.current = false
-      request.ticket.requestCancel()
-    for request in frame.starts:
-      inc service.nextRequestGeneration
-      request.generation = service.nextRequestGeneration
-      request.current = true
-      request.closeEpoch = service.closeEpoch
-      request.activityEpoch = service.owners.getOrDefault(request.scope.taskOwnerInternal).epoch
-      request.input = ""
-      for slot in service.records.mitems:
-        if slot == nil:
-          slot = request
-          break
-    frame.published = true
-    frame.intents.setLen(0)
+  when not defined(js):
+    let frame = attempt.frame
+    if frame != nil and not frame.published:
+      for request in frame.cancellations:
+        request.current = false
+        request.ticket.requestCancel()
+      for request in frame.starts:
+        inc service.nextRequestGeneration
+        request.generation = service.nextRequestGeneration
+        request.current = true
+        request.closeEpoch = service.closeEpoch
+        request.activityEpoch = service.owners.getOrDefault(request.scope.taskOwnerInternal).epoch
+        request.input = ""
+        for slot in service.records.mitems:
+          if slot == nil:
+            slot = request
+            break
+      frame.published = true
+      frame.intents.setLen(0)
   attempt.published = true
 
 proc rejectTasks*(service: TaskService, attempt: TaskAttempt) {.raises: [].} =
@@ -541,11 +558,12 @@ proc popEvent(service: TaskService, batch: EventBatch, index: int) =
       if service.first==nil:service.last=nil
     batch.next=nil
 
-proc readyTaskCountInternal*(service: TaskService): int =
-  service.requireUi()
-  if service.pool != nil:
-    for request in service.records:
-      if request != nil and service.pool.completionReadyInternal(request.ticket):inc result
+when not defined(js):
+  proc readyTaskCountInternal*(service: TaskService): int =
+    service.requireUi()
+    if service.pool != nil:
+      for request in service.records:
+        if request != nil and service.pool.completionReadyInternal(request.ticket):inc result
 
 proc setTaskClockInternal*(service:TaskService,clock:proc():int64 {.closure.})=
   service.requireUi()
@@ -591,11 +609,12 @@ proc retireTaskService*(service:TaskService) {.raises:[].}=
   if service==nil or service.retired:return
   service.retired=true
   inc service.closeEpoch
-  for request in service.records:
-    if request!=nil:
-      request.current=false
-      request.ticket.requestCancel()
-  if service.pool!=nil:service.pool.retirePool()
+  when not defined(js):
+    for request in service.records:
+      if request!=nil:
+        request.current=false
+        request.ticket.requestCancel()
+    if service.pool!=nil:service.pool.retirePool()
 
 proc cleanupPendingInternal*(service:TaskService):int=
   service.requireUi()
@@ -607,16 +626,18 @@ proc taskRetiredInternal*(service:TaskService):bool=service.retired
 
 proc invalidateTaskStateInternal*(service:TaskService)=
   service.requireUi()
-  service.intents.setLen(0);service.intentsTouched=false
+  when not defined(js):
+    service.intents.setLen(0);service.intentsTouched=false
   for owner,registration in service.owners:
     registration.accepted=false;registration.active=false
     service.states.disposeOwner(owner)
     for kind in LifecyclePhase:
       if kind!=LifecyclePhase.dispose:registration.hooks[kind]=nil
   service.owners.clear()
-  for request in service.records:
-    if request!=nil:
-      request.onResult=nil;request.onError=nil
+  when not defined(js):
+    for request in service.records:
+      if request!=nil:
+        request.onResult=nil;request.onError=nil
   service.first=nil;service.last=nil
   service.firstExit=nil;service.lastExit=nil;service.pendingRecords=0
 
@@ -633,11 +654,14 @@ proc boundedErrorMessage(message: string): string =
     index += (if valid: width else: 1)
 
 proc logFailure(event: LifecycleEvent, error: ref CatchableError) =
-  try:
-    stderr.writeLine("leaf: lifecycle owner=" & $event.registration.stamp.owner &
-      " revision=" & $event.revision & " phase=" & $event.kind & ": " &
-      boundedErrorMessage(error.msg))
-  except IOError: discard
+  let msg = "leaf: lifecycle owner=" & $event.registration.stamp.owner &
+    " revision=" & $event.revision & " phase=" & $event.kind & ": " & boundedErrorMessage(error.msg)
+  when defined(js):
+    proc logError(message:cstring) {.importjs:"console.error(#)".}
+    logError(cstring(msg))
+  else:
+    try: stderr.writeLine(msg)
+    except IOError: discard
 
 proc closeTaskService*(service:TaskService)=
   service.requireUi()
@@ -657,24 +681,31 @@ proc closeTaskService*(service:TaskService)=
   reset(service.cleanup)
   service.cleanupCursor=0
 
-proc requestValid(service:TaskService,request:TaskRequest,generation:uint64):bool=
-  if service.retired or request==nil or not request.current or request.generation!=generation or
-      request.closeEpoch!=service.closeEpoch:return false
-  let registration=service.owners.getOrDefault(request.scope.taskOwnerInternal)
-  registration!=nil and registration.accepted and
-    registration.stamp.generation==request.scope.taskGenerationInternal and
-    (registration.scope.retention==keepWhileRetained or
-      (registration.active and registration.epoch==request.activityEpoch))
+when not defined(js):
+  proc requestValid(service:TaskService,request:TaskRequest,generation:uint64):bool=
+    if service.retired or request==nil or not request.current or request.generation!=generation or
+        request.closeEpoch!=service.closeEpoch:return false
+    let registration=service.owners.getOrDefault(request.scope.taskOwnerInternal)
+    registration!=nil and registration.accepted and
+      registration.stamp.generation==request.scope.taskGenerationInternal and
+      (registration.scope.retention==keepWhileRetained or
+        (registration.active and registration.epoch==request.activityEpoch))
 
-proc logTaskFailure(request:TaskRequest,message:string)=
-  try:stderr.writeLine("leaf: task owner=" & $request.scope.taskOwnerInternal &
-    " request=" & $request.identity & ": " & boundedErrorMessage(message))
-  except IOError:discard
+  proc logTaskFailure(request:TaskRequest,message:string)=
+    try:stderr.writeLine("leaf: task owner=" & $request.scope.taskOwnerInternal &
+      " request=" & $request.identity & ": " & boundedErrorMessage(message))
+    except IOError:discard
 
 proc currentEntry(service: TaskService, event: LifecycleEvent): bool =
   if event.kind notin {LifecyclePhase.mount, LifecyclePhase.activate}: return true
   let registration = service.owners.getOrDefault(event.registration.stamp.owner)
   registration == event.registration and registration.active and registration.epoch == event.epoch
+
+proc taskServicePendingInternal*(service:TaskService):bool =
+  if service.retired: return false
+  if service.pendingRecords > 0: return true
+  when not defined(js):
+    return service.taskWorkerStatsInternal().reservedTasks > 0
 
 proc pumpTaskService*(service: TaskService): TaskPumpReport =
   service.requireUi()
@@ -686,21 +717,23 @@ proc pumpTaskService*(service: TaskService): TaskPumpReport =
   var delivered,callbacks,dropped,failed,processed:int
   # Only completions already visible on entry may be delivered this round.
   # New submits and tasks started by callbacks belong to a later pump.
-  var eligible:array[64,uint64]
+  when not defined(js):
+    var eligible:array[64,uint64]
   try:
     let started=service.now()
-    if service.pool!=nil:
-      for index,request in service.records:
-        if request!=nil and service.pool.completionReadyInternal(request.ticket):eligible[index]=request.identity
-      for request in service.records.mitems:
-        if request==nil:continue
-        if not request.current:
-          request.ticket.requestCancel()
-          if not request.submitted:
-            service.pool.ackCompletion(request.ticket)
-            request=nil
-        elif not request.submitted:
-          if service.pool.submitReserved(request.ticket):request.submitted=true
+    when not defined(js):
+      if service.pool!=nil:
+        for index,request in service.records:
+          if request!=nil and service.pool.completionReadyInternal(request.ticket):eligible[index]=request.identity
+        for request in service.records.mitems:
+          if request==nil:continue
+          if not request.current:
+            request.ticket.requestCancel()
+            if not request.submitted:
+              service.pool.ackCompletion(request.ticket)
+              request=nil
+          elif not request.submitted:
+            if service.pool.submitReserved(request.ticket):request.submitted=true
     while not service.retired and processed<64 and
         (processed==0 or service.now()-started<4_000_000):
       var selected=service.nextEvent(true)
@@ -730,48 +763,49 @@ proc pumpTaskService*(service: TaskService): TaskPumpReport =
         if not entered:break
         inc processed
         continue
-      if service.pool==nil:break
-      let completion=service.pool.peekCompletion()
-      if completion.isNone:break
-      var index = -1
-      for i,request in service.records:
-        if request!=nil and request.identity==completion.get.id:index=i
-      if index<0:raiseAssert("completion has no task record")
-      let request=service.records[index]
-      if eligible[index]!=request.identity:break
-      let generation=request.generation
-      if not service.requestValid(request,generation):
-        service.pool.ackCompletion(request.ticket)
-        service.records[index]=nil
-        request.current=false
-        inc dropped;inc processed
-        continue
-      var entered=false
-      try:
-        service.runtime.uiTask(proc()=
-          entered=true
-          let valid=service.requestValid(request,generation)
-          # Successful entry owns this completed message. A callback/flush/
-          # scope-exit error never replays it; a refused entry leaves it intact.
+      when not defined(js):
+        if service.pool==nil:break
+        let completion=service.pool.peekCompletion()
+        if completion.isNone:break
+        var index = -1
+        for i,request in service.records:
+          if request!=nil and request.identity==completion.get.id:index=i
+        if index<0:raiseAssert("completion has no task record")
+        let request=service.records[index]
+        if eligible[index]!=request.identity:break
+        let generation=request.generation
+        if not service.requestValid(request,generation):
           service.pool.ackCompletion(request.ticket)
           service.records[index]=nil
           request.current=false
-          if not valid:
-            inc dropped
-          else:
-            inc delivered
-            if completion.get.failure.isSome:
-              let error=completion.get.failure.get
-              if request.onError!=nil:
-                inc callbacks;request.onError(error)
-              else:request.logTaskFailure(error.message)
+          inc dropped;inc processed
+          continue
+        var entered=false
+        try:
+          service.runtime.uiTask(proc()=
+            entered=true
+            let valid=service.requestValid(request,generation)
+            # Successful entry owns this completed message. A callback/flush/
+            # scope-exit error never replays it; a refused entry leaves it intact.
+            service.pool.ackCompletion(request.ticket)
+            service.records[index]=nil
+            request.current=false
+            if not valid:
+              inc dropped
             else:
-              inc callbacks;request.onResult(completion.get.value))
-      except CatchableError as error:
-        inc failed;request.logTaskFailure(error.msg)
-      if not entered:break
-      inc processed
+              inc delivered
+              if completion.get.failure.isSome:
+                let error=completion.get.failure.get
+                if request.onError!=nil:
+                  inc callbacks;request.onError(error)
+                else:request.logTaskFailure(error.message)
+              else:
+                inc callbacks;request.onResult(completion.get.value))
+        except CatchableError as error:
+          inc failed;request.logTaskFailure(error.msg)
+        if not entered:break
+        inc processed
+      else: break # No more accepted UI lifecycle events.
   finally:service.pumping=false
   newTaskPumpReportInternal(delivered,dropped,callbacks,failed,
-    not service.retired and (service.pendingRecords>0 or
-      (service.pool!=nil and service.pool.workerPoolStats.reservedTasks>0)))
+    service.taskServicePendingInternal())

@@ -38,6 +38,9 @@ type
     needsTick, retryDeferred: bool
     errorCount: uint64
     pendingError: ref CatchableError
+  ExplicitHostCleanup* = object of UiError
+    ## A retained native lease needs an explicit owner cleanup attempt, not
+    ## automatic close-timer retries (which are still used for ordinary faults).
   Win32RunError* = object of RuntimeCleanupError
     ## Caller retries Host first, then ordinary Runtime close; no destructor retry.
     cleanupHost*: Win32Host
@@ -210,7 +213,8 @@ proc armTaskTick(host: Win32Host) =
   host.armFrameTick()
 
 proc delayed(host: Win32Host) =
-  if host.window == nil or host.timer != 0 or host.close.complete: return
+  if host.window == nil or host.timer != 0 or host.close.complete or
+      host.cleanupFailure of ExplicitHostCleanup:return
   let timer = host.calls.setTimer(host.window, host.cookie, 30, nil)
   if timer == 0: nativeError("SetTimer")
   host.timer = timer
@@ -225,6 +229,9 @@ proc wake(host: Win32Host) =
   if host.calls.postMessage(host.window, WM_HOST_TICK, 0, 0) == 0: nativeError("PostMessageW")
   host.close.posted = true
 proc intent(host: Win32Host) =
+  if host.cleanupFailure of ExplicitHostCleanup:
+    host.cleanupFailure=nil
+    host.retryDeferred=false
   host.close.requestClose()
   if host.session != nil: host.session.requestClose()
   host.wake()
@@ -289,12 +296,18 @@ proc windowProc(window: HWND, message: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.
         if host.lease != nil: host.bridge.invalidate(host.ctx, {geometryChanged, fontChanged, themeChanged})
         host.wake()
         return 0
+      of 0x0015'u32: # WM_SYSCOLORCHANGE: stock colors/brushes may have changed.
+        if refreshSkin(window) == 0: nativeError("RedrawWindow system colors")
       of WM_SETTINGCHANGE, WM_THEMECHANGED:
         syncCaptionTheme(host.theme, window)
         if host.lease != nil: host.bridge.invalidate(host.ctx, {fontChanged, themeChanged})
-        if host.theme != systemTheme and refreshSkin(window) == 0:
+        if refreshSkin(window) == 0:
           nativeError("RedrawWindow skin setting change")
         host.wake()
+      of 0x0021'u32: # WM_MOUSEACTIVATE precedes the popup's focus loss.
+        if host.lease != nil and host.session != nil and not host.close.pending and
+            host.bridge.matchesSession(host.session):
+          discard host.bridge.capture(window, message, wp, lp)
       of 0x0006'u32,0x0046'u32,0x0047'u32: # ACTIVATE / WINDOWPOSCHANGING / CHANGED
         if host.lease != nil and host.session != nil and not host.close.pending and
             host.bridge.matchesSession(host.session):
@@ -467,7 +480,8 @@ proc safeTurn(host: Win32Host) =
     host.disarmTaskTick()
     host.disarmFrameTick()
   if not host.close.pending and host.lease != nil and not host.busy(): host.bridge.nativeTick()
-  if host.close.pending and (host.session != nil or host.lease != nil) and not host.busy() and not host.retryDeferred:
+  if host.close.pending and (host.session != nil or host.lease != nil) and not host.busy() and not host.retryDeferred and
+      not (host.cleanupFailure of ExplicitHostCleanup):
     try:
       host.release()
     except CatchableError as error:
@@ -476,6 +490,9 @@ proc safeTurn(host: Win32Host) =
       host.cleanupFailure = error
       host.retryDeferred = true
       if primary != nil: primary.msg.add("; close secondary: " & error.msg)
+      if error of ExplicitHostCleanup:
+        if primary!=nil:raise primary
+        raise error
       # A dead HWND cannot schedule a timer. Owner must explicitly retry cleanup.
       if host.window == nil:
         if primary != nil: raise primary
@@ -524,7 +541,7 @@ proc createHost*(title: string, size: DipSize,
     # (e.g. resize interleaved with a controlled update) can overwrite already
     # painted native children without giving them another update region.
     # Keep legacy system/matsu window styles unchanged.
-    let windowStyle=WS_OVERLAPPEDWINDOW or (if theme.isShadcn:WS_CLIPCHILDREN else:0'u32)
+    let windowStyle=WS_OVERLAPPEDWINDOW or (if theme.hasRuntimeUiTheme:WS_CLIPCHILDREN else:0'u32)
     let window = host.calls.createWindow(0, addr host.className[0], unsafeAddr titleW[0],
       windowStyle, 0, 0, int32(width), int32(height), nil, nil,
       host.instance, cast[pointer](host.cookie))
@@ -556,8 +573,9 @@ proc setNativeThemeInternal*(host: Win32Host, theme: NativeTheme) =
   ## Backend transaction only: same-family color change, not an application
   ## mutation from a WndProc. Fonts/geometry/EDIT state remain untouched.
   host.liveCheck()
-  if not host.theme.isShadcn or not theme.isShadcn:
-    fail("runtime color mode requires a shadcn window")
+  if not host.theme.hasRuntimeUiTheme or not theme.hasRuntimeUiTheme or
+      not sameThemeFamily(host.theme, theme):
+    fail("runtime color mode requires the existing standard theme family")
   if theme == host.theme: return
   host.theme = theme
   syncCaptionTheme(theme, host.window)
@@ -634,6 +652,9 @@ proc dispatch(host: Win32Host, message: var MSG) =
   inc host.dispatchDepth
   try:
     if pointerFocus: host.bridge.syncFocusTraversal(message.hwnd)
+    if host.lease!=nil and host.bridge.observePointer!=nil and
+        message.message in [0x0200'u32,0x02a3'u32,0x00a0'u32,0x02a2'u32]:
+      host.bridge.observePointer(message.hwnd,message.message)
     if message.message in [0x0201'u32, 0x0203'u32] and host.lease != nil and
         host.bridge.pointerButton != nil:
       host.bridge.pointerButton(message.hwnd)
@@ -641,6 +662,15 @@ proc dispatch(host: Win32Host, message: var MSG) =
     if host.lease != nil and host.bridge.modalTarget != nil:
       let modal = host.bridge.modalTarget()
       if modal != nil: dialogTarget = modal
+    if message.wParam==27 and message.message in [WM_KEYDOWN,0x0104'u32] and
+        host.lease!=nil and host.bridge.observeEscape!=nil and message.hwnd!=nil:
+      let focus=GetFocus()
+      if (message.message==WM_KEYDOWN and focus==message.hwnd and
+          (message.hwnd==dialogTarget or IsChild(dialogTarget,message.hwnd)!=0)) or
+          # USER32 sends WM_SYSKEYDOWN to the active window when focus is nil.
+          (message.message==0x0104 and focus==nil and message.hwnd==dialogTarget and
+          dialogTarget==GetForegroundWindow()):
+        host.bridge.observeEscape()
     var logicalTab = false
     if message.message == WM_KEYDOWN and message.wParam == 0x09 and
         host.lease != nil and host.bridge.modalScrollable != nil:

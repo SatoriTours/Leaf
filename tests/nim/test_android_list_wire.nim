@@ -69,7 +69,7 @@ suite "Android LAV4 list transport":
     check r.u64()==1
     for expected in [0.0,0,300,96,0,0,300,96]:check r.number()==expected
     check r.u64()==10
-    for expected in [0.0,168,300,24,0,0,300,96]:check r.number()==expected
+    for expected in [0.0,168,300,24,0,168,300,0]:check r.number()==expected
     check r.u32()==0 # editor writes
     check r.u32()==1 # list projections
     check r.u64()==1 and r.u64()==0x100000001'u64 and r.u64()==1

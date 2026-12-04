@@ -1,6 +1,6 @@
 import ./cleanup_support
 import ./scaffold_headless_support
-import std/[unittest, os, json, tempfiles, strutils, monotimes, times]
+import std/[unittest, os, json, tempfiles, strutils, monotimes, times, tables, sequtils]
 import leaf/[project, scaffold, core, build, process_io, orm_config]
 
 let base = createTempDir("leaf-android-scaffold-", "")
@@ -95,7 +95,7 @@ suite "generated Android project entries":
     writeFile(root / "leaf.json", pretty(newProjectConfig("old-init", "src/main.nim", @["src", "assets"])) & "\n")
     writeFile(root / "src/main.nim", OldMain)
     writeFile(root / "src/app.nim", OldApp)
-    removeFile(root / "src/mobile.nim")
+    for path in ["src/mobile.nim", "src/web.nim", "src/ios.nim"]: removeFile(root / path)
     check matchesMinimalTemplate(root)
     discard generateScaffold(ScaffoldOptions(mode: smApplication), root)
     check readFile(root / "src/main.nim") == OldMain
@@ -105,8 +105,36 @@ suite "generated Android project entries":
 
   test "untouched previous mobile template still upgrades without rewriting source":
     let root = base / "previous-mobile-init"
-    initProject(root)
-    writeFile(root / "src/app.nim", PreviousMobileApp)
-    check matchesMinimalTemplate(root)
-    discard generateScaffold(ScaffoldOptions(mode: smApplication), root)
-    check readFile(root / "src/app.nim") == PreviousMobileApp
+    let fixtures = currentSourcePath().parentDir / "fixtures/r31_init"
+    for generation in ["mobile", "component"]:
+      let folder = fixtures / generation
+      copyDir(folder, root)
+      require matchesMinimalTemplate(root)
+      discard generateScaffold(ScaffoldOptions(mode: smApplication), root)
+      check readProject(root).entryRelative == "main.nim"
+      check readProject(root).android.entryRelative == "mobile.nim"
+      for name in ["main.nim", "mobile.nim", "app.nim"]:
+        check readFile(root / "src" / name) == readFile(folder / "src" / name)
+      removeDir(root)
+
+  test "mixed and edited historical templates are refused without writes":
+    proc snapshot(root: string): Table[string, tuple[bytes: string, perms: set[FilePermission], mtime: Time]] =
+      for path in @[root] & toSeq(walkDirRec(root, yieldFilter={pcFile,pcDir})):
+        let bytes = if dirExists(path): "dir" else: "file:" & readFile(path)
+        result[relativePath(path, root)] = (bytes, getFilePermissions(path), getLastModificationTime(path))
+    let old = currentSourcePath().parentDir / "fixtures/r31_init/mobile"
+    for edited in ["mixed", "src/app.nim", "src/mobile.nim", "leaf.json", "assets/message.txt"]:
+      let root = base / "previous-mobile-init"
+      if edited == "mixed":
+        initProject(root)
+        writeFile(root / "src/app.nim", PreviousMobileApp)
+      else:
+        copyDir(old, root)
+        let path = root / edited
+        if edited == "leaf.json": writeFile(path, readFile(path).replace("0.1.0", "0.2.0"))
+        else: writeFile(path, readFile(path) & "\n# user change\n")
+      require not matchesMinimalTemplate(root)
+      let before = snapshot(root)
+      expect UiError: discard generateScaffold(ScaffoldOptions(mode: smApplication), root)
+      check snapshot(root) == before
+      removeDir(root)

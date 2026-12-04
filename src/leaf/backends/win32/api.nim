@@ -1,9 +1,13 @@
 ## Internal Unicode Win32 ABI. No C shim, toolkit, Runtime or business callbacks.
 when not defined(windows): {.error: "Win32 API requires Windows".}
 import std/winlean as lean
+import std/[os, strutils]
+
+const CommonControlsHeader* = (currentSourcePath.parentDir / "common_controls.h").replace('\\','/')
 
 type
-  HWND* {.importc: "HWND", header: "<windows.h>".} = pointer
+  HWNDTag {.importc: "struct HWND__", header: "<windows.h>", incompleteStruct.} = object
+  HWND* = ptr HWNDTag
   HANDLE* {.importc: "HANDLE", header: "<windows.h>".} = pointer
   HINSTANCE* {.importc: "HINSTANCE", header: "<windows.h>".} = pointer
   HMENU* {.importc: "HMENU", header: "<windows.h>".} = pointer
@@ -30,7 +34,7 @@ type
                    time: DWORD) {.stdcall, raises: [].}
   POINT* = object
     x*, y*: LONG
-  RECT* = object
+  RECT* {.importc: "RECT", header: "<windows.h>", bycopy, completeStruct.} = object
     left*, top*, right*, bottom*: LONG
   MSG* = object
     hwnd*: HWND
@@ -143,11 +147,13 @@ proc GetWindowTextLengthW*(window: HWND): int32
 # Stock controls and GDI/theme measurement, all native Windows ABI.
 type
   HFONT* {.importc: "HFONT", header: "<windows.h>".} = ptr object
-  HDC* {.importc: "HDC", header: "<windows.h>".} = ptr object
+  HDCTag {.importc: "struct HDC__", header: "<windows.h>", incompleteStruct.} = object
+  HDC* = ptr HDCTag
   HGDIOBJ* {.importc: "HGDIOBJ", header: "<windows.h>".} = ptr object
   HRGN* {.importc: "HRGN", header: "<windows.h>".} = ptr object
   HTHEME* {.importc: "HTHEME", header: "<uxtheme.h>".} = ptr object
-  HMonitor* {.importc: "HMONITOR", header: "<windows.h>".} = pointer
+  HMonitorTag {.importc: "struct HMONITOR__", header: "<windows.h>", incompleteStruct.} = object
+  HMonitor* = ptr HMonitorTag
   SIZE* = object
     cx*, cy*: LONG
   LOGFONTW* = object
@@ -239,11 +245,17 @@ proc EnableWindow*(window: HWND, enabled: BOOL): BOOL
 proc IsWindowEnabled*(window: HWND): BOOL
 proc IsWindowVisible*(window: HWND): BOOL
 proc IsIconic*(window: HWND): BOOL
+proc IsChild*(parent, child: HWND): BOOL {.stdcall,dynlib:"user32.dll",importc,raises:[].}
 proc GetParent*(window: HWND): HWND
 proc GetAncestor*(window: HWND, flags: UINT): HWND
 proc GetNextDlgTabItem*(dialog: HWND, current: HWND, previous: BOOL): HWND
 proc GetScrollInfo*(window: HWND, bar: int32, info: ptr SCROLLINFO): BOOL
 proc SetScrollInfo*(window: HWND, bar: int32, info: ptr SCROLLINFO, redraw: BOOL): int32
+proc SetCursor*(cursor:HCURSOR):HCURSOR {.stdcall,dynlib:"user32.dll",importc,raises:[].}
+proc LoadCursorW*(instance:HINSTANCE,resource:WidePtr):HCURSOR
+  {.stdcall,dynlib:"user32.dll",importc,raises:[].}
+proc ScreenToClient*(window:HWND,point:ptr POINT):BOOL
+  {.stdcall,dynlib:"user32.dll",importc,raises:[].}
 proc ClientToScreen*(window: HWND, point: ptr POINT): BOOL
 proc TrackMouseEvent*(event: ptr MouseTracking): BOOL
 proc GetKeyState*(key: int32): int16
@@ -252,6 +264,7 @@ proc DrawFocusRect*(dc: HDC, rect: ptr RECT): BOOL
 proc GetCapture*(): HWND
 proc SetCapture*(window: HWND): HWND
 proc ReleaseCapture*(): BOOL
+proc GetForegroundWindow*(): HWND {.stdcall,dynlib:"user32.dll",importc,raises:[].}
 proc GetFocus*(): HWND
 proc SetFocus*(window: HWND): HWND
 proc GetDlgCtrlID*(window: HWND): int32
@@ -282,6 +295,8 @@ proc GetTextMetricsW*(dc: HDC, metric: ptr TEXTMETRICW): BOOL
 proc GetTextExtentPoint32W*(dc: HDC, text: WidePtr, count: int32, size: ptr SIZE): BOOL
 proc GetObjectW*(obj: HGDIOBJ, size: int32, value: pointer): int32
 proc GetObjectType*(obj: HGDIOBJ): DWORD
+proc SetRectRgn*(region: HRGN, left,top,right,bottom: int32): BOOL
+proc CombineRgn*(dest, a, b: HRGN, mode: int32): int32
 proc CreateRectRgn*(left,top,right,bottom: int32): HRGN
 {.pop.}
 {.push stdcall, dynlib: "comctl32.dll", importc, raises: [].}

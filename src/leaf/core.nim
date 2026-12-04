@@ -2,7 +2,7 @@
 ## callbacks are published only after a complete, validated render succeeds.
 import std/[tables, sets, json, math, unicode, algorithm, options]
 import ./diagnostics
-import ./task_contracts
+import ./task_report
 import ./navigation_protocol
 import ./overlay_protocol
 import ./select_protocol
@@ -10,6 +10,11 @@ import ./popover_protocol
 import ./native_theme
 import ./graphics
 import ./canvas_input
+from ./gallery_data_protocol import DataGesture
+from ./gallery_document_protocol import TextRange
+from ./gallery_carousel_protocol import CarouselIntent
+from ./gallery_workspace_protocol import WorkspaceAction
+from ./gallery_speech_protocol import SpeechNotice
 import ./animation_binding
 from ./animation import MotionPolicy
 
@@ -19,6 +24,9 @@ const
   MaxStringBytes* = 1_048_576
   MaxTreeBytes* = 16_777_216
   MaxListItems* = 100_000
+
+import ./structured_input_protocol
+export StructuredKey
 
 type
   UiError* = object of CatchableError
@@ -35,10 +43,21 @@ type
     ## default so existing events and JSON are unchanged.
     compositionNone, compositionStart, compositionUpdate, compositionResult,
     compositionEnd
+  CheckState* {.pure.} = enum off, on, mixed
   Event* = object
     kind*: EventKind
+    carouselIntent*: Option[CarouselIntent]
+    workspaceAction*: Option[WorkspaceAction]
+    speechNotice*: Option[SpeechNotice]
+    documentSelection*: Option[TextRange]
+    documentSelectionOnly*: bool
+    historyGeneration*: Option[uint64] ## Accepted history generation at native button capture.
+    unreadMessages*: Option[int] ## Published count from the native message viewport.
+    dataGesture*: Option[DataGesture] ## Only the typed native Gallery data surface uses this.
+    structuredKey*: Option[StructuredKey] ## Opt-in EDIT key; carried by submit.
     value*: string
     checked*: bool
+    checkState*: Option[CheckState] ## Present only for a typed tri-state checkbox request.
     open*: bool
       ## Only a select `openChange` request uses this typed flag; it is never
       ## encoded through `checked` or through a string value.
@@ -85,6 +104,9 @@ type
     title*: string
     width*, height*: int
     nativeTheme*: NativeTheme
+    themeSpec*: Option[ThemeSpec]
+      ## Present only when the appearance came from the orthogonal spec; a
+      ## legacy withNativeTheme keeps it empty.
     motionPolicy*:MotionPolicy
     canvasRenderer*: CanvasRenderer
     executionScope*: ExecutionScope
@@ -144,6 +166,19 @@ proc withNativeTheme*(app: Application, theme: NativeTheme): Application =
   ## Copy configuration; does not mutate the original or change headless behavior.
   result = app
   result.nativeTheme = theme
+  result.themeSpec = none(ThemeSpec)
+
+proc withTheme*(app: Application, spec: ThemeSpec,
+    systemDark = false): Application =
+  ## Configure the appearance from the orthogonal spec and resolve it once.
+  ## Neither the original nor headless behavior is mutated.
+  result = app
+  result.themeSpec = some(spec)
+  result.nativeTheme = resolveNativeTheme(spec, systemDark)
+
+proc themeDensity*(app: Application): ThemeDensity =
+  ## Layout density of the accepted spec; the framework default is comfortable.
+  if app.themeSpec.isSome: app.themeSpec.get.density else: ThemeDensity.comfortable
 
 proc withMotionPolicy*(app:Application,policy:MotionPolicy):Application=
   result=app
@@ -260,8 +295,14 @@ proc ui*(kind: NodeKind, key = "", text = "", placeholder = "",
       validString(value)
   if kind notin {column, row, virtualList, NodeKind.navigation} and children.len != 0:
     fail("leaf controls cannot have children")
-  if onClick != nil and kind != button: fail("click requires a button")
-  if onChange != nil and kind notin {input, checkbox, toggle} and select.isNone:
+  if onClick != nil and kind != button and
+      not (kind==input and attributes.getOrDefault("ui_role")=="galleryDocument"):
+    fail("click requires a button or native document link")
+  if onChange != nil and kind notin {input, checkbox, toggle} and select.isNone and
+      not (kind==tag and attributes.getOrDefault("ui_role","") in ["gallerySlider","galleryTabStrip","galleryDivider","galleryData"]) and
+      not (kind==column and
+        ((attributes.getOrDefault("ui_role")=="scrollArea" and attributes.hasKey("ui_message_tail")) or
+          attributes.getOrDefault("ui_role") in ["galleryCarousel","galleryWorkspace","gallerySpeech","galleryOfflineSpeech"])):
     fail("change requires an input, checkbox, switch or select")
   if onOpenChange != nil and select.isNone and popover.isNone:
     fail("openChange requires a select or popover description")
@@ -300,7 +341,8 @@ proc ui*(kind: NodeKind, key = "", text = "", placeholder = "",
 
 proc virtualList*(key: string, keys: seq[string], builder: RowBuilder,
                   rowHeight = 0.0, estimatedHeight = 100.0, overscan = 2,
-                  styles: Styles = default(Styles)): Node =
+                  styles: Styles = default(Styles), label="",
+                  attributes: Styles = default(Styles)): Node =
   if key.len == 0 or builder == nil: fail("virtual list needs a key and builder")
   if keys.len > MaxListItems: fail("list exceeds 100000 items")
   if classify(estimatedHeight) in {fcNan, fcInf, fcNegInf} or
@@ -318,7 +360,7 @@ proc virtualList*(key: string, keys: seq[string], builder: RowBuilder,
     if bytes > MaxTreeBytes: fail("list keys exceed 16 MiB")
     if item in seen: fail("duplicate list key: " & item)
     seen.incl(item)
-  result = ui(NodeKind.virtualList, key = key, styles = styles)
+  result = ui(NodeKind.virtualList, key=key,text=label,styles=styles,attributes=attributes)
   inc listGeneration
   result.source = ListSource(generation: listGeneration, itemKeys: keys, builder: builder,
     keyBytes: bytes, uniformHeight: rowHeight, estimate: estimatedHeight, extraRows: overscan)
@@ -391,11 +433,12 @@ proc freezeEvents*(runtime: Runtime, reason: string) =
   runtime.frozenReason = reason
 
 proc safeDump(runtime: Runtime) =
-  if runtime.diagnostics == nil: return
-  try:
-    runtime.dump()
-  except CatchableError as error:
-    stderr.writeLine("leaf: post-commit dump failed: " & error.msg)
+  when not defined(js): # JS rejects file snapshots at configuration time.
+    if runtime.diagnostics == nil: return
+    try:
+      runtime.dump()
+    except CatchableError as error:
+      stderr.writeLine("leaf: post-commit dump failed: " & error.msg)
 
 proc candidateFrom(runtime: Runtime): Runtime =
   ## Isolated staging copy of accepted state. Only the managed driver holds

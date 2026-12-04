@@ -23,12 +23,28 @@ proc component(node: NimNode): NimNode =
   let call = newCall(node[0])
   call.copyLineInfo(node)
   for i in 1..<node.len - 1: call.add(node[i])
+  let container = node[0].kind == nnkIdent and
+    (node[0].eqIdent("column") or node[0].eqIdent("row"))
   var content = newStmtList()
   var explicitChildren = false
+  var explicitStyles = hasStylesArg(call)
+  var layoutStyles = newTree(nnkTableConstr)
+  var seenLayout: seq[string]
   for statement in node[^1]:
     if statement.kind == nnkCommentStmt: continue
     if property(statement):
-      let arg = argument(statement)
+      if statement[0].eqIdent("styles"): explicitStyles = true
+      if container and statement.len == 2 and isContainerLayoutProperty(statement[0]):
+        let propName = canonicalLayoutPropName(statement[0])
+        if propName in seenLayout: error("duplicate property: " & propName, statement)
+        seenLayout.add(propName)
+        layoutStyles.add(layoutStyleEntry(statement))
+        continue
+      var arg = argument(statement)
+      if statement.len == 2 and isSlotProperty(statement[0]) and
+          arg[1].kind in {nnkCall, nnkCommand} and arg[1].len >= 2 and
+          arg[1][^1].kind == nnkStmtList:
+        arg[1] = component(arg[1])
       for existing in call:
         if existing.kind == nnkExprEqExpr and existing[0].eqIdent(arg[0]):
           error("duplicate property: " & arg[0].strVal, statement)
@@ -36,10 +52,13 @@ proc component(node: NimNode): NimNode =
       if statement[0].eqIdent("children"): explicitChildren = true
     else:
       content.add(statement)
+  if layoutStyles.len > 0:
+    if explicitStyles:
+      error("use layout properties or styles, not both on the same node", node)
+    call.add(newTree(nnkExprEqExpr, ident"styles",
+      newCall(bindSym"style", layoutStyles)))
   if explicitChildren and content.len > 0:
     error("use either children: or nested components", node)
-  let container = node[0].kind == nnkIdent and
-    (node[0].eqIdent("column") or node[0].eqIdent("row"))
   if content.len == 0 and (not container or explicitChildren): return call
   let children = genSym(nskVar, "children")
   let body = newStmtList()

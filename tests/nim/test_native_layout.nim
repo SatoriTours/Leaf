@@ -268,13 +268,11 @@ suite "Win32 capability boundary":
     check NodeKind.virtualList in caps.kinds
     check NodeKind.navigation in caps.kinds
     check caps.layouts == {lfGap, lfPadding, lfWidth, lfHeight, lfFlexGrow,
-      lfAlign, lfJustify, lfOverflow}
-    check lfMinMax notin caps.layouts
-    check lfFlexShrink notin caps.layouts
+      lfAlign, lfJustify, lfOverflow, lfMinMax, lfFlexShrink}
     check caps.alignments == {alignStart, alignEnd, alignCenter, alignStretch}
     check caps.justifications == {justifyStart, justifyEnd, justifyCenter,
-      justifyBetween}
-    check caps.overflows == {overflowHidden}
+      justifyBetween, justifyAround, justifyEvenly}
+    check caps.overflows == {overflowHidden, overflowVisible}
     check caps.decorations == {}
     check caps.variants == {variantDefault}
 
@@ -287,24 +285,29 @@ suite "Win32 capability boundary":
     let caps = win32Capabilities()
     check checkCapabilities(mount(virtualList("l", @["a"],
       proc(index: int): Node = text("r"))), caps, compatible).len == 0
-    expect UiError:
-      discard checkCapabilities(mount(column(@[], styles = style({"min_width": "10"}))),
-        caps, compatible)
-    expect UiError:
-      discard checkCapabilities(mount(column(@[], styles = style({"flex_shrink": "1"}))),
-        caps, compatible)
-    expect UiError:
-      discard checkCapabilities(mount(row(@[], styles = style({"justify": "around"}))),
-        caps, compatible)
-    expect UiError:
-      discard checkCapabilities(mount(row(@[], styles = style({"justify": "evenly"}))),
-        caps, compatible)
-    expect UiError:
-      discard checkCapabilities(mount(row(@[], styles = style({"overflow": "scroll"}))),
-        caps, compatible)
-    expect UiError:
-      discard checkCapabilities(mount(row(@[], styles = style({"overflow": "visible"}))),
-        caps, compatible)
+    check checkCapabilities(mount(column(@[], styles = style({"min_width": "10",
+      "max_width": "80", "min_height": "5", "max_height": "40"}))), caps, strict).len == 0
+    for justify in ["around", "evenly"]:
+      check checkCapabilities(mount(row(@[], styles = style({"flex_shrink": "1",
+        "justify": justify}))), caps, strict).len == 0
+    check checkCapabilities(mount(row(@[], styles = style({"overflow": "scroll"}))),
+      caps, strict).len == 0
+    let visible = style({"overflow": "visible"})
+    check checkCapabilities(mount(row(@[], styles=visible)), caps, strict).len == 0
+    var limited = caps
+    limited.layouts.excl(lfMinMax)
+    limited.layouts.excl(lfFlexShrink)
+    limited.plainContainerScroll = false
+    expect UiError: discard checkCapabilities(mount(column(@[], styles=style({"min_width":"10"}))), limited, strict)
+    expect UiError: discard checkCapabilities(mount(row(@[], styles=style({"flex_shrink":"1"}))), limited, strict)
+    expect UiError: discard checkCapabilities(mount(row(@[], styles=style({"overflow":"scroll"}))), limited, strict)
+    let separate = column(@[row(@[], styles=visible),
+      virtualList("separate", @["x"], proc(i: int): Node = text("x"))])
+    check checkCapabilities(mount(separate), caps, strict).len == 0
+    for bad in [button("not a container", styles=visible),
+        column(@[], styles=style({"overflow":"visible","background":"#ffffff"})),
+        column(@[virtualList("special", @["a"], proc(i:int):Node = text("row"))], styles=visible)]:
+      expect UiError: discard checkCapabilities(mount(bad), caps, compatible)
     let supported = mount(row(@[button("b", key = "b", variant = "default")], styles = style({
       "gap": "4", "padding": "2", "justify": "between", "overflow": "hidden",
       "width": "full", "flex_grow": "1", "align": "stretch"})))
@@ -315,9 +318,8 @@ suite "Win32 capability boundary":
     let node = mount(column(@[], styles = style({
       "background": "#ffffff", "radius": "4"})))
     let issues = checkCapabilities(node, caps, compatible)
-    check issues.len == 2
-    check issues[0].property == "background"
-    check issues[1].property == "radius"
+    require issues.len == 1
+    check issues[0].property == "radius"
     expect UiError:
       discard checkCapabilities(node, caps, strict)
 

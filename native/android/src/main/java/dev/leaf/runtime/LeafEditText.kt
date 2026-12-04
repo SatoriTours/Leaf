@@ -1,7 +1,9 @@
 package dev.leaf.runtime
 
 import android.content.Context
+import android.graphics.Rect
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
@@ -13,7 +15,8 @@ import android.widget.EditText
 
 /** Native editing facts only. Controlled values and composition conflicts are
  * decided by Nim's shared native_edit state machine, never by this View. */
-internal class LeafEditText(context: Context,
+internal open class LeafEditText(context: Context, private val multiline:Boolean, private val commandQuery:Boolean=false,
+    private val namedRole:Int=0,private val namedSubmit:((LeafEditText,Int)->Boolean)?=null,
     private val observe: (LeafEditText, Int, Int) -> Boolean) : EditText(context) {
     var binding = 1L
         private set
@@ -24,6 +27,58 @@ internal class LeafEditText(context: Context,
     private var active = false
     private var dirty = false
     private var lastPhase = 0
+    private var enterDown:Long?=null
+    private val stepEdit get()=namedRole in GalleryStyle.NUMBER_EDIT..GalleryStyle.TIME_EDIT
+    private val submitEdit get()=stepEdit || namedRole==GalleryStyle.DATE_EDIT
+    private fun namedIme(){
+        // These are IME hints, not value filters: the shared component decides
+        // validity and settles rejected edits through the normal editor path.
+        val flags=when(namedRole){
+            GalleryStyle.NUMBER_EDIT->InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+            GalleryStyle.TIME_EDIT->InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME
+            GalleryStyle.DATE_EDIT->InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE
+            GalleryStyle.OTP_EDIT->InputType.TYPE_CLASS_NUMBER
+            else->return
+        }
+        setRawInputType(flags)
+    }
+    private val writableKeys by lazy {keyListener}
+    private var inspectionEpoch=0L
+    fun setEnabledByFrame(enabled:Boolean,colorEdit:Boolean=false){
+        val retired=(namedRole!=0 || colorEdit) && isEnabled && !enabled
+        isEnabled=enabled
+        if(retired){
+            inspectionEpoch++
+            enterDown=null
+            cancelComposition()
+        }
+    }
+    private var workspaceHidden=false
+    fun visibleInWorkspace(visible:Boolean){
+        if(workspaceHidden==!visible)return
+        workspaceHidden=!visible
+        inspectionEpoch++
+        if(!visible)cancelComposition()
+    }
+    var readOnlyAnswer=false
+        private set
+
+    fun inspection(readOnly:Boolean,accepted:String){
+        if(readOnlyAnswer!=readOnly){
+            val saved=writableKeys
+            readOnlyAnswer=readOnly
+            check(inspectionEpoch<Long.MAX_VALUE)
+            inspectionEpoch++
+            enterDown=null
+            keyListener=if(readOnly)null else saved
+            if(!readOnly)namedIme()
+            isCursorVisible=!readOnly
+            isFocusableInTouchMode=true
+            androidx.core.view.ViewCompat.setStateDescription(this,if(readOnly)"只读" else null)
+            cancelComposition()
+        }
+        if(readOnly && text.toString()!=accepted)install(binding){write(accepted,0,0,false)}
+    }
     private fun composing(): Boolean = BaseInputConnection.getComposingSpanStart(text) >= 0
     internal fun protectionReasons(): Int =
         (if (isFocused) 1 else 0) or (if (composing()) 2 else 0)
@@ -32,8 +87,13 @@ internal class LeafEditText(context: Context,
     } else if (lastPhase in 1..3) 4 else 0
 
     init {
-        setSingleLine(true)
-        imeOptions = EditorInfo.IME_ACTION_DONE
+        setSingleLine(!multiline)
+        namedIme()
+        imeOptions = when {
+            multiline -> EditorInfo.IME_ACTION_NONE
+            commandQuery || namedRole==GalleryStyle.COMBO_QUERY -> EditorInfo.IME_ACTION_SEARCH
+            else -> EditorInfo.IME_ACTION_DONE
+        }
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -41,15 +101,82 @@ internal class LeafEditText(context: Context,
                 if (setterDepth == 0 && connectionDepth == 0) emit()
             }
         })
-        setOnEditorActionListener { _, action, key ->
-            if (action == EditorInfo.IME_ACTION_DONE ||
-                (key?.keyCode == KeyEvent.KEYCODE_ENTER && key.action == KeyEvent.ACTION_UP)) {
-                emit(2); true
+        if(commandQuery)setOnEditorActionListener { _,action,key ->
+            if(key!=null && isEnter(key))enterKey(key)
+            else if(key==null && action in listOf(EditorInfo.IME_ACTION_SEARCH,EditorInfo.IME_ACTION_DONE)){
+                submitCommand()
+                true
             } else false
         }
+        else if(namedRole==GalleryStyle.COMBO_QUERY)setOnEditorActionListener { _,action,key->
+            key==null && action in listOf(EditorInfo.IME_ACTION_SEARCH,EditorInfo.IME_ACTION_DONE) &&
+                commandCanSubmit() && namedSubmit?.invoke(this,KeyEvent.KEYCODE_ENTER)==true
+        }
+        else if(submitEdit)setOnEditorActionListener { _,action,key->
+            if(key!=null && isEnter(key))enterKey(key)
+            else if(key==null && action==EditorInfo.IME_ACTION_DONE){submitNamed(0);true}
+            else false
+        }
+        else if (!multiline && namedRole!=GalleryStyle.OTP_EDIT) setOnEditorActionListener { _, action, key ->
+            if(key==null && action==EditorInfo.IME_ACTION_DONE){emit(2);true}
+            else if(key!=null && isEnter(key))enterKey(key)
+            else false
+        }
     }
+    private fun isEnter(event:KeyEvent)=
+        event.keyCode==KeyEvent.KEYCODE_ENTER || event.keyCode==KeyEvent.KEYCODE_NUMPAD_ENTER
+    private fun commandCanSubmit()=active && isFocused && isEnabled && setterDepth==0 &&
+        batchDepth==0 && !composing() && lastPhase !in 1..3
+
+    override fun onFocusChanged(focused:Boolean,direction:Int,previouslyFocusedRect:Rect?) {
+        super.onFocusChanged(focused,direction,previouslyFocusedRect)
+        if(!focused)enterDown=null
+    }
+
+    private fun submitCommand() {
+        if(commandCanSubmit())observe(this,2,0)
+    }
+    private fun submitNamed(code:Int){
+        if(commandCanSubmit() && !readOnlyAnswer)namedSubmit?.invoke(this,code)
+    }
+    private fun enterKey(event:KeyEvent):Boolean {
+        when(event.action){
+            KeyEvent.ACTION_DOWN -> if(event.repeatCount==0){
+                enterDown=if(if(commandQuery)commandCanSubmit() else active && isFocused && isEnabled)
+                    event.downTime else null
+            }
+            KeyEvent.ACTION_UP -> {
+                val down=enterDown
+                enterDown=null
+                if(down==event.downTime && !event.isCanceled){
+                    if(commandQuery)submitCommand() else if(submitEdit)submitNamed(0) else emit(2)
+                }
+            }
+        }
+        return true
+    }
+    // Own hardware Enter before TextView's editor-action path can report the same press twice.
+    override fun dispatchKeyEvent(event:KeyEvent):Boolean {
+        if(!multiline && isEnter(event) && namedRole!=GalleryStyle.OTP_EDIT)
+            return if(readOnlyAnswer)true else enterKey(event)
+        if(stepEdit){
+            val action=when{
+                event.hasNoModifiers() && event.keyCode==KeyEvent.KEYCODE_DPAD_UP->1
+                event.hasNoModifiers() && event.keyCode==KeyEvent.KEYCODE_DPAD_DOWN->2
+                event.hasModifiers(KeyEvent.META_CTRL_ON) && event.keyCode==KeyEvent.KEYCODE_MOVE_HOME->3
+                event.hasModifiers(KeyEvent.META_CTRL_ON) && event.keyCode==KeyEvent.KEYCODE_MOVE_END->4
+                else->0
+            }
+            if(action!=0){
+                if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0)submitNamed(action)
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     private fun emit(kind: Int = 1, requestedPhase: Int? = null) {
-        if (setterDepth != 0) return
+        if (setterDepth != 0 || readOnlyAnswer || workspaceHidden) return
         if (batchDepth > 0) { dirty = true; batchPhase = requestedPhase; return }
         if (!active) { dirty = true; return }
         val current = requestedPhase ?: phase()
@@ -60,6 +187,7 @@ internal class LeafEditText(context: Context,
     }
     fun active(value: Boolean) {
         active = value
+        if(!value)enterDown=null
         // finishComposingText can arrive after onPause without changing text.
         // Re-read the actual spans/selection before the first resumed UI turn.
         if (value && (dirty || (lastPhase in 1..3 && !composing()))) emit()
@@ -75,13 +203,18 @@ internal class LeafEditText(context: Context,
         if (isFocused) (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
             .restartInput(this)
     }
-    fun write(value: String, anchor: Int, caret: Int, force: Boolean) {
+    protected fun settingNativeText()=setterDepth!=0
+    fun nativeCompositionOpen()=composing() || lastPhase in 1..3
+    protected fun emitSelection(){if(!nativeCompositionOpen())emit(3,0)}
+
+    open fun write(value: String, anchor: Int, caret: Int, force: Boolean) {
         if (force || text.toString() != value) {
             setText(value)
-            select(anchor, caret)
+            selectNative(anchor,caret)
         }
     }
-    fun select(anchor: Int, caret: Int) {
+    open fun select(anchor: Int, caret: Int)=selectNative(anchor,caret)
+    private fun selectNative(anchor:Int,caret:Int){
         fun boundary(value: Int): Int {
             var p = value.coerceIn(0, text.length)
             if (p > 0 && p < text.length && Character.isLowSurrogate(text[p]) &&
@@ -90,7 +223,12 @@ internal class LeafEditText(context: Context,
         }
         setSelection(boundary(anchor), boundary(caret))
     }
+    override fun onDetachedFromWindow(){
+        if(namedRole==GalleryStyle.COMBO_QUERY)inspectionEpoch++
+        super.onDetachedFromWindow()
+    }
     override fun onCreateInputConnection(info: EditorInfo): InputConnection? {
+        if(readOnlyAnswer || workspaceHidden || !isEnabled)return null
         val delegate = super.onCreateInputConnection(info) ?: return null
         return when {
             android.os.Build.VERSION.SDK_INT >= 34 -> Connection34(delegate)
@@ -100,8 +238,9 @@ internal class LeafEditText(context: Context,
     }
     private open inner class Connection(delegate: InputConnection) : InputConnectionWrapper(delegate, false) {
         private val generation = binding
+        private val readEpoch=inspectionEpoch
         protected fun fact(requested: Int? = null, notify: Boolean = true, body: () -> Boolean): Boolean {
-            if (generation != binding) return false
+            if (generation != binding || readEpoch!=inspectionEpoch || readOnlyAnswer || workspaceHidden || !isEnabled)return false
             connectionDepth++
             val answer: Boolean
             try { answer = body() } finally { connectionDepth-- }

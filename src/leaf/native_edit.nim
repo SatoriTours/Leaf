@@ -13,6 +13,7 @@ type
     ## Backend-neutral control value. `isCheck` selects checkbox/toggle mode.
     text*: string
     checked*, isCheck*: bool
+    checkState*: Option[CheckState]
 
   Selection16* = object
     ## UTF-16 code unit selection range.
@@ -174,7 +175,7 @@ proc settleEditor*(s: var EditorState, sequence: uint64): seq[EditEffect] =
     let value = s.conflict.get
     s.conflict = none(ControlValue)
     if value.isCheck or s.native.isCheck:
-      if s.native.checked != value.checked:
+      if s.native.checked != value.checked or s.native.checkState != value.checkState:
         result.add EditEffect(kind: setChecked, value: value,
           selection: s.selection, force: false)
     elif s.native.text != value.text:
@@ -183,7 +184,7 @@ proc settleEditor*(s: var EditorState, sequence: uint64): seq[EditEffect] =
         force: false)
     return
   if s.native.isCheck or s.accepted.isCheck:
-    if s.native.checked != s.accepted.checked:
+    if s.native.checked != s.accepted.checked or s.native.checkState != s.accepted.checkState:
       result.add EditEffect(kind: setChecked, value: s.accepted,
         selection: s.selection, force: false)
     return
@@ -194,6 +195,16 @@ proc settleEditor*(s: var EditorState, sequence: uint64): seq[EditEffect] =
     result.add EditEffect(kind: setText, value: s.accepted,
       selection: clampSelection(s.selection, s.native.text, s.accepted.text),
       force: false)
+
+proc rejectHiddenEdit*(s:var EditorState,observed:ControlValue,sequence:uint64):seq[EditEffect] =
+  ## A hidden action cannot complete its business composition. Reconcile
+  ## against the latest accepted value (not an older in-flight composition
+  ## conflict), without touching a newer observation or an equal native value.
+  if sequence!=s.latestObserved:return
+  s.native=observed
+  s.phase=compositionNone
+  s.conflict=none(ControlValue)
+  s.settleEditor(sequence)
 
 proc resetEffects*(s: EditorState): seq[EditEffect] =
   ## Emit the explicit composition-cancel sequence for a pending reset token.

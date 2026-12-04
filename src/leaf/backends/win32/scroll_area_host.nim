@@ -15,7 +15,7 @@
 when not defined(windows): {.error: "Win32 scroll areas require Windows".}
 import std/[math]
 import ../../core
-import ../../scroll_area_protocol
+import ../../[scroll_area_protocol,gallery_message_protocol]
 import ../../overlay_geometry
 import ./[api, calls]
 
@@ -44,12 +44,21 @@ type
     delta, absolute: float64
     top, bottom: float64
 
+  MessageScrollReceipt* = object
+    rows*:seq[MessageBox]
+    unread*:seq[string]
+    reported*:int
+    tailSerial*:uint64
+    offset*,range*:float64
+    valid*:bool
+
   Win32ScrollArea* = ref object
     calls: Win32Calls
     viewport*, content*: HWND
     scale*: float64
     viewportWidth*, viewportHeight*, contentHeight*: float64
     offset*, range*: float64
+    messages*:MessageScrollReceipt ## Only populated for MessageScroller.
     published*: bool
       ## True only after the candidate geometry AND the native apply both
       ## succeeded; a failed apply never publishes a fake offset.
@@ -245,5 +254,6 @@ proc close*(host: Win32ScrollArea) {.raises: [].} =
   host.offset = 0.0
   host.range = 0.0
   host.published = false
+  host.messages=MessageScrollReceipt()
   host.intents.setLen(0)
   host.intentFailure = false

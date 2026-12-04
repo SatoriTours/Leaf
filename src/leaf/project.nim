@@ -1,13 +1,18 @@
 ## Build-time project configuration and resource paths. No interpreter is used.
-import std/[os, json, strutils, tables, unicode]
-import ./[core, targets]
-export targets
+import std/[os, json, strutils, tables]
+import ./[core, targets, portable_paths]
+import ./vendor/checksums/sha2
+export targets, portable_paths
 when defined(windows): import ./windows_paths
 
 const
   MainTemplate = staticRead("templates/main.nim")
   AppTemplate = staticRead("templates/app.nim")
   PreviousMobileAppTemplate = staticRead("templates/legacy_init/mobile_app.nim")
+  # Exact preceding component-DSL init. Do not retain another copy of its business tree.
+  PreviousComponentHash = "30e1777f314c89499bd61c887221319483866beb83fe5fb574e53f9b3e5e1ccc"
+  IosTemplate = staticRead("templates/ios.nim")
+  WebTemplate = staticRead("templates/web.nim")
   MobileTemplate = staticRead("templates/mobile.nim")
   LegacyMainTemplate = staticRead("templates/legacy_init/main.nim")
   LegacyAppTemplate = staticRead("templates/legacy_init/app.nim")
@@ -22,6 +27,8 @@ type
     abis*: seq[string]
   Project* = object
     root*, entry*, entryRelative*, name*, identifier*, version*, configFile*: string
+    iosEntry*: string ## Included UIKit executable entry (optional).
+    webEntry*: string ## Absolute included entry; empty if web is not configured.
     android*: AndroidProjectConfig
     backend*: BackendChoice
     includedPaths*: seq[string]
@@ -30,23 +37,6 @@ type
 proc realPath*(path: string): string =
   when defined(windows): windows_paths.realPath(path)
   else: expandFilename(path)
-
-proc portableRelative*(path: string): string =
-  if path.len == 0 or validateUtf8(path) != -1 or isAbsolute(path):
-    fail("expected portable relative path: " & path)
-  for part in path.split('/'):
-    if part.len == 0 or part in [".", ".."] or part.endsWith('.') or part.endsWith(' '):
-      fail("expected portable relative path: " & path)
-    for c in part:
-      if ord(c) < 32 or ord(c) == 127 or c in {'\\', ':', '*', '?', '"', '<', '>', '|'}:
-        fail("filename is not portable: " & path)
-    for rune in part.runes:
-      if int(rune) in 127..159: fail("filename contains a control character: " & path)
-    let stem = part.split('.')[0].toUpperAscii()
-    if stem in ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"]:
-      fail("filename is reserved: " & path)
-  path
 
 proc slug*(project: Project): string = project.identifier.split('.')[^1]
 
@@ -176,6 +166,21 @@ proc readProject*(path: string): Project =
   if "platforms" in config:
     if config["platforms"].kind != JObject: fail("platforms must be an object")
     for target, settings in config["platforms"]:
+      if target in ["web", "ios"]:
+        if settings.kind != JObject or settings.len != 1 or "entry" notin settings or
+            settings["entry"].kind != JString:
+          fail("platforms." & target & " requires exactly one string entry")
+        let name = settings["entry"].getStr
+        if not name.endsWith(".nim"): fail(target & " entry must end in .nim")
+        let entry = resolve(result.root, name)
+        if target == "ios": result.iosEntry = entry
+        else: result.webEntry = entry
+        if not fileExists(entry): fail(target & " entry must be a file")
+        var included = false
+        for item in result.includedPaths:
+          if item == name or name.startsWith(item & "/"): included = true
+        if not included: fail(target & " entry is missing from include")
+        continue
       if target notin ["linux", "macos", "windows", "android"]: fail("unknown platform: " & target)
       if target == "android":
         result.android = readAndroid(result, settings)
@@ -202,6 +207,11 @@ proc asset*(relative: string): string =
       if fileExists(candidate / "leaf.json"):
         root = candidate
         break
+    # The regular build lives in <project>/target/nim; a package still takes
+    # its resources from its own leaf.json and need not retain the build tree.
+    if root.extractFilename == "nim" and root.parentDir.extractFilename == "target":
+      let projectRoot = root.parentDir.parentDir
+      if fileExists(projectRoot / "leaf.json"): root = projectRoot
   resolve(root / "assets", relative)
 
 proc newProjectConfig*(name, entry: string, included: seq[string]): JsonNode =
@@ -220,6 +230,11 @@ proc mobileProjectConfig*(name, entry, mobileEntry: string, included: seq[string
   result["identifier"] = %result["identifier"].getStr.replace("-", "")
   result["platforms"] = %*{"android": {"entry": mobileEntry}}
 
+proc initConfig(name: string, ios = true): JsonNode =
+  result = mobileProjectConfig(name, "src/main.nim", "src/mobile.nim", @["src", "assets"])
+  result["platforms"]["web"] = %*{"entry":"src/web.nim"}
+  if ios: result["platforms"]["ios"] = %*{"entry":"src/ios.nim"}
+
 proc matchesMinimalTemplate*(root: string): bool =
   ## Recognize complete, byte-exact old or new init templates for safe upgrades.
   let name = absolutePath(root).extractFilename
@@ -231,16 +246,25 @@ proc matchesMinimalTemplate*(root: string): bool =
     readFile(root / "src/main.nim") == LegacyMainTemplate and
     readFile(root / "src/app.nim") == LegacyAppTemplate
   if legacy: return true
-  readFile(root / "leaf.json") ==
-    pretty(mobileProjectConfig(name, "src/main.nim", "src/mobile.nim", @["src", "assets"])) & "\n" and
-    readFile(root / "src/main.nim") == MainTemplate and
-    readFile(root / "src/app.nim") in [AppTemplate, PreviousMobileAppTemplate] and
-    fileExists(root / "src/mobile.nim") and readFile(root / "src/mobile.nim") == MobileTemplate
+  if readFile(root / "src/main.nim") != MainTemplate or not fileExists(root / "src/mobile.nim") or
+      readFile(root / "src/mobile.nim") != MobileTemplate: return false
+  let manifest = readFile(root / "leaf.json")
+  let app = readFile(root / "src/app.nim")
+  let current = manifest == pretty(initConfig(name)) & "\n"
+  if current or manifest == pretty(initConfig(name, false)) & "\n":
+    if current and (not fileExists(root / "src/ios.nim") or
+        readFile(root / "src/ios.nim") != IosTemplate): return false
+    return app == AppTemplate and fileExists(root / "src/web.nim") and
+      readFile(root / "src/web.nim") == WebTemplate
+  if manifest != pretty(mobileProjectConfig(name, "src/main.nim", "src/mobile.nim", @["src", "assets"])) & "\n": return false
+  if app == PreviousMobileAppTemplate: return true
+  var hash = initSha_256()
+  hash.update(app)
+  ($hash.digest()).toLowerAscii == PreviousComponentHash
 
 proc initProject*(path: string) =
   if fileExists(path) or dirExists(path): fail("refusing to overwrite existing project: " & path)
-  let config = mobileProjectConfig(path.normalizedPath.extractFilename,
-    "src/main.nim", "src/mobile.nim", @["src", "assets"])
+  let config = initConfig(path.normalizedPath.extractFilename)
   createDir(path / "src")
   createDir(path / "assets")
   writeFile(path / "leaf.json", pretty(config) & "\n")
@@ -248,3 +272,5 @@ proc initProject*(path: string) =
   writeFile(path / "src" / "main.nim", MainTemplate)
   writeFile(path / "src" / "app.nim", AppTemplate)
   writeFile(path / "src" / "mobile.nim", MobileTemplate)
+  writeFile(path / "src" / "web.nim", WebTemplate)
+  writeFile(path / "src" / "ios.nim", IosTemplate)

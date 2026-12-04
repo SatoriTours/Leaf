@@ -92,6 +92,7 @@ int32_t leaf_select_probe_wait_drain(LeafProvider *p, int32_t timeoutMs);
 void leaf_select_probe_release_drain(LeafProvider *p);
 int32_t leaf_select_probe_wait_exit(LeafProvider *p, int32_t timeoutMs);
 void leaf_select_probe_release_exit(LeafProvider *p);
+void leaf_select_probe_publish_counts(int32_t *published, int32_t *reclaims, int32_t *mismatch);
 void leaf_select_probe_counts(int32_t *live, int32_t *allocated, int32_t *freed,
                               int32_t *readers, LeafProvider *p);
 #endif

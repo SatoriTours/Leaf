@@ -1,0 +1,422 @@
+[
+  {
+    "id": "accordion",
+    "name": "Accordion",
+    "zh": "手风琴",
+    "category": "基础"
+  },
+  {
+    "id": "alert",
+    "name": "Alert",
+    "zh": "提示条",
+    "category": "基础"
+  },
+  {
+    "id": "attachment",
+    "name": "Attachment",
+    "zh": "附件",
+    "category": "基础"
+  },
+  {
+    "id": "avatar",
+    "name": "Avatar",
+    "zh": "头像",
+    "category": "基础"
+  },
+  {
+    "id": "badge",
+    "name": "Badge",
+    "zh": "角标",
+    "category": "基础"
+  },
+  {
+    "id": "bubble",
+    "name": "Bubble",
+    "zh": "气泡",
+    "category": "基础"
+  },
+  {
+    "id": "button",
+    "name": "Button",
+    "zh": "按钮",
+    "category": "基础"
+  },
+  {
+    "id": "checkbox",
+    "name": "Checkbox",
+    "zh": "复选框",
+    "category": "基础"
+  },
+  {
+    "id": "collapsible",
+    "name": "Collapsible",
+    "zh": "折叠区",
+    "category": "基础"
+  },
+  {
+    "id": "dropdown-button",
+    "name": "DropdownButton",
+    "zh": "下拉按钮",
+    "category": "基础"
+  },
+  {
+    "id": "icon",
+    "name": "Icon",
+    "zh": "图标",
+    "category": "基础"
+  },
+  {
+    "id": "image",
+    "name": "Image",
+    "zh": "图像",
+    "category": "基础"
+  },
+  {
+    "id": "kbd",
+    "name": "Kbd",
+    "zh": "按键",
+    "category": "基础"
+  },
+  {
+    "id": "label",
+    "name": "Label",
+    "zh": "标签文字",
+    "category": "基础"
+  },
+  {
+    "id": "marker",
+    "name": "Marker",
+    "zh": "标记",
+    "category": "基础"
+  },
+  {
+    "id": "message",
+    "name": "Message",
+    "zh": "消息",
+    "category": "基础"
+  },
+  {
+    "id": "message-scroller",
+    "name": "MessageScroller",
+    "zh": "消息滚动区",
+    "category": "基础"
+  },
+  {
+    "id": "pagination",
+    "name": "Pagination",
+    "zh": "分页",
+    "category": "基础"
+  },
+  {
+    "id": "progress",
+    "name": "Progress",
+    "zh": "进度条",
+    "category": "基础"
+  },
+  {
+    "id": "questionnaire",
+    "name": "Questionnaire",
+    "zh": "问卷",
+    "category": "基础"
+  },
+  {
+    "id": "radio",
+    "name": "Radio",
+    "zh": "单选框",
+    "category": "基础"
+  },
+  {
+    "id": "rating",
+    "name": "Rating",
+    "zh": "评分",
+    "category": "基础"
+  },
+  {
+    "id": "skeleton",
+    "name": "Skeleton",
+    "zh": "骨架屏",
+    "category": "基础"
+  },
+  {
+    "id": "slider",
+    "name": "Slider",
+    "zh": "滑块",
+    "category": "基础"
+  },
+  {
+    "id": "spinner",
+    "name": "Spinner",
+    "zh": "旋转指示器",
+    "category": "基础"
+  },
+  {
+    "id": "stepper",
+    "name": "Stepper",
+    "zh": "步骤进度",
+    "category": "基础"
+  },
+  {
+    "id": "switch",
+    "name": "Switch",
+    "zh": "开关",
+    "category": "基础"
+  },
+  {
+    "id": "tag",
+    "name": "Tag",
+    "zh": "标签",
+    "category": "基础"
+  },
+  {
+    "id": "text-view",
+    "name": "TextView",
+    "zh": "文本视图",
+    "category": "基础"
+  },
+  {
+    "id": "toggle",
+    "name": "Toggle",
+    "zh": "切换按钮",
+    "category": "基础"
+  },
+  {
+    "id": "tooltip",
+    "name": "Tooltip",
+    "zh": "工具提示",
+    "category": "基础"
+  },
+  {
+    "id": "input",
+    "name": "Input",
+    "zh": "单行输入框",
+    "category": "表单"
+  },
+  {
+    "id": "textarea",
+    "name": "Textarea",
+    "zh": "多行输入框",
+    "category": "表单"
+  },
+  {
+    "id": "editor",
+    "name": "Editor",
+    "zh": "编辑器",
+    "category": "表单"
+  },
+  {
+    "id": "select",
+    "name": "Select",
+    "zh": "选择器",
+    "category": "表单"
+  },
+  {
+    "id": "combobox",
+    "name": "Combobox",
+    "zh": "组合框",
+    "category": "表单"
+  },
+  {
+    "id": "number-input",
+    "name": "NumberInput",
+    "zh": "数字输入框",
+    "category": "表单"
+  },
+  {
+    "id": "date-picker",
+    "name": "DatePicker",
+    "zh": "日期选择器",
+    "category": "表单"
+  },
+  {
+    "id": "time-field",
+    "name": "TimeField",
+    "zh": "时间字段",
+    "category": "表单"
+  },
+  {
+    "id": "otp-input",
+    "name": "OtpInput",
+    "zh": "一次性验证码",
+    "category": "表单"
+  },
+  {
+    "id": "speech",
+    "name": "Speech",
+    "zh": "语音输入",
+    "category": "表单"
+  },
+  {
+    "id": "color-picker",
+    "name": "ColorPicker",
+    "zh": "颜色选择器",
+    "category": "表单"
+  },
+  {
+    "id": "form",
+    "name": "Form",
+    "zh": "表单",
+    "category": "表单"
+  },
+  {
+    "id": "description-list",
+    "name": "DescriptionList",
+    "zh": "描述列表",
+    "category": "布局"
+  },
+  {
+    "id": "group-box",
+    "name": "GroupBox",
+    "zh": "分组框",
+    "category": "布局"
+  },
+  {
+    "id": "root",
+    "name": "Root",
+    "zh": "根容器",
+    "category": "布局"
+  },
+  {
+    "id": "theme",
+    "name": "Theme",
+    "zh": "主题",
+    "category": "布局"
+  },
+  {
+    "id": "dialog",
+    "name": "Dialog",
+    "zh": "对话框",
+    "category": "布局"
+  },
+  {
+    "id": "notification",
+    "name": "Notification",
+    "zh": "通知",
+    "category": "布局"
+  },
+  {
+    "id": "popover",
+    "name": "Popover",
+    "zh": "浮层",
+    "category": "布局"
+  },
+  {
+    "id": "resizable",
+    "name": "Resizable",
+    "zh": "可调整面板",
+    "category": "布局"
+  },
+  {
+    "id": "scrollable",
+    "name": "Scrollable",
+    "zh": "滚动区域",
+    "category": "布局"
+  },
+  {
+    "id": "sheet",
+    "name": "Sheet",
+    "zh": "抽屉",
+    "category": "布局"
+  },
+  {
+    "id": "sidebar",
+    "name": "Sidebar",
+    "zh": "侧边栏",
+    "category": "布局"
+  },
+  {
+    "id": "status-bar",
+    "name": "StatusBar",
+    "zh": "状态栏",
+    "category": "布局"
+  },
+  {
+    "id": "toolbar",
+    "name": "Toolbar",
+    "zh": "工具栏",
+    "category": "布局"
+  },
+  {
+    "id": "diff",
+    "name": "Diff",
+    "zh": "差异视图",
+    "category": "高级"
+  },
+  {
+    "id": "calendar",
+    "name": "Calendar",
+    "zh": "日历",
+    "category": "高级"
+  },
+  {
+    "id": "carousel",
+    "name": "Carousel",
+    "zh": "轮播",
+    "category": "高级"
+  },
+  {
+    "id": "command",
+    "name": "Command",
+    "zh": "命令面板",
+    "category": "高级"
+  },
+  {
+    "id": "chart",
+    "name": "Chart",
+    "zh": "图表",
+    "category": "高级"
+  },
+  {
+    "id": "list",
+    "name": "List",
+    "zh": "列表",
+    "category": "高级"
+  },
+  {
+    "id": "menu",
+    "name": "Menu",
+    "zh": "菜单",
+    "category": "高级"
+  },
+  {
+    "id": "settings",
+    "name": "Settings",
+    "zh": "设置页",
+    "category": "高级"
+  },
+  {
+    "id": "data-table",
+    "name": "DataTable",
+    "zh": "数据表格",
+    "category": "高级"
+  },
+  {
+    "id": "dock",
+    "name": "Dock",
+    "zh": "停靠布局",
+    "category": "高级"
+  },
+  {
+    "id": "grid-layout",
+    "name": "GridLayout",
+    "zh": "网格布局",
+    "category": "高级"
+  },
+  {
+    "id": "tabs",
+    "name": "Tabs",
+    "zh": "标签页",
+    "category": "高级"
+  },
+  {
+    "id": "tree",
+    "name": "Tree",
+    "zh": "树形目录",
+    "category": "高级"
+  },
+  {
+    "id": "virtual-list",
+    "name": "VirtualList",
+    "zh": "虚拟列表",
+    "category": "高级"
+  }
+]

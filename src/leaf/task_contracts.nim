@@ -1,6 +1,11 @@
 ## Thread-independent task and lifecycle contracts. UI closures stay in the
 ## task domain; only TaskWork and byte payloads may enter a worker.
-import std/atomics
+when defined(js):
+  const BackgroundTasksUnavailableInternal* = "Leaf background tasks require a native worker; unavailable on JS"
+else:
+  import std/atomics
+import ./task_report
+export task_report
 
 type
   TaskRetention* = enum cancelOnDeactivate, keepWhileRetained
@@ -22,20 +27,20 @@ type
     eventPhase: LifecyclePhase
     revision: uint64
     scope: TaskScope
-  TaskPumpReport* = object
-    deliveredCount, droppedCount, callbackCount, failedCount: int
-    hasPending: bool
-  TaskCancellationSignalInternal* = object
-    ## Shared allocation contains no managed memory, only atomic metadata.
-    requested: Atomic[bool]
-    references: Atomic[int]
-  WorkerContext* = object
-    ## Borrowed only during TaskWork. Applications must not retain this value.
-    signal: ptr TaskCancellationSignalInternal
-  TaskWork* = proc(input: string, ctx: WorkerContext): string {.nimcall, gcsafe.}
   TaskResultHandler* = proc(value: string) {.closure.}
   TaskErrorHandler* = proc(error: TaskFailure) {.closure.}
   LifecycleCallback* = proc(ctx: LifecycleContext) {.closure.}
+
+when not defined(js):
+  type
+    TaskCancellationSignalInternal* = object
+      ## Shared allocation contains no managed memory, only atomic metadata.
+      requested: Atomic[bool]
+      references: Atomic[int]
+    WorkerContext* = object
+      ## Borrowed only during TaskWork. Applications must not retain this value.
+      signal: ptr TaskCancellationSignalInternal
+    TaskWork* = proc(input: string, ctx: WorkerContext): string {.nimcall, gcsafe.}
 
 proc kind*(failure: TaskFailure): TaskFailureKind = failure.failureKind
 proc message*(failure: TaskFailure): string = failure.failureMessage
@@ -60,27 +65,19 @@ proc newLifecycleContextInternal*(phase: LifecyclePhase, revision: uint64,
 proc phase*(ctx: LifecycleContext): LifecyclePhase = ctx.eventPhase
 proc acceptedRevision*(ctx: LifecycleContext): uint64 = ctx.revision
 proc taskScope*(ctx: LifecycleContext): TaskScope = ctx.scope
-proc newTaskPumpReportInternal*(delivered, dropped, callbacks, failed: int,
-    pending: bool): TaskPumpReport =
-  TaskPumpReport(deliveredCount: delivered, droppedCount: dropped,
-    callbackCount: callbacks, failedCount: failed, hasPending: pending)
-proc delivered*(report: TaskPumpReport): int = report.deliveredCount
-proc dropped*(report: TaskPumpReport): int = report.droppedCount
-proc callbacks*(report: TaskPumpReport): int = report.callbackCount
-proc failed*(report: TaskPumpReport): int = report.failedCount
-proc pending*(report: TaskPumpReport): bool = report.hasPending
+when not defined(js):
+  proc newCancellationSignalInternal*(): ptr TaskCancellationSignalInternal =
+    result = createShared(TaskCancellationSignalInternal)
+    result.references.store(1)
+  proc retainCancellationSignalInternal*(signal: ptr TaskCancellationSignalInternal) =
+    discard signal.references.fetchAdd(1, moRelaxed)
+  proc releaseCancellationSignalInternal*(signal: ptr TaskCancellationSignalInternal) =
+    if signal != nil and signal.references.fetchSub(1, moAcquireRelease) == 1:
+      deallocShared(signal)
+  proc requestCancellationInternal*(signal: ptr TaskCancellationSignalInternal) {.raises: [].} =
+    if signal != nil: signal.requested.store(true, moRelease)
+  proc workerContextInternal*(signal: ptr TaskCancellationSignalInternal): WorkerContext =
+    WorkerContext(signal: signal)
+  proc cancelled*(ctx: WorkerContext): bool {.raises: [].} =
+    ctx.signal != nil and ctx.signal.requested.load(moAcquire)
 
-proc newCancellationSignalInternal*(): ptr TaskCancellationSignalInternal =
-  result = createShared(TaskCancellationSignalInternal)
-  result.references.store(1)
-proc retainCancellationSignalInternal*(signal: ptr TaskCancellationSignalInternal) =
-  discard signal.references.fetchAdd(1, moRelaxed)
-proc releaseCancellationSignalInternal*(signal: ptr TaskCancellationSignalInternal) =
-  if signal != nil and signal.references.fetchSub(1, moAcquireRelease) == 1:
-    deallocShared(signal)
-proc requestCancellationInternal*(signal: ptr TaskCancellationSignalInternal) {.raises: [].} =
-  if signal != nil: signal.requested.store(true, moRelease)
-proc workerContextInternal*(signal: ptr TaskCancellationSignalInternal): WorkerContext =
-  WorkerContext(signal: signal)
-proc cancelled*(ctx: WorkerContext): bool {.raises: [].} =
-  ctx.signal != nil and ctx.signal.requested.load(moAcquire)

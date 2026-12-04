@@ -27,11 +27,21 @@ proc layoutAffected*(old, next: MountedEntity): bool =
       old.props.standardUi.get.variant == next.props.standardUi.get.variant and
       old.props.standardUi.get.size == next.props.standardUi.get.size
     let isAngleOnly = old.props.standardUi.isSome and next.props.standardUi.isSome and
-      old.props.standardUi.get.role == UiRole.spinner and next.props.standardUi.get.role == UiRole.spinner and
+      old.props.standardUi.get.role in {UiRole.spinner,UiRole.galleryIndeterminateProgress} and
+      next.props.standardUi.get.role == old.props.standardUi.get.role and
       old.props.standardUi.get.variant == next.props.standardUi.get.variant and
       old.props.standardUi.get.size == next.props.standardUi.get.size
-    if not isPulseOnly and not isAngleOnly: return true
-  if old.props.decoration != next.props.decoration or
+    var sliderValueOnly=false
+    if old.props.standardUi.isSome and old.props.standardUi.get.slider.isSome and
+        next.props.standardUi.isSome and next.props.standardUi.get.slider.isSome:
+      var previous=old.props.standardUi.get
+      previous.slider.get.value=next.props.standardUi.get.slider.get.value
+      sliderValueOnly=previous==next.props.standardUi.get
+    if not isPulseOnly and not isAngleOnly and not sliderValueOnly:return true
+  var previous = old.props.decoration
+  previous.color = next.props.decoration.color
+  previous.background = next.props.decoration.background
+  if previous != next.props.decoration or
       old.props.control.variant != next.props.control.variant:
     return true
   if next.fixedLeaf: return false

@@ -20,8 +20,10 @@ suite "runtime standard theme contract":
       check props.standardUi.get.role==UiRole.theme
       check props.standardUi.get.colorMode==some(UiColorMode.dark)
       check checkTypedCapabilities("theme",NodeKind.column,props,win32Capabilities(shadcnLight),strict).len==0
+      # Modern appearance is an engine capability, not one family's privilege.
+      for theme in [matsuDark, workbenchLight, galleryLight, leafDark, cobaltLight]:
+        check checkTypedCapabilities("theme",NodeKind.column,props,win32Capabilities(theme),strict).len==0
       expect UiError:discard checkTypedCapabilities("theme",NodeKind.column,props,win32Capabilities(systemTheme))
-      expect UiError:discard checkTypedCapabilities("theme",NodeKind.column,props,win32Capabilities(matsuDark))
 
   test "root mode overrides only this window and absence restores initial choice":
     let dark=mounted(1,0,standard.theme(UiColorMode.dark,standard.input("A")))
@@ -30,7 +32,12 @@ suite "runtime standard theme contract":
     check resolveTheme(tree(light),shadcnDark)==shadcnLight
     check resolveTheme(tree(mounted(1,0,standard.input("C"))),shadcnDark)==shadcnDark
     check resolveTheme(tree(),systemTheme)==systemTheme
-    expect UiError:discard resolveTheme(tree(dark),matsuLight)
+    expect UiError:discard resolveTheme(tree(dark),systemTheme)
+    # Every modern family keeps its own light/dark pair inside the window.
+    check resolveTheme(tree(dark),matsuLight)==matsuDark
+    check resolveTheme(tree(light),workbenchDark)==workbenchLight
+    check resolveTheme(tree(dark),leafLight)==leafDark
+    check resolveTheme(tree(light),cobaltDark)==cobaltLight
 
   test "nested and competing window modes are rejected rather than applied globally":
     let root=mounted(1,0,standard.theme(UiColorMode.dark,standard.input("A")))

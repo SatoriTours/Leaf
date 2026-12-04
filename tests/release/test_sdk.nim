@@ -123,6 +123,10 @@ proc fixture(): Fixture =
   result.nimRoot = result.base / "nim"
   for directory in ["bin", "lib", "config"]: createDir(result.nimRoot / directory)
   writeFile(result.nimRoot / (when defined(windows): "bin/nim.exe" else: "bin/nim"), "compiler")
+  when defined(linux):
+    let nim = result.nimRoot / "bin/nim"
+    writeFile(nim, "#!/bin/sh\necho 'Nim Compiler Version 2.2.6 [Linux: amd64]'\n")
+    setFilePermissions(nim, {fpUserRead, fpUserWrite, fpUserExec})
   writeFile(result.nimRoot / "lib/system.nim", "discard")
   writeFile(result.nimRoot / "config/nim.cfg", "#config")
   result.cli = result.base / (when defined(windows): "leaf.exe" else: "leaf")
@@ -225,6 +229,20 @@ suite "SDK archive and native installer":
       check "checksum" in failed.output.toLowerAscii
       check expandFilename(f.base / "bin/leaf") == old
       check fileExists(old)
+
+    when defined(linux):
+      test "a checksummed SDK without an executable Nim cannot replace the working entry":
+        discard f.package()
+        require f.install().exitCode == 0
+        let entry = f.base / "bin/leaf"
+        let old = expandFilename(entry)
+        setFilePermissions(f.nimRoot / "bin/nim", {fpUserRead, fpUserWrite})
+        discard f.package()
+        let failed = f.install()
+        check failed.exitCode != 0
+        check "not executable: toolchain/nim/bin/nim" in failed.output
+        check expandFilename(entry) == old
+        check "v1.2.3" in checkedCommand(entry, @["--version"])
 
     test "bad archive keeps previous installation":
       let archive = f.package()

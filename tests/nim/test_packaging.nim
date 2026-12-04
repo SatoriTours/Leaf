@@ -30,6 +30,52 @@ proc fixture(label: string): Project =
     "platforms": {"linux": {"binary": "linux"}, "macos": {"binary": "macos"}, "windows": {"binary": "windows"}}}))
   readProject(p)
 
+suite "Offline Web packages":
+  test "custom entry builds only declared inputs and publishes only runtime files and notices":
+    let app = root / "WebExample"
+    initProject(app)
+    let manifest = app / "leaf.json"
+    var cfg = parseFile(manifest)
+    cfg["identifier"] = %"org.example.site"
+    cfg["include"] = %["src/main.nim", "src/site.nim", "assets"]
+    cfg["platforms"] = %*{"web": {"entry": "src/site.nim"}}
+    writeFile(manifest, $cfg)
+    writeFile(app / "src/site.nim", "import ./private_module\necho secretValue")
+    writeFile(app / "src/private_module.nim", "const secretValue* = 123")
+    let output = root / "web releases"
+    let project = readProject(app)
+    # An existing sibling module not in include must not satisfy this import.
+    var compileError = ""
+    try: discard pack(project, "web", output)
+    except UiError as e: compileError = e.msg
+    check "private_module" in compileError
+    for kind, file in walkDir(output): check false
+    writeFile(app / "src/site.nim", "proc customWebEntryMarker() {.exportc.} = discard")
+    writeFile(app / "NOTICE", "application notice")
+    let products = pack(project, "web", output)
+    let archive = output / "site-0.1.0-web.zip"
+    check products == @[archive]
+    let sum = sha256File(archive)
+    check readFile(archive & ".sha256") == sum & "  " & archive.extractFilename & "\n"
+    let zip = openZipArchive(archive)
+    defer: zip.close()
+    check "app.js" in zip.extractFile("site/index.html")
+    check "customWebEntryMarker" in zip.extractFile("site/app.js")
+    check zip.extractFile("site/licenses/application/NOTICE") == "application notice"
+    check zip.extractFile("site/licenses/inventory.json").len > 0
+    for name in zip.walkFiles:
+      check name in ["site/index.html","site/app.js","site/README.txt"] or name.startsWith("site/licenses/")
+    expect UiError: discard pack(project, "web", output)
+    check sha256File(archive) == sum
+    let blocked = root / "sidecar-only"
+    createDir(blocked)
+    let sidecar = blocked / (archive.extractFilename & ".sha256")
+    writeFile(sidecar, "owned by user")
+    expect UiError: discard pack(project, "web", blocked)
+    check readFile(sidecar) == "owned by user"
+    check not fileExists(blocked / archive.extractFilename)
+    check not dirExists(app / "target")
+
 suite "Atomic relocatable native releases":
   test "Windows ZIP preserves assets licenses architecture and checksums without a bridge":
     let p = fixture("windows")
@@ -47,6 +93,77 @@ suite "Atomic relocatable native releases":
     check parseJson(windows.extractFile("app/app/leaf.json"))["backend"].getStr == "native"
     for name in windows.walkFiles:
       check "gpui" notin name.toLowerAscii
+
+  when defined(linux) and defined(amd64):
+    test "Linux tarball carries executable, relocatable data, notices and runtime requirements":
+      let p = fixture("linux-archive")
+      let output = root / "linux releases"
+      # A supplied executable is inspected, never run. This fixture isn't a GTK acceptance test.
+      let binary = getAppFilename()
+      let archive = output / "app-1.2.3-linux-x86_64.tar.gz"
+      check pack(p, "linux", output, binary) == @[archive]
+      check readFile(archive & ".sha256") == sha256File(archive) & "  " & archive.extractFilename & "\n"
+      let unpacked = root / "relocated" / "app"
+      extractTar(archive, unpacked.parentDir)
+      check sha256File(unpacked / "bin/app") == sha256File(binary)
+      check fpUserExec in getFilePermissions(unpacked / "bin/app")
+      check readFile(unpacked / "app/assets/message.txt") == "relocatable content"
+      check fileExists(unpacked / "app/leaf.json")
+      check not fileExists(unpacked / "app/src/main.nim")
+      check readFile(unpacked / "licenses/application/LICENSE") == "application license"
+      let readme = readFile(unpacked / "README.txt")
+      check "GTK 4" in readme and "libsqlite3.so.0" in readme
+      expect UiError: discard pack(p, "linux", output, binary)
+      removeFile(archive)
+      writeFile(archive & ".sha256", "user-owned")
+      expect UiError: discard pack(p, "linux", output, binary)
+      check not fileExists(archive)
+      check readFile(archive & ".sha256") == "user-owned"
+      for kind, file in walkDir(output): check file == archive & ".sha256"
+      expect UiError: discard pack(p, "linux", p.root / "assets/output", binary)
+      check not dirExists(p.root / "assets/output")
+
+    test "Linux rejects interior parent components before creating any output":
+      let p = fixture("linux-output")
+      let previous = getCurrentDir()
+      setCurrentDir(p.root)
+      defer: setCurrentDir(previous)
+      let binary = getAppFilename()
+      # This same-parent alias stays wholly inside the fixture.
+      createDir(p.root / "scratch")
+      createSymlink(p.root / "scratch", p.root / "scratch-alias")
+      for path in ["unused/../dest", p.root & "/unused/../absolute-dest",
+          p.root & "/scratch-alias/../alias-dest"]:
+        var reason = ""
+        try: discard pack(p, "linux", path, binary)
+        except UiError as error: reason = error.msg
+        check "parent component" in reason
+      for path in ["unused", "dest", "absolute-dest", "alias-dest"]:
+        check not dirExists(p.root / path)
+      # An alias without any parent component still receives the existing resource guard.
+      createSymlink(p.root / "assets", p.root / "input-alias")
+      expect UiError: discard pack(p, "linux", "input-alias/output", binary)
+      check not dirExists(p.root / "assets/output")
+      check readFile(p.root / "assets/message.txt") == "relocatable content"
+      let products = pack(p, "linux", "../sibling release", binary)
+      check products.len == 1 and fileExists(products[0])
+      check products[0].parentDir == root / "sibling release"
+
+    test "Linux rejects foreign CPUs, shared libraries and truncated executable headers":
+      let p = fixture("linux-elf")
+      let output = root / "invalid ELF"
+      var elf = readFile(p.root / "linux")
+      for machine in [183, 62]:
+        elf[18] = chr(machine)
+        writeFile(p.root / "linux", elf)
+        expect UiError: discard pack(p, "linux", output)
+      elf = readFile(getAppFilename()) # Valid segment table, but no executable entry.
+      elf[16] = chr(3)
+      for i in 24..31: elf[i] = chr(0)
+      writeFile(p.root / "linux", elf)
+      expect UiError: discard pack(p, "linux", output)
+      expect UiError: discard pack(p, "linux", output, p.root / "windows")
+      for kind, file in walkDir(output): check false
 
   test "missing Windows executables are rejected":
     let p = fixture("binary-check")

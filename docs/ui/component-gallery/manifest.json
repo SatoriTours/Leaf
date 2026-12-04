@@ -1,0 +1,644 @@
+[
+  {
+    "id": "accordion",
+    "name": "Accordion",
+    "zh": "手风琴",
+    "category": "基础",
+    "mode": "互动",
+    "description": "同组面板只展开一个，适合分段说明。",
+    "href": "#accordion"
+  },
+  {
+    "id": "alert",
+    "name": "Alert",
+    "zh": "提示条",
+    "category": "基础",
+    "mode": "静态",
+    "description": "在内容区就地呈现成功、警告或错误。",
+    "href": "#alert"
+  },
+  {
+    "id": "attachment",
+    "name": "Attachment",
+    "zh": "附件",
+    "category": "基础",
+    "mode": "模拟",
+    "description": "为文件展示名称、类型与可移除操作。",
+    "href": "#attachment",
+    "note": "样例文件不上传、不下载。"
+  },
+  {
+    "id": "avatar",
+    "name": "Avatar",
+    "zh": "头像",
+    "category": "基础",
+    "mode": "静态",
+    "description": "用等尺寸圆形容器承载姓名、图标或在线状态。",
+    "href": "#avatar"
+  },
+  {
+    "id": "badge",
+    "name": "Badge",
+    "zh": "角标",
+    "category": "基础",
+    "mode": "静态",
+    "description": "将计数或未读点附着在宿主图标上。",
+    "href": "#badge"
+  },
+  {
+    "id": "bubble",
+    "name": "Bubble",
+    "zh": "气泡",
+    "category": "基础",
+    "mode": "静态",
+    "description": "用方向不同的气泡区分对话双方。",
+    "href": "#bubble"
+  },
+  {
+    "id": "button",
+    "name": "Button",
+    "zh": "按钮",
+    "category": "基础",
+    "mode": "互动",
+    "description": "对照主要、次要、危险、禁用与忙碌状态。",
+    "href": "#button"
+  },
+  {
+    "id": "checkbox",
+    "name": "Checkbox",
+    "zh": "复选框",
+    "category": "基础",
+    "mode": "互动",
+    "description": "全选与子项联动，包含半选和禁用状态。",
+    "href": "#checkbox"
+  },
+  {
+    "id": "collapsible",
+    "name": "Collapsible",
+    "zh": "折叠区",
+    "category": "基础",
+    "mode": "互动",
+    "description": "独立切换次要信息的可见性。",
+    "href": "#collapsible"
+  },
+  {
+    "id": "dropdown-button",
+    "name": "DropdownButton",
+    "zh": "下拉按钮",
+    "category": "基础",
+    "mode": "互动",
+    "description": "保留默认动作，并通过独立箭头选择其他动作。",
+    "href": "#dropdown-button"
+  },
+  {
+    "id": "icon",
+    "name": "Icon",
+    "zh": "图标",
+    "category": "基础",
+    "mode": "静态",
+    "description": "用统一尺寸的线性矢量符号表达工具含义。",
+    "href": "#icon"
+  },
+  {
+    "id": "image",
+    "name": "Image",
+    "zh": "图像",
+    "category": "基础",
+    "mode": "静态",
+    "description": "对照完整包含与等比例裁切两种适配方式。",
+    "href": "#image"
+  },
+  {
+    "id": "kbd",
+    "name": "Kbd",
+    "zh": "按键",
+    "category": "基础",
+    "mode": "静态",
+    "description": "用键帽区分组合键和单键。",
+    "href": "#kbd"
+  },
+  {
+    "id": "label",
+    "name": "Label",
+    "zh": "标签文字",
+    "category": "基础",
+    "mode": "互动",
+    "description": "点击标签聚焦关联字段，并标示必填。",
+    "href": "#label"
+  },
+  {
+    "id": "marker",
+    "name": "Marker",
+    "zh": "标记",
+    "category": "基础",
+    "mode": "静态",
+    "description": "在线路上标出成功、进行中和尚未开始的位置。",
+    "href": "#marker"
+  },
+  {
+    "id": "message",
+    "name": "Message",
+    "zh": "消息",
+    "category": "基础",
+    "mode": "静态",
+    "description": "一条结构化消息包含作者、时间和正文。",
+    "href": "#message"
+  },
+  {
+    "id": "message-scroller",
+    "name": "MessageScroller",
+    "zh": "消息滚动区",
+    "category": "基础",
+    "mode": "互动",
+    "description": "继续插入本地样例消息并滚动至末尾。",
+    "href": "#message-scroller"
+  },
+  {
+    "id": "pagination",
+    "name": "Pagination",
+    "zh": "分页",
+    "category": "基础",
+    "mode": "互动",
+    "description": "前后切换，支持直接跳页并限制首尾边界。",
+    "href": "#pagination"
+  },
+  {
+    "id": "progress",
+    "name": "Progress",
+    "zh": "进度条",
+    "category": "基础",
+    "mode": "模拟",
+    "description": "展示确定进度，可推进和重置本地任务。",
+    "href": "#progress",
+    "note": "不跟踪实际导入任务。"
+  },
+  {
+    "id": "questionnaire",
+    "name": "Questionnaire",
+    "zh": "问卷",
+    "category": "基础",
+    "mode": "模拟",
+    "description": "选择答案并提交，查看本地问卷回执。",
+    "href": "#questionnaire",
+    "note": "不发送或保存答卷。"
+  },
+  {
+    "id": "radio",
+    "name": "Radio",
+    "zh": "单选框",
+    "category": "基础",
+    "mode": "互动",
+    "description": "同组选项互斥，保留禁用项。",
+    "href": "#radio"
+  },
+  {
+    "id": "rating",
+    "name": "Rating",
+    "zh": "评分",
+    "category": "基础",
+    "mode": "互动",
+    "description": "选择一到五星，支持方向键修改。",
+    "href": "#rating"
+  },
+  {
+    "id": "skeleton",
+    "name": "Skeleton",
+    "zh": "骨架屏",
+    "category": "基础",
+    "mode": "模拟",
+    "description": "在占位骨架与加载完成的内容之间切换。",
+    "href": "#skeleton",
+    "note": "使用预置内容，不发出请求。"
+  },
+  {
+    "id": "slider",
+    "name": "Slider",
+    "zh": "滑块",
+    "category": "基础",
+    "mode": "互动",
+    "description": "通过拖动或方向键调整显示比例。",
+    "href": "#slider"
+  },
+  {
+    "id": "spinner",
+    "name": "Spinner",
+    "zh": "旋转指示器",
+    "category": "基础",
+    "mode": "静态",
+    "description": "用循环动效表达不确定的等待状态。",
+    "href": "#spinner"
+  },
+  {
+    "id": "stepper",
+    "name": "Stepper",
+    "zh": "步骤进度",
+    "category": "基础",
+    "mode": "互动",
+    "description": "突出当前步骤，区分已完成和未开始的步骤。",
+    "href": "#stepper"
+  },
+  {
+    "id": "switch",
+    "name": "Switch",
+    "zh": "开关",
+    "category": "基础",
+    "mode": "互动",
+    "description": "即时启用或停用布尔选项。",
+    "href": "#switch"
+  },
+  {
+    "id": "tag",
+    "name": "Tag",
+    "zh": "标签",
+    "category": "基础",
+    "mode": "互动",
+    "description": "为对象分类，允许移除可编辑标签。",
+    "href": "#tag"
+  },
+  {
+    "id": "text-view",
+    "name": "TextView",
+    "zh": "文本视图",
+    "category": "基础",
+    "mode": "静态",
+    "description": "在同一块只读内容中呈现文本层级、列表与内联代码。",
+    "href": "#text-view"
+  },
+  {
+    "id": "toggle",
+    "name": "Toggle",
+    "zh": "切换按钮",
+    "category": "基础",
+    "mode": "互动",
+    "description": "以按下状态表示两个可组合的格式开关。",
+    "href": "#toggle"
+  },
+  {
+    "id": "tooltip",
+    "name": "Tooltip",
+    "zh": "工具提示",
+    "category": "基础",
+    "mode": "互动",
+    "description": "鼠标悬停或键盘聚焦显示辅助说明，Escape 关闭。",
+    "href": "#tooltip"
+  },
+  {
+    "id": "input",
+    "name": "Input",
+    "zh": "单行输入框",
+    "category": "表单",
+    "mode": "互动",
+    "description": "对照普通输入、焦点提示、错误与禁用状态。",
+    "href": "#input"
+  },
+  {
+    "id": "textarea",
+    "name": "Textarea",
+    "zh": "多行输入框",
+    "category": "表单",
+    "mode": "互动",
+    "description": "编辑多行备注并查看字数限制。",
+    "href": "#textarea"
+  },
+  {
+    "id": "editor",
+    "name": "Editor",
+    "zh": "编辑器",
+    "category": "表单",
+    "mode": "模拟",
+    "description": "在等宽工作区编辑样例代码，观察行号和字符数。",
+    "href": "#editor",
+    "note": "不执行代码，不包含 GPUI 编辑器、语言服务或文件保存。"
+  },
+  {
+    "id": "select",
+    "name": "Select",
+    "zh": "选择器",
+    "category": "表单",
+    "mode": "互动",
+    "description": "从有限的预设选项中选择，区分占位和禁用项。",
+    "href": "#select"
+  },
+  {
+    "id": "combobox",
+    "name": "Combobox",
+    "zh": "组合框",
+    "category": "表单",
+    "mode": "互动",
+    "description": "在可编辑字段中搜索，点击或用方向键与 Enter 选定条目。",
+    "href": "#combobox"
+  },
+  {
+    "id": "number-input",
+    "name": "NumberInput",
+    "zh": "数字输入框",
+    "category": "表单",
+    "mode": "互动",
+    "description": "减、数值、加各占一格，数值限制在 0–10。",
+    "href": "#number-input"
+  },
+  {
+    "id": "date-picker",
+    "name": "DatePicker",
+    "zh": "日期选择器",
+    "category": "表单",
+    "mode": "互动",
+    "description": "从字段打开月历、点选日期并写回字段。",
+    "href": "#date-picker"
+  },
+  {
+    "id": "time-field",
+    "name": "TimeField",
+    "zh": "时间字段",
+    "category": "表单",
+    "mode": "互动",
+    "description": "使用浏览器的时间分段字段录入，并提供常用时间。",
+    "href": "#time-field"
+  },
+  {
+    "id": "otp-input",
+    "name": "OtpInput",
+    "zh": "一次性验证码",
+    "category": "表单",
+    "mode": "模拟",
+    "description": "六位数字分格，输入自动前进，支持粘贴。",
+    "href": "#otp-input",
+    "note": "只维护本地输入，不验证验证码。"
+  },
+  {
+    "id": "speech",
+    "name": "Speech",
+    "zh": "语音输入",
+    "category": "表单",
+    "mode": "模拟",
+    "description": "展示空闲、监听与样例转写的切换。",
+    "href": "#speech",
+    "note": "不请求麦克风权限，不录音，不调用识别服务。"
+  },
+  {
+    "id": "color-picker",
+    "name": "ColorPicker",
+    "zh": "颜色选择器",
+    "category": "表单",
+    "mode": "互动",
+    "description": "用色板预设或浏览器原生取色器更新色值。",
+    "href": "#color-picker"
+  },
+  {
+    "id": "form",
+    "name": "Form",
+    "zh": "表单",
+    "category": "表单",
+    "mode": "模拟",
+    "description": "整合必填校验、错误提示与本地提交回执。",
+    "href": "#form",
+    "note": "不向服务器传输或保存数据。"
+  },
+  {
+    "id": "description-list",
+    "name": "DescriptionList",
+    "zh": "描述列表",
+    "category": "布局",
+    "mode": "静态",
+    "description": "对齐字段名和值，展示文件元数据。",
+    "href": "#description-list"
+  },
+  {
+    "id": "group-box",
+    "name": "GroupBox",
+    "zh": "分组框",
+    "category": "布局",
+    "mode": "互动",
+    "description": "用带标题的边框组织同类设置。",
+    "href": "#group-box"
+  },
+  {
+    "id": "root",
+    "name": "Root",
+    "zh": "根容器",
+    "category": "布局",
+    "mode": "模拟",
+    "description": "示意主题与覆盖层在应用界面中的层级。",
+    "href": "#root",
+    "note": "只展示局部 DOM 层级，不接管应用窗口、焦点管理或 GPUI Root。"
+  },
+  {
+    "id": "theme",
+    "name": "Theme",
+    "zh": "主题",
+    "category": "布局",
+    "mode": "互动",
+    "description": "对照浅色和深色表面，可应用到整个画廊。",
+    "href": "#theme"
+  },
+  {
+    "id": "dialog",
+    "name": "Dialog",
+    "zh": "对话框",
+    "category": "布局",
+    "mode": "互动",
+    "description": "使用原生模态窗口确认或取消本地动作。",
+    "href": "#dialog"
+  },
+  {
+    "id": "notification",
+    "name": "Notification",
+    "zh": "通知",
+    "category": "布局",
+    "mode": "互动",
+    "description": "触发轻量浮动通知，不阻止后续操作。",
+    "href": "#notification"
+  },
+  {
+    "id": "popover",
+    "name": "Popover",
+    "zh": "浮层",
+    "category": "布局",
+    "mode": "互动",
+    "description": "在触发点附近展示可操作的小块设置。",
+    "href": "#popover"
+  },
+  {
+    "id": "resizable",
+    "name": "Resizable",
+    "zh": "可调整面板",
+    "category": "布局",
+    "mode": "互动",
+    "description": "拖动分隔线或按方向键改变两栏比例。",
+    "href": "#resizable"
+  },
+  {
+    "id": "scrollable",
+    "name": "Scrollable",
+    "zh": "滚动区域",
+    "category": "布局",
+    "mode": "互动",
+    "description": "在固定高度的视口中浏览较长内容。",
+    "href": "#scrollable"
+  },
+  {
+    "id": "sheet",
+    "name": "Sheet",
+    "zh": "抽屉",
+    "category": "布局",
+    "mode": "互动",
+    "description": "从侧边打开表单面板，可提交本地设置或关闭。",
+    "href": "#sheet"
+  },
+  {
+    "id": "sidebar",
+    "name": "Sidebar",
+    "zh": "侧边栏",
+    "category": "布局",
+    "mode": "互动",
+    "description": "在小型壳层中切换栏目，也可折叠导航。",
+    "href": "#sidebar"
+  },
+  {
+    "id": "status-bar",
+    "name": "StatusBar",
+    "zh": "状态栏",
+    "category": "布局",
+    "mode": "静态",
+    "description": "在工作区底部汇总连线、分支与编码状态。",
+    "href": "#status-bar"
+  },
+  {
+    "id": "toolbar",
+    "name": "Toolbar",
+    "zh": "工具栏",
+    "category": "布局",
+    "mode": "互动",
+    "description": "把工具和命令按组排列，切换当前操作工具。",
+    "href": "#toolbar"
+  },
+  {
+    "id": "diff",
+    "name": "Diff",
+    "zh": "差异视图",
+    "category": "高级",
+    "mode": "静态",
+    "description": "以行号、增删颜色和标记呈现前后变更。",
+    "href": "#diff"
+  },
+  {
+    "id": "calendar",
+    "name": "Calendar",
+    "zh": "日历",
+    "category": "高级",
+    "mode": "互动",
+    "description": "独立月视图，支持月份导航与日期选择。",
+    "href": "#calendar"
+  },
+  {
+    "id": "carousel",
+    "name": "Carousel",
+    "zh": "轮播",
+    "category": "高级",
+    "mode": "互动",
+    "description": "使用前后箭头或圆点浏览三张场景卡。",
+    "href": "#carousel"
+  },
+  {
+    "id": "command",
+    "name": "Command",
+    "zh": "命令面板",
+    "category": "高级",
+    "mode": "模拟",
+    "description": "过滤命令，键盘执行本地操作并写入最近活动。",
+    "href": "#command",
+    "note": "没有应用级全局快捷键、文件操作或命令执行。"
+  },
+  {
+    "id": "chart",
+    "name": "Chart",
+    "zh": "图表",
+    "category": "高级",
+    "mode": "互动",
+    "description": "对照两组趋势，可切换数据并查看各日数值。",
+    "href": "#chart"
+  },
+  {
+    "id": "list",
+    "name": "List",
+    "zh": "列表",
+    "category": "高级",
+    "mode": "互动",
+    "description": "选择一条记录并展示其摘要。",
+    "href": "#list"
+  },
+  {
+    "id": "menu",
+    "name": "Menu",
+    "zh": "菜单",
+    "category": "高级",
+    "mode": "互动",
+    "description": "支持方向键、Home、End、Escape 和点击执行菜单项。",
+    "href": "#menu"
+  },
+  {
+    "id": "settings",
+    "name": "Settings",
+    "zh": "设置页",
+    "category": "高级",
+    "mode": "互动",
+    "description": "通过分组控件修改本地偏好并可恢复默认。",
+    "href": "#settings"
+  },
+  {
+    "id": "data-table",
+    "name": "DataTable",
+    "zh": "数据表格",
+    "category": "高级",
+    "mode": "互动",
+    "description": "全量排序后分页；表头复选框只选择当前页，跨页保留选中项。",
+    "href": "#data-table"
+  },
+  {
+    "id": "dock",
+    "name": "Dock",
+    "zh": "停靠布局",
+    "category": "高级",
+    "mode": "模拟",
+    "description": "在模拟工作台中切换侧栏并调整到另一侧。",
+    "href": "#dock",
+    "note": "不支持窗体拖拽、分离停靠或布局持久化。"
+  },
+  {
+    "id": "grid-layout",
+    "name": "GridLayout",
+    "zh": "网格布局",
+    "category": "高级",
+    "mode": "互动",
+    "description": "切换列数，观察工作区模块重新排布。",
+    "href": "#grid-layout"
+  },
+  {
+    "id": "tabs",
+    "name": "Tabs",
+    "zh": "标签页",
+    "category": "高级",
+    "mode": "互动",
+    "description": "按标签切换面板，支持方向键、Home 与 End。",
+    "href": "#tabs"
+  },
+  {
+    "id": "tree",
+    "name": "Tree",
+    "zh": "树形目录",
+    "category": "高级",
+    "mode": "互动",
+    "description": "展开与折叠目录，选择叶节点以查看路径。",
+    "href": "#tree"
+  },
+  {
+    "id": "virtual-list",
+    "name": "VirtualList",
+    "zh": "虚拟列表",
+    "category": "高级",
+    "mode": "模拟",
+    "description": "滚动 10,000 条合成数据，只渲染视口附近的项目。",
+    "href": "#virtual-list",
+    "note": "浏览器固定行高示例；不是生产级数据源或 Leaf 原生虚拟化。"
+  }
+]

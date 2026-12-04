@@ -3,9 +3,10 @@ package dev.leaf.runtime
 import android.os.Looper
 
 /** Retain this owner across Activity recreation. It holds a numeric owner ID
- * only, never an Activity, View, Context or JNI environment. */
+ * and transient scalar restoration data, never a View, Context or JNI environment. */
 class LeafRuntime private constructor(val owner: Long) {
     private var closed = false
+    private var focus:LeafView.EditorFocus?=null
     private var backRequest = 0L
     internal fun nextBackRequest():Long {
         mainThread(); check(!closed && backRequest!=Long.MAX_VALUE)
@@ -42,6 +43,25 @@ class LeafRuntime private constructor(val owner: Long) {
         view.activityMount = result.mount // Capture cleanup token before throwing.
         result.requireSuccess()
         return result.mount
+    }
+    internal fun resize(mount:Long,width:Double,height:Double):Boolean {
+        val result=AndroidViewsBridge.resizeResult(owner,mount,width,height)
+        if(result.status==7 && result.failure !is Error){
+            android.util.Log.w("LeafRuntime","Viewport unchanged after rollback",result.failure)
+            return false
+        }
+        result.requireSuccess()
+        return true
+    }
+    internal fun retainEditorFocus(view:LeafView){if(view.activityMount!=0L)focus=view.editorFocus()}
+    internal fun restoreEditorFocus(view:LeafView){
+        val ticket=focus;focus=null
+        if(ticket!=null)view.restoreEditorFocus(ticket)
+    }
+    internal fun pauseWindow(mount:Long,rotating:Boolean){
+        // detach invalidates queued events. Finish one foreground turn before
+        // a configuration recreation, never pump tasks after a background pause.
+        try {if(rotating)check(turn(mount))} finally {check(pause(mount))}
     }
     fun resume(mount: Long): Boolean = AndroidViewsBridge.phase(owner, mount, 1)
     fun pause(mount: Long): Boolean = AndroidViewsBridge.phase(owner, mount, 2)

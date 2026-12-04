@@ -162,6 +162,8 @@ proc plan*(r: Reconciler, snapshot: Snapshot, revision: uint64,
   result.baseGeneration = r.generation
   result.owner = r.owner
   result.revision = revision
+  for handle,entity in entities.mpairs:
+    entity.carryWorkspaceHides(r.entities.getOrDefault(handle),revision)
   result.entities = entities
   result.byNodeId = byNodeId
   var ops: seq[UpdateOp]

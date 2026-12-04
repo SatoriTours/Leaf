@@ -35,6 +35,8 @@ type
     ## every work set; it is never copied into another authority.
     window*: pointer           ## native window identity (HWND value)
     parent*: pointer           ## native parent identity
+    plainColorProps*: bool     ## May have window-local ink/fill properties, including after a partial setter.
+    font*: pointer             ## Last installed HFONT; survives parking/unbinding.
     handle*: NodeHandle
     cookie*: uint
     callback*: uint64

@@ -1,17 +1,19 @@
 ## Component declarations lower to the existing managed runtime. There is no
 ## implicit State converter: only lexically bound managed variables are lowered.
 import std/[macros, tables, sets, strutils]
-import ./[core, component_state, component_description, component_view, view_ast, managed_runtime, runner, graphics, canvas_input, animation, animation_state]
+import ./[core, component_state, component_description, component_view, view_ast, managed_runtime, graphics, canvas_input, animation, animation_state]
 
 proc displayTextInternal*(value:string):string=value
 proc displayTextInternal*[T:SomeInteger|SomeFloat](value:T):string= $value
 
-proc run*[M](definition:ComponentDef[tuple[],M],title="Leaf",width=640,height=480,
-    canvasRenderer=CanvasRenderer.hardware,motionPolicy=MotionPolicy.system):int=
-  runner.run(componentApplication(componentInstanceInternal(definition,()),title,width,height).withCanvasRenderer(canvasRenderer).withMotionPolicy(motionPolicy))
-proc run*[P,M](definition:ComponentDef[P,M],props:P,title="Leaf",width=640,height=480,
-    canvasRenderer=CanvasRenderer.hardware,motionPolicy=MotionPolicy.system):int=
-  runner.run(componentApplication(componentInstanceInternal(definition,props),title,width,height).withCanvasRenderer(canvasRenderer).withMotionPolicy(motionPolicy))
+when not defined(js):
+  import ./runner
+  proc run*[M](definition:ComponentDef[tuple[],M],title="Leaf",width=640,height=480,
+      canvasRenderer=CanvasRenderer.hardware,motionPolicy=MotionPolicy.system):int=
+    runner.run(componentApplication(componentInstanceInternal(definition,()),title,width,height).withCanvasRenderer(canvasRenderer).withMotionPolicy(motionPolicy))
+  proc run*[P,M](definition:ComponentDef[P,M],props:P,title="Leaf",width=640,height=480,
+      canvasRenderer=CanvasRenderer.hardware,motionPolicy=MotionPolicy.system):int=
+    runner.run(componentApplication(componentInstanceInternal(definition,props),title,width,height).withCanvasRenderer(canvasRenderer).withMotionPolicy(motionPolicy))
 
 proc app*[P, M](definition: ComponentDef[P, M], props: P, title = "Leaf",
     width = 640, height = 480, executionScope: ExecutionScope = nil): Application =
@@ -107,7 +109,7 @@ proc replaceRoot(path, root: NimNode): NimNode =
     newDotExpr(replaceRoot(path[0], root), path[1])
   else: root
 
-const LayoutProperties=["padding","gap","width","height","align"]
+const LayoutProperties=["padding","px","py","gap","width","height","align","justify"]
 
 proc eventProperty(node:NimNode):bool=
   node.kind in {nnkCall,nnkCommand} and node.len>=2 and node[0].named and
@@ -408,9 +410,9 @@ proc lower(node,ctx:NimNode,slots:Bindings,shadow:HashSet[string],event:bool,ins
     # Transition property lists are names, never reads of same-named State.
     if insideCanvas and not event and node.len==2 and node[0].eqIdent("properties") and node[1].kind==nnkStmtList:
       return result
-    # `width: fill` is a layout keyword, not a lexical reference. Preserve it
-    # for normalizeView; `text fill`, paint fill and handler uses remain state.
-    if not event and node.len==2 and node[0].eqIdent("width") and
+    # `width: fill` / `height: fill` are layout keywords, not lexical references.
+    # Preserve them for normalizeView; `text fill`, paint fill and handler uses remain state.
+    if not event and node.len==2 and (node[0].eqIdent("width") or node[0].eqIdent("height")) and
         node[^1].kind==nnkStmtList and node[^1].len==1 and node[^1][0].eqIdent("fill"):
       return result
     let signature = if not event and not insideCanvas: modelSignatureName(node[0]) else: nil
@@ -483,7 +485,7 @@ proc normalizeView(node:NimNode):NimNode=
           if name in LayoutProperties:
             if child[^1].len!=1:error("a layout property takes one value",child)
             var value=child[^1][0]
-            if name=="width" and value.eqIdent("fill"):value=newLit("full")
+            if name in ["width","height"] and value.eqIdent("fill"):value=newLit("full")
             styles.add(newTree(nnkExprColonExpr,newLit(name),newCall(bindSym"$",value)))
             continue
         body.add(normalizeView(child))

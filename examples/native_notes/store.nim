@@ -10,6 +10,9 @@ type
     id*: int
     title*, body*, tag*, updated*: string
     favorite*, archived*: bool
+  NoteDraft* = object
+    noteId*: int
+    title*, body*, updated*: string
   NotesStore* = ref object
     db: Database
     seeded*: bool ## True only when this open created the demo rows.
@@ -44,7 +47,10 @@ proc openNotesStore*(path: string): NotesStore =
       updated TEXT NOT NULL,
       favorite INTEGER NOT NULL CHECK(favorite IN (0,1)),
       archived INTEGER NOT NULL CHECK(archived IN (0,1)));
-      CREATE TABLE IF NOT EXISTS notes_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);""")
+      CREATE TABLE IF NOT EXISTS notes_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS note_drafts (
+      note_id INTEGER PRIMARY KEY,
+      title TEXT NOT NULL, body TEXT NOT NULL, updated TEXT NOT NULL);""")
     db.executeScript("BEGIN IMMEDIATE")
     var seeded = false
     try:
@@ -84,16 +90,48 @@ proc notes*(store: NotesStore, query = "", view = notesAll, tag = ""): seq[Note]
         unicode.toLower(note.title & "\n" & note.body).contains(needle)):
       result.add(note)
 
-proc save*(store: NotesStore, note: Note) =
+proc save*(store: NotesStore, note: Note, clearDraft = true) =
   if strutils.strip(note.title).len == 0:
     raise newException(ValueError, "标题不能为空")
   if note.title.len > 4096 or note.body.len > 900_000:
     raise newException(ValueError, "笔记内容过长")
   if note.id <= 0: raise newException(ValueError, "笔记不存在")
-  if store.db.execute("UPDATE notes SET title=?,body=?,tag=?,updated=?,favorite=?,archived=? WHERE id=?",
-      @[dbValue(note.title), dbValue(note.body), dbValue(note.tag), dbValue(stamp()),
-        dbValue(note.favorite), dbValue(note.archived), dbValue(note.id)]) != 1:
-    raise newException(ValueError, "笔记不存在")
+  store.db.executeScript("BEGIN IMMEDIATE")
+  try:
+    if store.db.execute("UPDATE notes SET title=?,body=?,tag=?,updated=?,favorite=?,archived=? WHERE id=?",
+        @[dbValue(note.title), dbValue(note.body), dbValue(note.tag), dbValue(stamp()),
+          dbValue(note.favorite), dbValue(note.archived), dbValue(note.id)]) != 1:
+      raise newException(ValueError, "笔记不存在")
+    if clearDraft:
+      discard store.db.execute("DELETE FROM note_drafts WHERE note_id = ?", @[dbValue(note.id)])
+    store.db.executeScript("COMMIT")
+  except CatchableError:
+    try: store.db.executeScript("ROLLBACK")
+    except CatchableError: discard
+    raise
+
+proc saveDraft*(store: NotesStore, note: Note) =
+  ## Persist an uncommitted draft separately from the formal `notes` table.
+  ## Formal `notes()` / `loadNote()` queries never read from `note_drafts`.
+  if note.id <= 0: raise newException(ValueError, "笔记不存在")
+  if note.title.len > 4096 or note.body.len > 900_000:
+    raise newException(ValueError, "笔记内容过长")
+  discard store.db.execute(
+    "INSERT INTO note_drafts(note_id,title,body,updated) VALUES(?,?,?,?) " &
+    "ON CONFLICT(note_id) DO UPDATE SET title=excluded.title, body=excluded.body, updated=excluded.updated",
+    @[dbValue(note.id), dbValue(note.title), dbValue(note.body), dbValue(stamp())])
+
+proc clearDraft*(store: NotesStore, id: int) =
+  if id <= 0: return
+  discard store.db.execute("DELETE FROM note_drafts WHERE note_id = ?", @[dbValue(id)])
+
+proc loadDrafts*(store: NotesStore): seq[NoteDraft] =
+  for row in store.db.query("SELECT note_id, title, body, updated FROM note_drafts ORDER BY updated DESC, note_id ASC"):
+    result.add(NoteDraft(
+      noteId: row[0].asInt,
+      title: row[1].asString,
+      body: row[2].asString,
+      updated: row[3].asString))
 
 proc createNote*(store: NotesStore): int =
   discard store.db.execute("INSERT INTO notes(title,body,tag,updated,favorite,archived) VALUES(?,?,?,?,0,0)",

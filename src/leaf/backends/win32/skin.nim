@@ -1,10 +1,12 @@
 ## Optional stock-control skin. No input handling, business callbacks or owned
 ## GDI objects. Native EDIT/BUTTON windows retain their OS semantics.
 when not defined(windows): {.error: "Win32 skin requires Windows".}
-import std/[math, options]
-import ../../ui/[tokens, appearance]
-import ../../[native_theme, styles]
-import ./[api, reading_text]
+import std/[math, options, widestrs]
+from ../../core import MaxStringBytes, MaxDepth, fail
+import ../../ui/[tokens, appearance, gallery_tokens, icons, avatar, icon_paths]
+import ../../[native_theme, styles, gallery_paint]
+import ./[api, reading_text, gallery_media, gdiplus_draw]
+
 
 const
   SkinCtlColorEdit* = 0x0133'u32
@@ -20,7 +22,7 @@ type
     cbSize: UINT
     dwFlags: DWORD
     lpszDefaultScheme: WidePtr
-  NotifyHeader {.importc: "NMHDR", header: "<commctrl.h>", bycopy.} = object
+  NotifyHeader {.importc: "NMHDR", header: CommonControlsHeader, bycopy.} = object
     hwndFrom: HWND
     idFrom: UINT_PTR
     code: UINT
@@ -30,7 +32,7 @@ type
     rcPaint: RECT
     fRestore, fIncUpdate: BOOL
     rgbReserved: array[32, uint8]
-  CustomDraw {.importc: "NMCUSTOMDRAW", header: "<commctrl.h>", bycopy.} = object
+  CustomDraw {.importc: "NMCUSTOMDRAW", header: CommonControlsHeader, bycopy.} = object
     hdr: NotifyHeader
     dwDrawStage: DWORD
     hdc: HDC
@@ -64,8 +66,9 @@ proc useSystemCheckColors*(window: HWND): int32 {.raises: [].} =
   if SetPropW(window, unsafeAddr PrimaryName[0], cast[HANDLE](3)) == 0: return -1
   0
 
-proc checkColorsPrepared*(window: HWND): bool {.raises: [].} =
-  cast[uint](GetPropW(window, unsafeAddr PrimaryName[0])) in [3'u, 4'u]
+proc checkColorsPrepared*(window: HWND, stockOnly=false): bool {.raises: [].} =
+  let marker=cast[uint](GetPropW(window, unsafeAddr PrimaryName[0]))
+  marker==3 or (not stockOnly and marker==4)
 
 proc setToggleSkin*(window: HWND): BOOL {.raises: [].} =
   SetPropW(window, unsafeAddr PrimaryName[0], cast[HANDLE](4))
@@ -89,7 +92,28 @@ proc LineTo(dc: HDC, x,y: int32): BOOL
 proc CreatePen(style, width: int32, color: DWORD): HGDIOBJ
 proc Arc(dc: HDC, left, top, right, bottom, xr1, yr1, xr2, yr2: int32): BOOL
 proc SetArcDirection(dc: HDC, direction: int32): int32
+proc Ellipse(dc: HDC, left, top, right, bottom: int32): BOOL
+proc Polygon(dc: HDC, points: ptr POINT, count: int32): BOOL
 {.pop.}
+
+template aaFillRoundRect(dc: HDC, left, top, right, bottom: int32,
+    radiusPx: float32, fillRgb: uint32, gdi: untyped) =
+  ## Anti-aliased rounded fill. The GDI statement after the colon is the exact
+  ## legacy fallback used when the system GDI+ library is unavailable or fails.
+  if not aaRoundRect(dc, left, top, right, bottom, radiusPx, argb(fillRgb),
+      argb(fillRgb), fill = true, stroke = false):
+    discard SetDCBrushColor(dc, colorRef(fillRgb))
+    discard SetDCPenColor(dc, colorRef(fillRgb))
+    gdi
+
+template aaRoundRectOr(dc: HDC, left, top, right, bottom: int32,
+    radiusPx: float32, fillRgb, borderRgb: uint32, gdi: untyped) =
+  ## Anti-aliased filled and stroked rounded rectangle with a GDI fallback.
+  if not aaRoundRect(dc, left, top, right, bottom, radiusPx, argb(fillRgb),
+      argb(borderRgb), fill = true, stroke = true):
+    discard SetDCBrushColor(dc, colorRef(fillRgb))
+    discard SetDCPenColor(dc, colorRef(borderRgb))
+    gdi
 
 proc highContrastActive*(): bool {.raises: [].} =
   var setting = HighContrast(cbSize: UINT(sizeof(HighContrast)))
@@ -105,6 +129,27 @@ proc syncCaptionTheme*(theme: NativeTheme, window: HWND) {.raises: [].} =
       size: DWORD): int32 {.stdcall, dynlib: "dwmapi.dll", importc, raises: [].}
   var dark: BOOL = if theme.isDarkTheme and not highContrastActive(): 1 else: 0
   discard DwmSetWindowAttribute(window, 20, addr dark, DWORD(sizeof(dark)))
+
+const
+  # Static UTF-16 names: zero heap allocation and usable from raises: [] procs.
+  DarkModeExplorerName = [0x44'u16, 0x61, 0x72, 0x6b, 0x4d, 0x6f, 0x64, 0x65,
+    0x5f, 0x45, 0x78, 0x70, 0x6c, 0x6f, 0x72, 0x65, 0x72, 0]
+  ExplorerName = [0x45'u16, 0x78, 0x70, 0x6c, 0x6f, 0x72, 0x65, 0x72, 0]
+
+proc syncScrollbarTheme*(theme: NativeTheme, window: HWND) {.raises: [].} =
+  ## Native scrollbars follow the app theme through the documented uxtheme
+  ## class override. High contrast clears that override so the system theme
+  ## wins, and the classic system theme never restyles a real HWND.
+  if theme == systemTheme or window == nil: return
+  if highContrastActive():
+    # Drop any earlier DarkMode_Explorer override: a null sub-application id
+    # returns the class to the system theme, which in high contrast is the
+    # user's own scrollbar colours. Forcing "Explorer" here would override them.
+    discard SetWindowTheme(window, nil, nil)
+  elif theme.isDarkTheme:
+    discard SetWindowTheme(window, unsafeAddr DarkModeExplorerName[0], nil)
+  else:
+    discard SetWindowTheme(window, unsafeAddr ExplorerName[0], nil)
 
 proc semanticVariant*(window: HWND): ControlVariant {.raises: [].} =
   let marker = cast[uint](GetPropW(window, unsafeAddr PrimaryName[0]))
@@ -150,6 +195,80 @@ const
   UiOpacityName = propertyName("Leaf.Ui.Opacity")
   UiAngleName = propertyName("Leaf.Ui.Angle")
 
+const
+  PageMember = propertyName("Leaf.Plain.PageMember") # 1: pass-through container; 2: ordinary STATIC text
+  InkName = propertyName("Leaf.Plain.Ink")
+  FillName = propertyName("Leaf.Plain.Fill")
+
+proc styledRgb(window: HWND, name: WidePtr): Option[uint32] =
+  let encoded = cast[uint](GetPropW(window, name))
+  if encoded != 0: return some(uint32(encoded-1))
+
+proc syncPlainColors*(window: HWND, d: DecorationProps, setProp: SetPropProc): bool =
+  ## Store scalar RGB+1, never a brush or Nim pointer. Zero means absent, not black.
+  ## Compare the actual HWND: a reborrowed row can have a different old binding.
+  for (name, color) in [(unsafeAddr InkName[0], d.color), (unsafeAddr FillName[0], d.background)]:
+    var encoded: uint
+    if color.isSome:
+      let c = color.get
+      if c.a != 255: fail("Win32 plain colors require opaque RGB")
+      encoded = 1 + ((uint(c.r) shl 16) or (uint(c.g) shl 8) or uint(c.b))
+    if cast[uint](GetPropW(window,name)) == encoded: continue
+    if encoded == 0:
+      if RemovePropW(window,name) == nil: fail("RemovePropW plain color failed: " & $lastError())
+    elif setProp(window,name,cast[HANDLE](encoded)) == 0:
+      fail("SetPropW plain color failed: " & $lastError())
+    result = true
+
+proc syncPageMember*(window: HWND, member: uint, setProp: SetPropProc): bool =
+  if cast[uint](GetPropW(window,unsafeAddr PageMember[0])) == member: return false
+  if member == 0:
+    if RemovePropW(window,unsafeAddr PageMember[0]) == nil: fail("RemovePropW page surface failed")
+  elif setProp(window,unsafeAddr PageMember[0],cast[HANDLE](member)) == 0:
+    fail("SetPropW page surface failed")
+  true
+
+proc pageFill(window: HWND): Option[uint32] =
+  # Never walk across a special native surface or a non-container HWND.
+  var w = window
+  for depth in 0..MaxDepth:
+    if w == nil or cast[uint](GetPropW(w,unsafeAddr PageMember[0])) != 1: break
+    if IsWindowEnabled(w) != 0:
+      let rgb = styledRgb(w,unsafeAddr FillName[0])
+      if rgb.isSome: return rgb
+    w = GetParent(w)
+
+proc staticFill(window: HWND): Option[uint32] =
+  if IsWindowEnabled(window) == 0: return
+  result = styledRgb(window,unsafeAddr FillName[0])
+  if result.isNone and GetPropW(window,unsafeAddr PageMember[0]) != nil:
+    result = pageFill(GetParent(window))
+
+proc clearPlainColors*(window: HWND) {.raises:[].} =
+  discard RemovePropW(window,unsafeAddr PageMember[0])
+  # The values are integers, not handles to owned GDI objects.
+  discard RemovePropW(window,unsafeAddr InkName[0])
+  discard RemovePropW(window,unsafeAddr FillName[0])
+
+proc systemPlainColors(parent: HWND, message: UINT, wp: WPARAM, lp: LPARAM,
+                       reply: var LRESULT): bool =
+  let child = cast[HWND](lp)
+  let dc = cast[HDC](wp)
+  if child == nil or dc == nil or GetParent(child) != parent: return false
+  let ink = styledRgb(child,unsafeAddr InkName[0])
+  let fill = staticFill(child) # unmarked EDIT keeps only its own explicit fill
+  if (ink.isNone and fill.isNone) or IsWindowEnabled(child)==0 or highContrastActive(): return false
+  # Ask USER32 for the message-specific baseline (including read-only EDIT).
+  # With ink only, return its exact brush; do not invent the missing background.
+  reply = DefWindowProcW(parent,message,wp,lp)
+  if ink.isSome: discard SetTextColor(dc,colorRef(ink.get))
+  if fill.isSome:
+    let bg = colorRef(fill.get)
+    discard SetBkColor(dc,bg)
+    discard SetDCBrushColor(dc,bg)
+    reply = cast[LRESULT](GetStockObject(18)) # stock DC_BRUSH, never DeleteObject
+  reply != 0
+
 proc standardRole*(window: HWND): Option[UiRole] {.raises: [].} =
   let value = cast[uint](GetPropW(window, unsafeAddr UiRoleName[0]))
   if value > 0 and value <= uint(ord(high(UiRole)))+1:
@@ -186,9 +305,13 @@ proc standardVariant(window: HWND): UiVariant {.raises: [].} =
   UiVariant.default
 
 proc standardSize*(window: HWND): UiSize {.raises: [].} =
-  let value=cast[uint](GetPropW(window,unsafeAddr UiStateName[0])) shr 2
+  let value=(cast[uint](GetPropW(window,unsafeAddr UiStateName[0])) shr 2) and 0xf
   if value<=uint(ord(high(UiSize))):return UiSize(value)
   UiSize.normal
+
+proc standardRatingMark*(window:HWND):RatingMark =
+  let value=cast[uint](GetPropW(window,unsafeAddr UiStateName[0])) shr 6
+  if value<=uint(ord(high(RatingMark))):RatingMark(value) else:RatingMark.none
 
 proc standardInvalid(window: HWND): bool {.raises: [].} =
   (cast[uint](GetPropW(window, unsafeAddr UiStateName[0])) and 1) != 0
@@ -196,7 +319,7 @@ proc standardInvalid(window: HWND): bool {.raises: [].} =
 proc setStandardUi*(window: HWND, props: Option[StandardUiProps]): BOOL {.raises: [].} =
   let role = if props.isSome: ord(props.get.role)+1 else: 0
   let variant = if props.isSome: ord(props.get.variant) else: 0
-  let flags = if props.isSome: ord(props.get.invalid) or (ord(props.get.loading) shl 1) or (ord(props.get.size) shl 2) else: 0
+  let flags = if props.isSome: ord(props.get.invalid) or (ord(props.get.loading) shl 1) or (ord(props.get.size) shl 2) or (ord(props.get.ratingMark) shl 6) else: 0
   if SetPropW(window, unsafeAddr UiRoleName[0], cast[HANDLE](role)) == 0: return 0
   if SetPropW(window, unsafeAddr UiVariantName[0], cast[HANDLE](variant)) == 0: return 0
   if SetPropW(window, unsafeAddr UiStateName[0], cast[HANDLE](flags))==0:return 0
@@ -224,7 +347,9 @@ proc plainSurfaceColor(theme: NativeTheme, window: HWND): uint32 =
   for depth in 0 .. 64:
     if current == nil: break
     if theme.isShadcn and standardRole(current)==some(UiRole.cardFooter): return footerColor(theme)
-    if standardRole(current) in [some(UiRole.card),some(UiRole.alert)]: return p.surface
+    if theme.hasRuntimeUiTheme and standardRole(current)==some(UiRole.galleryBubble):
+      return if standardVariant(current)==UiVariant.secondary:p.accentSoft else:p.panel
+    if standardRole(current) in [some(UiRole.card),some(UiRole.alert),some(UiRole.galleryGroupBox)]: return p.surface
     case cast[uint](GetPropW(current, unsafeAddr SurfaceName[0]))
     of 1: return p.surface
     of 2: return p.panel
@@ -243,8 +368,14 @@ proc surfaceColor*(theme: NativeTheme, window: HWND): uint32 =
       srgb(float64((base shr 16) and 255)/255,float64((base shr 8) and 255)/255,float64(base and 255)/255)))
   base
 
-proc uiMode(theme: NativeTheme): UiColorMode =
-  if theme == shadcnDark: UiColorMode.dark else: UiColorMode.light
+proc outerSurface(theme: NativeTheme, window: HWND): uint32 =
+  # Only ordinary EDIT/BUTTON outer edges (and the transparent ghost face).
+  # Special roles keep their original surface resolver and paint contract.
+  let parent = GetParent(window)
+  if standardRole(window).isNone:
+    let fill = pageFill(parent)
+    if fill.isSome: return fill.get
+  surfaceColor(theme,parent)
 
 proc surfaceRgb(theme: NativeTheme, window: HWND): SrgbColor =
   let rgb = surfaceColor(theme, window)
@@ -253,6 +384,9 @@ proc surfaceRgb(theme: NativeTheme, window: HWND): SrgbColor =
 
 proc editBackground(theme: NativeTheme, window: HWND): uint32 =
   if standardRole(window).isNone: return palette(theme).surface
+  if theme.isGallery or theme.isUnifiedTheme:
+    let p=palette(theme)
+    return if IsWindowEnabled(window)==0: rgb24(theme.uiPalette[UiColorToken.secondary]) else: p.surface
   if inputGroupOf(window)!=nil:return surfaceColor(theme,window)
   let surface = surfaceRgb(theme, GetParent(window))
   if theme == shadcnDark:
@@ -299,16 +433,18 @@ proc drawToggle(theme: NativeTheme, draw: ptr CustomDraw): bool =
   let height = max(2'i32, int32(round(20*scale)))
   let width = int32(round(36*scale))
   let top = draw.rc.top + max(0'i32, (draw.rc.bottom-draw.rc.top-height) div 2)
-  discard SetDCBrushColor(dc, colorRef(track))
-  discard SetDCPenColor(dc, colorRef(track))
-  discard RoundRect(dc, draw.rc.left, top, draw.rc.left+width, top+height, height, height)
+  aaFillRoundRect(dc, draw.rc.left, top, draw.rc.left+width, top+height,
+      float32(height)/2'f32, track):
+    discard RoundRect(dc, draw.rc.left, top, draw.rc.left+width, top+height, height, height)
   let inset = max(1'i32, int32(round(3*scale)))
   let dot = height-2*inset
   let left = draw.rc.left + (if checked: width-dot-inset else: inset)
   let thumb = if enabled and checked: p.onAccent else: p.surface
-  discard SetDCBrushColor(dc, colorRef(thumb))
-  discard SetDCPenColor(dc, colorRef(thumb))
-  discard RoundRect(dc, left, top+inset, left+dot, top+inset+dot, dot, dot)
+  if not aaEllipse(dc, left, top+inset, left+dot, top+inset+dot, argb(thumb),
+      argb(thumb), fill = true, stroke = false):
+    discard SetDCBrushColor(dc, colorRef(thumb))
+    discard SetDCPenColor(dc, colorRef(thumb))
+    discard RoundRect(dc, left, top+inset, left+dot, top+inset+dot, dot, dot)
   let font = cast[HGDIOBJ](SendMessageW(window, WM_GETFONT, 0, 0))
   if font != nil: discard SelectObject(dc, font)
   discard SetTextColor(dc, colorRef(if enabled: p.ink else: p.muted))
@@ -336,24 +472,48 @@ proc standardFocusColor*(theme: NativeTheme, window: HWND): uint32 =
       some(UiRole.alertDialogCancel), some(UiRole.alertDialogAction),
       some(UiRole.selectTrigger), some(UiRole.popoverTrigger),
       some(UiRole.popoverClose)]:
-    return buttonAppearance(uiMode(theme),standardVariant(window),surface).ring
+    return buttonAppearance(theme,standardVariant(window),surface).ring
   if standardRole(window) in [some(UiRole.checkbox),some(UiRole.switch),
       some(UiRole.radioGroupItem)]:
-    return checkAppearance(uiMode(theme),standardRole(window).get,surface,
+    return checkAppearance(theme,standardRole(window).get,surface,
       invalid=standardInvalid(window)).ring
-  let p=neutralPalette(uiMode(theme))
+  let p=theme.uiPalette
   let invalid=standardInvalid(window)
   let base=p[if invalid: UiColorToken.destructive else: UiColorToken.ring]
-  let alpha=if invalid: (if theme==shadcnDark:0.4 else:0.2) else:0.5
+  if theme.isGallery: return rgb24(base)
+  let alpha=if theme.isUnifiedTheme: theme.semanticStatus.focusRingAlpha +
+        (if invalid:0.12 else:0.0)
+    elif invalid: (if theme==shadcnDark:0.4 else:0.2)
+    else: 0.5
   rgb24(composite(srgb(base.r,base.g,base.b,base.a*alpha),surface))
+
+const ButtonPresentationName = [0x4c'u16, 0x65, 0x61, 0x66, 0x2e, 0x42, 0x74, 0x6e, 0]
+proc drawButtonIcon(dc: HDC, icon: ButtonIcon, left, top: int32, scale: float64,
+    rgb: uint32) {.raises: [].}
+
+proc windowGlyph(window: HWND): ButtonIcon =
+  ButtonIcon(cast[uint](GetPropW(window, unsafeAddr ButtonPresentationName[0])) and 0xff)
+
+proc customDrawRect(draw: ptr CustomDraw): RECT =
+  draw.rc
+
+when defined(leafProtocolProbes):
+  proc customDrawRectForTest*(left, top, right, bottom: int32): RECT =
+    var draw: CustomDraw
+    draw.rc.left = left
+    draw.rc.top = top
+    draw.rc.right = right
+    draw.rc.bottom = bottom
+    customDrawRect(addr draw)
 
 proc drawStandardButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   let window = draw.hdr.hwndFrom
   let role = standardRole(window)
-  if not theme.isShadcn or role notin [some(UiRole.button),
-      some(UiRole.dialogClose), some(UiRole.alertDialogCancel),
+  if not theme.hasRuntimeUiTheme or role notin [some(UiRole.button),some(UiRole.galleryToggle),some(UiRole.galleryMenuTrigger),some(UiRole.galleryTooltip),
+      some(UiRole.galleryCommandItem),some(UiRole.galleryToastClose),some(UiRole.dialogClose), some(UiRole.alertDialogCancel),
       some(UiRole.alertDialogAction), some(UiRole.selectTrigger),
-      some(UiRole.popoverTrigger), some(UiRole.popoverClose)]: return false
+      some(UiRole.popoverTrigger), some(UiRole.popoverClose),some(UiRole.galleryDivider),some(UiRole.galleryWorkspaceDivider),
+      some(UiRole.galleryDisclosureTrigger)]: return false
   let saved = SaveDC(draw.hdc)
   if saved == 0: return false
   defer: discard RestoreDC(draw.hdc, saved)
@@ -364,22 +524,46 @@ proc drawStandardButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   discard SelectObject(dc,brush)
   discard SelectObject(dc,pen)
   let scale = float64(GetDpiForWindow(window))/96
+  if theme.hasRuntimeUiTheme and role in [some(UiRole.galleryDivider),some(UiRole.galleryWorkspaceDivider)]:
+    let p=theme.uiPalette
+    var rect=customDrawRect(draw)
+    let fg=if GetFocus()==window or GetCapture()==window:UiColorToken.ring else:UiColorToken.border
+    discard SetDCBrushColor(dc,colorRef(rgb24(p[UiColorToken.secondary])))
+    discard FillRect(dc,addr rect,cast[HBRUSH](brush))
+    discard SetDCPenColor(dc,colorRef(rgb24(p[fg])))
+    let x=(rect.left+rect.right) div 2
+    let y=(rect.top+rect.bottom) div 2
+    for i in [-1'i32,0,1]:
+      let dot=y+i*max(2'i32,int32(round(scale*4)))
+      discard MoveToEx(dc,x-1,dot,nil)
+      discard LineTo(dc,x+2,dot)
+    return true
   # The trigger reuses the outline button surface: the upstream SelectTrigger is
   # a bordered control, not a filled action button.
-  let variant = if role in [some(UiRole.selectTrigger), some(UiRole.popoverTrigger)]:
+  let toggle=role==some(UiRole.galleryToggle)
+  let selected=toggle and SendMessageW(window,BM_GETCHECK,0,0)==1
+  let variant = if toggle or role in [some(UiRole.selectTrigger), some(UiRole.popoverTrigger)]:
       UiVariant.outline
     else: standardVariant(window)
   let trigger = role in [some(UiRole.selectTrigger), some(UiRole.popoverTrigger)]
-  let colors = buttonAppearance(uiMode(theme),variant,
-    surfaceRgb(theme,GetParent(window)),hot=(draw.uItemState and 0x41) != 0,
+  let keyboard = GetFocus()==window and (SendMessageW(window,0x0129,0,0) and 1)==0
+  let hot = (draw.uItemState and 0x41) != 0 or
+    ((theme.isGallery or theme.isUnifiedTheme) and variant==UiVariant.ghost and keyboard)
+  var colors = buttonAppearance(theme,variant,
+    surfaceRgb(theme,GetParent(window)),hot=hot,
     disabled=IsWindowEnabled(window)==0)
+  if selected and IsWindowEnabled(window)!=0:
+    let p=theme.uiPalette
+    colors.fill=rgb24(p[UiColorToken.accent])
+    colors.border=rgb24(p[UiColorToken.primary])
+    colors.text=rgb24(p[UiColorToken.accentForeground])
   discard SetDCBrushColor(dc,colorRef(surfaceColor(theme,GetParent(window))))
   discard FillRect(dc,addr draw.rc,cast[HBRUSH](brush))
   let uiState = SendMessageW(window,0x0129,0,0)
   # The shared owned adornment paints outside the face, across parent clips.
   discard SetDCBrushColor(dc,colorRef(colors.fill))
   discard SetDCPenColor(dc,colorRef(colors.border))
-  let radius = int32(round(2*UiControlRadius*scale))
+  let radius = int32(round(2*(if theme.isGallery or theme.isUnifiedTheme: GalleryControlRadius else: UiControlRadius)*scale))
   var left=draw.rc.left
   var right=draw.rc.right
   var joinedRight=false
@@ -399,10 +583,25 @@ proc drawStandardButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
               right=draw.rc.right+radius
               joinedRight=true
         sibling=GetWindow(sibling,2) # GW_HWNDNEXT
-  discard RoundRect(dc,left,draw.rc.top,right,draw.rc.bottom,radius,radius)
-  if joinedRight:
-    discard MoveToEx(dc,draw.rc.right-1,draw.rc.top,nil)
-    discard LineTo(dc,draw.rc.right-1,draw.rc.bottom)
+  # A ButtonGroup member extends its rounded face past the row edge so the
+  # shared seam stays flat. Clipping the anti-aliased pass to this window keeps
+  # exactly that geometry; the GDI fallback repeats the original join logic.
+  discard IntersectClipRect(dc,draw.rc.left,draw.rc.top,draw.rc.right,draw.rc.bottom)
+  if not aaRoundRect(dc,left,draw.rc.top,right,draw.rc.bottom,
+      float32(radius)/2'f32,argb(colors.fill),argb(colors.border),1.0'f32):
+    discard SetDCBrushColor(dc,colorRef(colors.fill))
+    discard SetDCPenColor(dc,colorRef(colors.border))
+    discard RoundRect(dc,left,draw.rc.top,right,draw.rc.bottom,radius,radius)
+    if joinedRight:
+      discard MoveToEx(dc,draw.rc.right-1,draw.rc.top,nil)
+      discard LineTo(dc,draw.rc.right-1,draw.rc.bottom)
+  elif variant==UiVariant.outline and not theme.isDarkTheme and
+      IsWindowEnabled(window)!=0 and not selected:
+    # A 10% ink rule on the bottom edge: the very light desktop affordance an
+    # outline button carries in light mode. Alpha composites over the face.
+    let edge=float32(draw.rc.bottom)-1.5'f32
+    discard aaPolyline(dc,[(float32(left)+1'f32,edge),
+      (float32(right)-1'f32,edge)],argb(0'u32,26'u8),1.0'f32)
   let font = cast[HGDIOBJ](SendMessageW(window,WM_GETFONT,0,0))
   if font != nil: discard SelectObject(dc,font)
   discard SetBkMode(dc,1)
@@ -417,16 +616,44 @@ proc drawStandardButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   # value reads as a form field instead of a centered action button.
   var flags = (if trigger: 0'u32 else: 1'u32) or 4 or 0x20 or 0x8000
   if (uiState and 2)!=0: flags = flags or 0x00100000
-  discard DrawTextW(dc,addr caption[0],count,addr bounds,flags)
-  if trigger:
-    # Chevron on the trailing edge, drawn with the same DC colours.
+  let glyph = if theme.hasRuntimeUiTheme:
+      if role==some(UiRole.galleryDisclosureTrigger):
+        (if SendMessageW(window,BM_GETCHECK,0,0)==1:ButtonIcon.chevronDown else:ButtonIcon.chevronRight)
+      else:windowGlyph(window)
+    else:ButtonIcon.none
+  if glyph != ButtonIcon.none:
     discard SetDCPenColor(dc,colorRef(colors.text))
-    let midX = draw.rc.right-int32(round(14*scale))
-    let midY = (draw.rc.top+draw.rc.bottom) div 2
-    let half = int32(round(4*scale))
-    discard MoveToEx(dc,midX-half,midY-int32(round(1.5*scale)),nil)
-    discard LineTo(dc,midX,midY+int32(round(2.5*scale)))
-    discard LineTo(dc,midX+half,midY-int32(round(1.5*scale)))
+    let side = int32(round(GalleryButtonIconSize*scale))
+    let gap = int32(round(GalleryButtonIconGap*scale))
+    let middle = (bounds.top+bounds.bottom-side) div 2
+    if standardSize(window).iconOnly:
+      drawButtonIcon(dc,glyph,(draw.rc.left+draw.rc.right-side) div 2,middle,
+        scale*GalleryButtonIconSize/GalleryGlyphSize,colors.text)
+      count=0
+    else:
+      var extent: SIZE
+      discard GetTextExtentPoint32W(dc,addr caption[0],count,addr extent)
+      let start = max(bounds.left,(bounds.left+bounds.right-side-gap-extent.cx) div 2)
+      drawButtonIcon(dc,glyph,start,middle,scale*GalleryButtonIconSize/GalleryGlyphSize,
+        colors.text)
+      bounds.left=start+side+gap
+      flags=flags and not 1'u32
+  if count>0: discard DrawTextW(dc,addr caption[0],count,addr bounds,flags)
+  if trigger:
+    # Chevron on the trailing edge: the shared chevronDown glyph from the single
+    # icon source, with the original hand-plotted stroke only as fallback.
+    let side = int32(round(12*scale))
+    let chevronX = draw.rc.right-int32(round(20*scale))
+    let chevronY = (draw.rc.top+draw.rc.bottom-side) div 2
+    if not aaDrawIcon(dc,ButtonIcon.chevronDown,chevronX,chevronY,
+        scale*12/GalleryGlyphSize,colors.text):
+      discard SetDCPenColor(dc,colorRef(colors.text))
+      let midX = draw.rc.right-int32(round(14*scale))
+      let midY = (draw.rc.top+draw.rc.bottom) div 2
+      let half = int32(round(4*scale))
+      discard MoveToEx(dc,midX-half,midY-int32(round(1.5*scale)),nil)
+      discard LineTo(dc,midX,midY+int32(round(2.5*scale)))
+      discard LineTo(dc,midX+half,midY-int32(round(1.5*scale)))
   if standardVariant(window)==UiVariant.link and (draw.uItemState and 0x40)!=0:
     # Link is a button visual variant, not an HTML anchor/navigation contract.
     discard SetDCPenColor(dc,colorRef(colors.text))
@@ -435,16 +662,68 @@ proc drawStandardButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
     discard LineTo(dc,bounds.right,y)
   true
 
+const StarPoints=[(8,1),(10,6),(15,6),(11,9),(12,14),(8,11),(4,14),(5,9),(1,6),(6,6),(8,1)]
+
+proc drawRatingMark(theme:NativeTheme,window:HWND,dc:HDC,rect:var RECT,mark:RatingMark):bool =
+  let brush=GetStockObject(18)
+  let pen=GetStockObject(19)
+  let hollow=GetStockObject(5)
+  if brush==nil or pen==nil or hollow==nil:return false
+  discard SetDCBrushColor(dc,colorRef(surfaceColor(theme,GetParent(window))))
+  discard FillRect(dc,addr rect,cast[HBRUSH](brush))
+  discard SelectObject(dc,pen)
+  let p=theme.uiPalette
+  let enabled=IsWindowEnabled(window)!=0
+  let starRgb=rgb24(p[if enabled:UiColorToken.primary else:UiColorToken.mutedForeground])
+  let ink=colorRef(starRgb)
+  discard SetDCPenColor(dc,ink)
+  let filled=mark==RatingMark.filled
+  discard SelectObject(dc,if filled:brush else:hollow)
+  if filled:discard SetDCBrushColor(dc,ink)
+  let scale=min(float64(GetDpiForWindow(window))/96*1.25,
+    float64(min(rect.right-rect.left,rect.bottom-rect.top))/18)
+  if scale<=0:return true
+  let side=int32(round(16*scale))
+  let x=(rect.left+rect.right-side) div 2
+  let y=(rect.top+rect.bottom-side) div 2
+  var stars:seq[(float32,float32)]
+  for (px,py) in StarPoints:
+    stars.add((float32(x)+float32(px)*float32(scale),
+      float32(y)+float32(py)*float32(scale)))
+  var points:array[StarPoints.len,POINT]
+  for i,(px,py) in StarPoints:
+    points[i]=POINT(x:x+int32(round(float64(px)*scale)),y:y+int32(round(float64(py)*scale)))
+  # Anti-aliased star with a real filled interior; the GDI polygon remains the
+  # fallback so an unmarked or hollow star keeps its exact previous outline.
+  if not aaPolyline(dc,stars,argb(starRgb),max(1.0'f32,float32(1.2*scale)),
+      closed=true,fill=filled):
+    discard Polygon(dc,addr points[0],int32(points.len))
+  let state=SendMessageW(window,0x0129,0,0)
+  if enabled and GetFocus()==window and (state and 1)==0:
+    var focus=RECT(left:rect.left+1,top:rect.top+1,right:rect.right-1,bottom:rect.bottom-1)
+    let ring=rgb24(p[UiColorToken.ring])
+    if not aaRoundRect(dc,focus.left,focus.top,focus.right,focus.bottom,
+        2.5'f32,argb(0'u32,0'u8),argb(ring),1.0'f32,fill=false,stroke=true):
+      discard SetDCPenColor(dc,colorRef(ring))
+      discard SelectObject(dc,hollow)
+      discard RoundRect(dc,focus.left,focus.top,focus.right,focus.bottom,5,5)
+  true
+
 proc drawStandardCheck(theme: NativeTheme, draw: ptr CustomDraw): bool =
   let window=draw.hdr.hwndFrom
   let role=standardRole(window)
-  if not theme.isShadcn or role.isNone or
+  if not theme.hasRuntimeUiTheme or role.isNone or
       role.get notin {UiRole.checkbox,UiRole.switch,UiRole.radioGroupItem}:
     return false
   let dc=draw.hdc
   let saved=SaveDC(dc)
   if saved==0:return false
   defer:discard RestoreDC(dc,saved)
+  if theme.hasRuntimeUiTheme and role.get==UiRole.radioGroupItem:
+    let mark=standardRatingMark(window)
+    if mark!=RatingMark.none:
+      var rect=customDrawRect(draw)
+      return drawRatingMark(theme,window,dc,rect,mark)
   let brush=GetStockObject(18)
   let pen=GetStockObject(19)
   if brush==nil or pen==nil:return false
@@ -452,9 +731,11 @@ proc drawStandardCheck(theme: NativeTheme, draw: ptr CustomDraw): bool =
   discard SelectObject(dc,pen)
   let scale=float64(GetDpiForWindow(window))/96
   let glyph=checkMetrics(role.get,standardSize(window))
-  let checked=SendMessageW(window,BM_GETCHECK,0,0)==1
-  let colors=checkAppearance(uiMode(theme),role.get,surfaceRgb(theme,GetParent(window)),
-    checked=checked,disabled=IsWindowEnabled(window)==0,invalid=standardInvalid(window))
+  let nativeState=SendMessageW(window,BM_GETCHECK,0,0)
+  let checked=nativeState==1
+  let mixed=nativeState==2 and role.get==UiRole.checkbox
+  let colors=checkAppearance(theme,role.get,surfaceRgb(theme,GetParent(window)),
+    checked=checked or mixed,disabled=IsWindowEnabled(window)==0,invalid=standardInvalid(window))
   discard SetDCBrushColor(dc,colorRef(surfaceColor(theme,GetParent(window))))
   discard FillRect(dc,addr draw.rc,cast[HBRUSH](brush))
   let width=max(1'i32,int32(round(glyph.width*scale)))
@@ -465,35 +746,56 @@ proc drawStandardCheck(theme: NativeTheme, draw: ptr CustomDraw): bool =
   var border=colors.border
   if GetFocus()==window and IsWindowEnabled(window)!=0 and (uiState and 1)==0 and
       not standardInvalid(window):
-    border=rgb24(neutralPalette(uiMode(theme))[UiColorToken.ring])
-  discard SetDCBrushColor(dc,colorRef(colors.fill))
-  discard SetDCPenColor(dc,colorRef(border))
+    border=rgb24(theme.uiPalette[UiColorToken.ring])
   let diameter=int32(round(2*glyph.radius*scale))
-  discard RoundRect(dc,left,top,left+width,top+height,diameter,diameter)
+  aaRoundRectOr(dc,left,top,left+width,top+height,float32(diameter)/2'f32,
+      colors.fill,border):
+    discard RoundRect(dc,left,top,left+width,top+height,diameter,diameter)
   if role.get==UiRole.radioGroupItem:
     # Neutral radio: a real circle ring with an inner mark, never the tick.
     if checked:
       let dot=max(2'i32,int32(round(6*scale)))
       let x=left+(width-dot) div 2
       let y=top+(height-dot) div 2
-      discard SetDCBrushColor(dc,colorRef(colors.mark))
-      discard SetDCPenColor(dc,colorRef(colors.mark))
-      discard RoundRect(dc,x,y,x+dot,y+dot,dot,dot)
+      if not aaEllipse(dc,x,y,x+dot,y+dot,argb(colors.mark),argb(colors.mark),
+          fill=true,stroke=false):
+        discard SetDCBrushColor(dc,colorRef(colors.mark))
+        discard SetDCPenColor(dc,colorRef(colors.mark))
+        discard RoundRect(dc,x,y,x+dot,y+dot,dot,dot)
   elif role.get==UiRole.switch:
     let dot=max(1'i32,int32(round(glyph.thumb*scale)))
     let inset=max(1'i32,int32(round(scale)))
     let x=left+(if checked:width-dot-inset else:inset)
     let y=top+(height-dot) div 2
-    discard SetDCBrushColor(dc,colorRef(colors.mark))
+    if not aaEllipse(dc,x,y,x+dot,y+dot,argb(colors.mark),argb(colors.mark),
+        fill=true,stroke=false):
+      discard SetDCBrushColor(dc,colorRef(colors.mark))
+      discard SetDCPenColor(dc,colorRef(colors.mark))
+      discard RoundRect(dc,x,y,x+dot,y+dot,dot,dot)
+  elif mixed:
     discard SetDCPenColor(dc,colorRef(colors.mark))
-    discard RoundRect(dc,x,y,x+dot,y+dot,dot,dot)
+    let centerY=float32(top+height div 2)+0.5'f32
+    if not aaPolyline(dc,[(float32(left+width div 4),centerY),
+        (float32(left+width*3 div 4),centerY)],argb(colors.mark),
+        max(1.0'f32,float32(1.6*scale))):
+      for offset in 0..<max(1,int(round(2*scale))):
+        let y=top+height div 2+int32(offset)-1
+        discard MoveToEx(dc,left+width div 4,y,nil)
+        discard LineTo(dc,left+width*3 div 4,y)
   elif checked:
-    # Local check stroke, no icon asset, allocation or replacement HWND.
+    # Local check stroke, no icon asset, allocation or replacement HWND. GDI+
+    # rounds the stroke ends; the GDI passes below stay the exact fallback.
     discard SetDCPenColor(dc,colorRef(colors.mark))
-    for offset in 0..<max(1,int(round(2*scale))):
-      discard MoveToEx(dc,left+int32(round(3*scale)),top+int32(round(8*scale))+int32(offset),nil)
-      discard LineTo(dc,left+int32(round(6*scale)),top+int32(round(11*scale))+int32(offset))
-      discard LineTo(dc,left+int32(round(12*scale)),top+int32(round(5*scale))+int32(offset))
+    let tick=[(float32(left)+3'f32*float32(scale),
+        float32(top)+8'f32*float32(scale)),
+      (float32(left)+6'f32*float32(scale),float32(top)+11'f32*float32(scale)),
+      (float32(left)+12'f32*float32(scale),float32(top)+5'f32*float32(scale))]
+    if not aaPolyline(dc,tick,argb(colors.mark),
+        max(1.2'f32,float32(1.6*scale))):
+      for offset in 0..<max(1,int(round(2*scale))):
+        discard MoveToEx(dc,left+int32(round(3*scale)),top+int32(round(8*scale))+int32(offset),nil)
+        discard LineTo(dc,left+int32(round(6*scale)),top+int32(round(11*scale))+int32(offset))
+        discard LineTo(dc,left+int32(round(12*scale)),top+int32(round(5*scale))+int32(offset))
   let font=cast[HGDIOBJ](SendMessageW(window,WM_GETFONT,0,0))
   if font!=nil:discard SelectObject(dc,font)
   discard SetBkMode(dc,1)
@@ -520,7 +822,7 @@ proc alertInk(theme: NativeTheme, window: HWND): uint32 =
   let parent = alertOwner(window)
   if parent != nil and standardVariant(parent) == UiVariant.destructive:
     if standardRole(window) == some(UiRole.alertDescription):
-      let color = neutralPalette(uiMode(theme))[UiColorToken.destructive]
+      let color = theme.uiPalette[UiColorToken.destructive]
       return rgb24(composite(srgb(color.r,color.g,color.b,0.9),surfaceRgb(theme,parent)))
     return p.danger
   if standardRole(window) == some(UiRole.alertDescription): p.muted else: p.ink
@@ -537,13 +839,14 @@ proc drawStandardAlert(theme: NativeTheme, window: HWND, dc: HDC): bool =
   discard SetDCBrushColor(dc,colorRef(surfaceColor(theme,GetParent(window))))
   discard FillRect(dc,addr bounds,cast[HBRUSH](brush))
   let p=palette(theme)
-  discard SetDCBrushColor(dc,colorRef(p.surface));discard SetDCPenColor(dc,colorRef(p.line))
   let diameter=int32(round(16*float64(GetDpiForWindow(window))/96))
-  discard RoundRect(dc,0,0,bounds.right,bounds.bottom,diameter,diameter)
+  aaRoundRectOr(dc,0,0,bounds.right,bounds.bottom,float32(diameter)/2'f32,
+      p.surface,p.line):
+    discard RoundRect(dc,0,0,bounds.right,bounds.bottom,diameter,diameter)
   true
 
 proc drawStandardCard(theme: NativeTheme, window: HWND): bool =
-  if not theme.isShadcn or standardRole(window)!=some(UiRole.card): return false
+  if not theme.hasRuntimeUiTheme or standardRole(window) notin [some(UiRole.card),some(UiRole.galleryGroupBox)]: return false
   var paint: PaintStruct
   let dc = BeginPaint(window,addr paint)
   if dc == nil: return false
@@ -561,10 +864,10 @@ proc drawStandardCard(theme: NativeTheme, window: HWND): bool =
   discard SetDCBrushColor(dc,colorRef(surfaceColor(theme,GetParent(window))))
   discard FillRect(dc,addr rect,cast[HBRUSH](brush))
   let p = palette(theme)
-  discard SetDCBrushColor(dc,colorRef(p.surface))
-  discard SetDCPenColor(dc,colorRef(p.line))
   let diameter = int32(round(28*float64(GetDpiForWindow(window))/96))
-  discard RoundRect(dc,0,0,rect.right,rect.bottom,diameter,diameter)
+  aaRoundRectOr(dc,0,0,rect.right,rect.bottom,float32(diameter)/2'f32,
+      p.surface,p.line):
+    discard RoundRect(dc,0,0,rect.right,rect.bottom,diameter,diameter)
   # Paint a full-bleed footer on the Card itself. Its real child controls stay
   # safely inset from the rounded outline; no new HWND/region/GDI owner needed.
   var child=GetWindow(window,5) # GW_CHILD
@@ -577,15 +880,17 @@ proc drawStandardCard(theme: NativeTheme, window: HWND): bool =
         if ScreenToClient(window,addr point)!=0:
           let top=max(1'i32,point.y-int32(round(16*float64(GetDpiForWindow(window))/96)))
           discard IntersectClipRect(dc,0,top,rect.right,rect.bottom)
-          discard SetDCBrushColor(dc,colorRef(footerColor(theme)))
-          discard RoundRect(dc,0,0,rect.right,rect.bottom,diameter,diameter)
-          discard MoveToEx(dc,1,top,nil)
-          discard LineTo(dc,rect.right-1,top)
+          aaFillRoundRect(dc,0,0,rect.right,rect.bottom,float32(diameter)/2'f32,
+              footerColor(theme)):
+            discard RoundRect(dc,0,0,rect.right,rect.bottom,diameter,diameter)
+          if not aaPolyline(dc,[(1'f32,float32(top)+0.5'f32),
+              (float32(rect.right)-1'f32,float32(top)+0.5'f32)],
+              argb(p.line),1.0'f32):
+            discard MoveToEx(dc,1,top,nil)
+            discard LineTo(dc,rect.right-1,top)
       break
     child=GetWindow(child,2) # GW_HWNDNEXT
   true
-
-const ButtonPresentationName = [0x4c'u16, 0x65, 0x61, 0x66, 0x2e, 0x42, 0x74, 0x6e, 0]
 
 proc setButtonPresentation*(window: HWND, icon: ButtonIcon, leading: bool): BOOL =
   if icon == ButtonIcon.none and not leading:
@@ -594,31 +899,262 @@ proc setButtonPresentation*(window: HWND, icon: ButtonIcon, leading: bool): BOOL
   SetPropW(window, unsafeAddr ButtonPresentationName[0],
     cast[HANDLE](ord(icon) or (ord(leading) shl 8)))
 
-proc drawButtonIcon(dc: HDC, icon: ButtonIcon, left, top: int32, scale: float64) =
-  proc path(points: openArray[(int, int)]) =
-    for i, (x, y) in points:
-      let px = left + int32(round(float64(x) * scale))
-      let py = top + int32(round(float64(y) * scale))
-      if i == 0: discard MoveToEx(dc, px, py, nil)
-      else: discard LineTo(dc, px, py)
-  case icon
-  of ButtonIcon.notebook:
-    path([(3, 2), (13, 2), (13, 14), (3, 14), (3, 2)])
-    path([(6, 2), (6, 14)]); path([(8, 6), (11, 6)]); path([(8, 9), (11, 9)])
-  of ButtonIcon.star:
-    path([(8, 1), (10, 6), (15, 6), (11, 9), (12, 14), (8, 11), (4, 14),
-      (5, 9), (1, 6), (6, 6), (8, 1)])
-  of ButtonIcon.archive:
-    path([(2, 3), (14, 3), (14, 6), (2, 6), (2, 3)])
-    path([(3, 6), (3, 13), (13, 13), (13, 6)]); path([(6, 9), (10, 9)])
-  of ButtonIcon.plus:
-    path([(3, 8), (14, 8)]); path([(8, 3), (8, 14)])
-  of ButtonIcon.dot:
-    path([(7, 7), (10, 7)]); path([(7, 8), (10, 8)])
-  of ButtonIcon.restore:
-    path([(2, 7), (14, 7), (14, 13), (2, 13), (2, 7)])
-    path([(5, 4), (8, 1), (11, 4)]); path([(8, 1), (8, 10)])
-  of ButtonIcon.none: discard
+proc drawButtonIcon(dc: HDC, icon: ButtonIcon, left, top: int32, scale: float64,
+    rgb: uint32) =
+  ## One 16x16 glyph from the single platform-neutral geometry source. GDI+
+  ## supplies the anti-aliased round-capped stroke; the GDI primitives below
+  ## are the exact fallback when the system has no GDI+, so no icon is ever
+  ## missing and no second hand-written glyph table exists.
+  if icon == ButtonIcon.none or scale <= 0.0: return
+  if aaDrawIcon(dc, icon, left, top, scale, rgb): return
+  let saved = SaveDC(dc)
+  if saved == 0: return
+  defer: discard RestoreDC(dc, saved)
+  let s = float32(scale)
+  let brush = GetStockObject(18)
+  let pen = GetStockObject(19)
+  let hollow = GetStockObject(5)
+  if brush == nil or pen == nil or hollow == nil: return
+  discard SelectObject(dc, pen)
+  discard SetDCPenColor(dc, colorRef(rgb))
+  proc stroke(points: openArray[IconPoint], closed, filled: bool) =
+    if points.len < 2: return
+    var vertices = newSeq[POINT](points.len)
+    for index, point in points:
+      vertices[index] = POINT(x: left + int32(round(point.x*s)),
+        y: top + int32(round(point.y*s)))
+    if filled and closed and points.len >= 3:
+      discard SelectObject(dc, brush)
+      discard SetDCBrushColor(dc, colorRef(rgb))
+      discard Polygon(dc, addr vertices[0], int32(vertices.len))
+      discard SelectObject(dc, pen)
+      return
+    discard SelectObject(dc, hollow)
+    discard MoveToEx(dc, vertices[0].x, vertices[0].y, nil)
+    for index in 1 ..< vertices.len:
+      discard LineTo(dc, vertices[index].x, vertices[index].y)
+    if closed: discard LineTo(dc, vertices[0].x, vertices[0].y)
+    discard SelectObject(dc, pen)
+  for primitive in iconPrimitives(icon):
+    case primitive.kind
+    of ipPolyline:
+      stroke(primitive.points, false, false)
+    of ipPolygon:
+      stroke(primitive.points, true, primitive.filled)
+    of ipCircle:
+      if primitive.r <= 0'f32: continue
+      let cx = left + int32(round(primitive.cx*s))
+      let cy = top + int32(round(primitive.cy*s))
+      let radius = max(1'i32, int32(round(primitive.r*s)))
+      if primitive.filled:
+        discard SelectObject(dc, brush)
+        discard SetDCBrushColor(dc, colorRef(rgb))
+      else:
+        discard SelectObject(dc, hollow)
+      discard Ellipse(dc, cx-radius, cy-radius, cx+radius+1, cy+radius+1)
+      discard SelectObject(dc, pen)
+    of ipRect:
+      if primitive.w <= 0'f32 or primitive.h <= 0'f32: continue
+      let x = left + int32(round(primitive.x*s))
+      let y = top + int32(round(primitive.y*s))
+      let width = int32(round(primitive.w*s))
+      let height = int32(round(primitive.h*s))
+      if width <= 0 or height <= 0: continue
+      if primitive.filled:
+        discard SelectObject(dc, brush)
+        discard SetDCBrushColor(dc, colorRef(rgb))
+      else:
+        discard SelectObject(dc, hollow)
+      let diameter = int32(round(2*max(0'f32, primitive.rx)*s))
+      discard RoundRect(dc, x, y, x+width, y+height, diameter, diameter)
+      discard SelectObject(dc, pen)
+
+type BitmapHeader {.importc:"BITMAPINFOHEADER",header:"<windows.h>",bycopy.} = object
+  biSize*: DWORD
+  biWidth*, biHeight*: int32
+  biPlanes*, biBitCount*: uint16
+  biCompression*, biSizeImage*: DWORD
+type BitmapInfo {.importc:"BITMAPINFO",header:"<windows.h>",bycopy.} = object
+  bmiHeader*: BitmapHeader
+
+proc StretchDIBits(dc:HDC,x,y,w,h,sx,sy,sw,sh:int32,bits:pointer,
+    info:ptr BitmapInfo,usage:UINT,rop:DWORD): int32
+    {.stdcall,dynlib:"gdi32.dll",importc,raises:[].}
+proc BeginPath(dc:HDC):BOOL {.stdcall,dynlib:"gdi32.dll",importc,raises:[].}
+proc EndPath(dc:HDC):BOOL {.stdcall,dynlib:"gdi32.dll",importc,raises:[].}
+proc AbortPath(dc:HDC):BOOL {.stdcall,dynlib:"gdi32.dll",importc,raises:[].}
+proc SelectClipPath(dc:HDC,mode:int32):BOOL {.stdcall,dynlib:"gdi32.dll",importc,raises:[].}
+
+proc drawGalleryDisplay(theme: NativeTheme, window: HWND, dc: HDC, role: UiRole)
+
+type GalleryMediaFault* {.pure.} = enum none, clip, blend
+
+when defined(leafProtocolProbes):
+  var galleryFaultWindow {.threadvar.}: HWND
+  var galleryFaultOperation {.threadvar.}: string
+  var galleryFaultMedia {.threadvar.}: GalleryMediaFault
+
+  proc setGalleryPaintFaultForTest*(window:HWND,operation="",media=GalleryMediaFault.none) =
+    galleryFaultWindow=window
+    galleryFaultOperation=operation
+    galleryFaultMedia=media
+
+proc galleryPaintFault(window:HWND,operation:string):bool =
+  when defined(leafProtocolProbes):
+    window==galleryFaultWindow and operation==galleryFaultOperation
+  else:false
+
+proc galleryMediaFault(window:HWND,requested:GalleryMediaFault):GalleryMediaFault =
+  when defined(leafProtocolProbes):
+    if window==galleryFaultWindow and galleryFaultMedia!=GalleryMediaFault.none:
+      return galleryFaultMedia
+  requested
+
+proc ValidateRect(window:HWND,rect:ptr RECT):BOOL {.stdcall,dynlib:"user32.dll",importc,raises:[].}
+
+template withGalleryPaintDc(window,message,wp,dc,body:untyped) =
+  block:
+    let ownedPaint=message==0x000f
+    var paint:PaintStruct
+    let dc=if not ownedPaint:cast[HDC](wp)
+      elif galleryPaintFault(window,"BeginPaint"):nil
+      else:BeginPaint(window,addr paint)
+    if dc==nil:
+      if ownedPaint:
+        # No successful BeginPaint to pair with EndPaint. Acknowledge the
+        # broken update once; do not let USER32 continually request this paint.
+        galleryPaintCleanup(
+          requireGalleryPaint(ValidateRect(window,nil)!=0,"ValidateRect"),
+          requireGalleryPaint(false,"BeginPaint"))
+      else:
+        requireGalleryPaint(false,"WM_PRINTCLIENT DC")
+    galleryPaintCleanup(
+      block:
+        if ownedPaint:
+          let ended=EndPaint(window,addr paint)!=0
+          if not ended or galleryPaintFault(window,"EndPaint"):
+            galleryPaintCleanup(
+              requireGalleryPaint(ValidateRect(window,nil)!=0,"ValidateRect"),
+              requireGalleryPaint(false,"EndPaint")),
+      body)
+
+template withGallerySavedDc(window,dc:untyped,scope:static string,body:untyped) =
+  block:
+    const save="SaveDC (" & scope & ")"
+    const restore="RestoreDC (" & scope & ")"
+    let saved=if galleryPaintFault(window,save):0'i32 else:SaveDC(dc)
+    requireGalleryPaint(saved!=0,save)
+    galleryPaintCleanup(
+      requireGalleryPaint(not galleryPaintFault(window,restore) and RestoreDC(dc,saved)!=0,restore),
+      body)
+
+proc galleryPaintBounds(window:HWND):RECT =
+  requireGalleryPaint(GetClientRect(window,addr result)!=0,"GetClientRect")
+
+proc fillGallerySurface(theme:NativeTheme,window:HWND,dc:HDC,bounds:var RECT,brush:HGDIOBJ) =
+  requireGalleryPaint(brush!=nil,"DC brush")
+  requireGalleryPaint(SetDCBrushColor(dc,colorRef(surfaceColor(theme,GetParent(window))))!=0xffffffff'u32,
+    "SetDCBrushColor")
+  requireGalleryPaint(FillRect(dc,addr bounds,cast[HBRUSH](brush))!=0,"FillRect")
+
+proc galleryMediaMessage*(theme:NativeTheme,window:HWND,message:UINT,wp:WPARAM,
+    props:StandardUiProps,pixels=none(GalleryImagePixels),fault=GalleryMediaFault.none):bool =
+  if not theme.hasRuntimeUiTheme or highContrastActive() or message notin [0x000f'u32,0x0318'u32] or
+      (props.role!=UiRole.galleryImage and props.bitmap.isNone and props.imageSource.isNone):
+    return false
+  withGalleryPaintDc(window,message,wp,dc):
+    var bounds=galleryPaintBounds(window)
+    if bounds.right<=0 or bounds.bottom<=0:return true
+    withGallerySavedDc(window,dc,"media"):
+      let avatar=props.role==UiRole.galleryAvatar
+      fillGallerySurface(theme,window,dc,bounds,GetStockObject(18))
+      if pixels.isSome or props.bitmap.isSome:
+        let mediaFault=galleryMediaFault(window,fault)
+        var rendered=false
+        withGallerySavedDc(window,dc,"clip"):
+          var ready=IntersectClipRect(dc,0,0,bounds.right,bounds.bottom)>1
+          if avatar and ready:
+            if BeginPath(dc)!=0:
+              ready=Ellipse(dc,0,0,bounds.right,bounds.bottom)!=0 and EndPath(dc)!=0 and SelectClipPath(dc,1)!=0
+              if not ready:discard AbortPath(dc)
+            else:ready=false
+          if ready and mediaFault!=GalleryMediaFault.clip:
+            if pixels.isSome:
+              let bm=pixels.get
+              let pos=if props.imageFit==ImageFit.cover:(0,0,int(bounds.right),int(bounds.bottom))
+                else:imagePlacement(bm.width,bm.height,int(bounds.right),int(bounds.bottom),ImageFit.contain)
+              rendered=blendGalleryMedia(dc,int32(pos[0]),int32(pos[1]),int32(pos[2]),int32(pos[3]),
+                bm,mediaFault==GalleryMediaFault.blend)
+            else:
+              let bm=props.bitmap.get
+              let pos=imagePlacement(bm.width,bm.height,int(bounds.right),int(bounds.bottom),props.imageFit)
+              var info:BitmapInfo
+              info.bmiHeader.biSize=DWORD(sizeof(BitmapHeader))
+              info.bmiHeader.biWidth=int32(bm.width)
+              info.bmiHeader.biHeight= -int32(bm.height)
+              info.bmiHeader.biPlanes=1
+              info.bmiHeader.biBitCount=32
+              if pos.width>0 and pos.height>0 and mediaFault!=GalleryMediaFault.blend:
+                let count=StretchDIBits(dc,int32(pos.x),int32(pos.y),int32(pos.width),int32(pos.height),0,0,
+                  int32(bm.width),int32(bm.height),unsafeAddr bm.pixels[0],addr info,0,0x00cc0020'u32)
+                rendered=count!=0 and count!= -1
+        # If restoring the clip failed, the exception skips fallback and
+        # the independent media save and EndPaint still get one cleanup attempt.
+        if rendered:return true
+      if avatar:
+        drawGalleryDisplay(theme,window,dc,UiRole.galleryAvatar)
+      else:
+        let font=cast[HGDIOBJ](SendMessageW(window,WM_GETFONT,0,0))
+        if font!=nil:discard SelectObject(dc,font)
+        discard SetBkMode(dc,1)
+        discard SetTextColor(dc,colorRef(theme.palette.muted))
+        var caption:array[256,WCHAR]
+        var count=GetWindowTextW(window,addr caption[0],int32(caption.len))
+        if count>0 and caption[count-1] in 0xd800'u16..0xdbff'u16:dec count
+        if count>0:
+          let flags=1'u32 or 4 or 0x20 or 0x800 or 0x8000
+          if props.imageSource.isSome or props.bitmap.isSome:
+            let failed=newWideCString($cast[WideCString](addr caption[0]) & " · 图片不可用")
+            discard DrawTextW(dc,cast[WidePtr](unsafeAddr failed[0]),-1,addr bounds,flags)
+          else:
+            discard DrawTextW(dc,addr caption[0],count,addr bounds,flags)
+  true
+
+proc drawGalleryDisplay(theme: NativeTheme, window: HWND, dc: HDC, role: UiRole) =
+  var bounds=galleryPaintBounds(window)
+  if bounds.right<=0 or bounds.bottom<=0:return
+  withGallerySavedDc(window,dc,"avatar/icon fallback"):
+    let brush=GetStockObject(18)
+    let pen=GetStockObject(19)
+    requireGalleryPaint(brush!=nil and pen!=nil,"avatar/icon fallback brush and pen")
+    requireGalleryPaint(SelectObject(dc,brush)!=nil,"avatar/icon fallback SelectObject brush")
+    requireGalleryPaint(SelectObject(dc,pen)!=nil,"avatar/icon fallback SelectObject pen")
+    let p=theme.uiPalette
+    fillGallerySurface(theme,window,dc,bounds,brush)
+    if role==UiRole.galleryAvatar:
+      discard SetDCBrushColor(dc,colorRef(rgb24(p[UiColorToken.accent])))
+      discard SetDCPenColor(dc,colorRef(rgb24(p[UiColorToken.border])))
+      discard RoundRect(dc,0,0,bounds.right,bounds.bottom,bounds.right,bounds.bottom)
+    let ink=colorRef(rgb24(p[UiColorToken.accentForeground]))
+    let glyph=windowGlyph(window)
+    if glyph!=ButtonIcon.none:
+      let scale=min(float64(GetDpiForWindow(window))/96,
+        float64(min(bounds.right,bounds.bottom))/GalleryGlyphSize)
+      let side=int32(round(GalleryGlyphSize*scale))
+      discard SetDCPenColor(dc,ink)
+      drawButtonIcon(dc,glyph,(bounds.right-side) div 2,(bounds.bottom-side) div 2,scale,
+        rgb24(p[UiColorToken.accentForeground]))
+    elif role==UiRole.galleryAvatar:
+      let font=cast[HGDIOBJ](SendMessageW(window,WM_GETFONT,0,0))
+      if font!=nil:discard SelectObject(dc,font)
+      discard SetBkMode(dc,1)
+      discard SetTextColor(dc,ink)
+      let count = GetWindowTextLengthW(window)
+      if count <= 0 or count > MaxStringBytes: return
+      let caption = newWideCString(int(count) + 1)
+      if GetWindowTextW(window,cast[WidePtr](unsafeAddr caption[0]),count+1) <= 0: return
+      let initials = newWideCString(avatarInitials($caption))
+      discard DrawTextW(dc,cast[WidePtr](unsafeAddr initials[0]),-1,addr bounds, 1 or 4 or 0x20 or 0x800)
 
 proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   if draw.dwDrawStage != 1: return false # CDDS_PREPAINT
@@ -643,26 +1179,35 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
     hot=(draw.uItemState and 0x40) != 0,
     pressed=(draw.uItemState and 1) != 0,
     disabled=IsWindowEnabled(window) == 0)
+  let outside = outerSurface(theme,window)
   if semanticVariant(window) == variantGhost:
-    colors = ghostButtonColors(theme, surfaceColor(theme, GetParent(window)),
+    colors = ghostButtonColors(theme, outside,
       hot=(draw.uItemState and 0x40) != 0, disabled=IsWindowEnabled(window) == 0,
       pressed=(draw.uItemState and 1) != 0)
-  discard SetDCBrushColor(dc, colorRef(surfaceColor(theme, GetParent(window))))
+  discard SetDCBrushColor(dc, colorRef(outside))
   if FillRect(dc, addr draw.rc, cast[HBRUSH](brush)) == 0: return false
   discard SetDCBrushColor(dc, colorRef(colors.fill))
   discard SetDCPenColor(dc, colorRef(colors.border))
   let scale = float64(GetDpiForWindow(window)) / 96.0
-  let radius = if theme.isWorkbench: 6.0 else: NativeButtonRadius
+  let radius = if theme.isWorkbench or theme.isUnifiedTheme: 6.0 else: NativeButtonRadius
   let diameter = max(2'i32, int32(round(2 * radius * scale)))
-  if RoundRect(dc, draw.rc.left, draw.rc.top, draw.rc.right, draw.rc.bottom,
+  # Anti-aliased face; the GDI round rectangle stays the exact fallback and is
+  # still the only path when the system GDI+ library is missing.
+  if not aaRoundRect(dc, draw.rc.left, draw.rc.top, draw.rc.right, draw.rc.bottom,
+      float32(radius), argb(colors.fill), argb(colors.border), 1.0'f32) and
+      RoundRect(dc, draw.rc.left, draw.rc.top, draw.rc.right, draw.rc.bottom,
       diameter, diameter) == 0: return false
   let uiState = SendMessageW(window, 0x0129, 0, 0) # WM_QUERYUISTATE
   if (draw.uItemState and 0x10) != 0 and (uiState and 1) == 0:
     let inset = max(2'i32, int32(round(3 * scale)))
     discard SelectObject(dc, GetStockObject(5)) # NULL_BRUSH
     discard SetDCPenColor(dc, colorRef(colors.text))
-    discard RoundRect(dc, draw.rc.left+inset, draw.rc.top+inset,
-      draw.rc.right-inset, draw.rc.bottom-inset, diameter, diameter)
+    if not aaRoundRect(dc, draw.rc.left+inset, draw.rc.top+inset,
+        draw.rc.right-inset, draw.rc.bottom-inset, float32(radius),
+        argb(0'u32, 0'u8), argb(colors.text), 1.0'f32, fill = false,
+        stroke = true):
+      discard RoundRect(dc, draw.rc.left+inset, draw.rc.top+inset,
+        draw.rc.right-inset, draw.rc.bottom-inset, diameter, diameter)
   let font = cast[HGDIOBJ](SendMessageW(window, WM_GETFONT, 0, 0))
   if font != nil: discard SelectObject(dc, font)
   discard SetBkMode(dc, 1) # TRANSPARENT
@@ -672,15 +1217,12 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   var caption: array[1024, WCHAR]
   var count = GetWindowTextW(window, addr caption[0], int32(caption.len))
   if count > 0 and caption[count-1] in 0xd800'u16..0xdbff'u16: dec count
-  # NMCUSTOMDRAW.rc is the SDK's RECT; api.RECT is a layout-compatible Nim
-  # ABI record, not the same C typedef. Copy fields rather than C struct-assign.
-  var bounds = RECT(left: draw.rc.left, top: draw.rc.top,
-    right: draw.rc.right, bottom: draw.rc.bottom)
+  var bounds = draw.rc
   var flags = 4'u32 or 0x20 or 0x8000 # vcenter/singleline/ellipsis
   let presentation = cast[uint](GetPropW(window, unsafeAddr ButtonPresentationName[0]))
-  let leading = if theme.isWorkbench: (presentation and 0x100) != 0
+  let leading = if theme.isWorkbench or theme.isUnifiedTheme: (presentation and 0x100) != 0
     else: semanticVariant(window) == variantGhost
-  let icon = if theme.isWorkbench: ButtonIcon(presentation and 0xff) else: ButtonIcon.none
+  let icon = if theme.isWorkbench or theme.isUnifiedTheme: ButtonIcon(presentation and 0xff) else: ButtonIcon.none
   let compactIcon = icon != ButtonIcon.none and not leading
   let inset = max((if compactIcon: 2'i32 else: 4'i32),
     int32(round((if compactIcon: NativeButtonInset / 2 else: NativeButtonInset) * scale)))
@@ -695,11 +1237,12 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
         bounds.left += max(0'i32, (bounds.right - bounds.left - extent.cx - iconSlot) div 2)
     discard SelectObject(dc, pen)
     discard SetDCPenColor(dc, colorRef(colors.text))
-    drawButtonIcon(dc, icon, bounds.left, (bounds.top + bounds.bottom - iconSide) div 2, scale)
+    drawButtonIcon(dc, icon, bounds.left, (bounds.top + bounds.bottom - iconSide) div 2,
+      scale, colors.text)
     bounds.left += iconSlot
   elif not leading:
     flags = flags or 1 # center a text-only button
-  if theme.isWorkbench: flags = flags or 0x800 # DT_NOPREFIX: button labels are literal
+  if theme.isWorkbench or theme.isUnifiedTheme: flags = flags or 0x800 # DT_NOPREFIX: button labels are literal
   elif (uiState and 2) != 0: flags = flags or 0x00100000 # hide accelerators
   discard DrawTextW(dc, addr caption[0], count, addr bounds, flags)
   true
@@ -732,14 +1275,24 @@ proc drawInputGroupSurface(theme:NativeTheme,window:HWND,dc:HDC):bool =
   discard FillRect(dc,addr bounds,cast[HBRUSH](brush))
   let fill=surfaceColor(theme,group)
   let base=srgb(float64((fill shr 16) and 255)/255,float64((fill shr 8) and 255)/255,float64(fill and 255)/255)
-  let palette=neutralPalette(uiMode(theme))
+  let palette=theme.uiPalette
   let editor=inputGroupEditor(group)
   let border=if standardInvalid(editor):rgb24(palette[UiColorToken.destructive])
     elif GetFocus()==editor:rgb24(palette[UiColorToken.ring])
     else:rgb24(composite(palette[UiColorToken.input],base))
-  discard SetDCBrushColor(dc,colorRef(fill));discard SetDCPenColor(dc,colorRef(border))
   let diameter=int32(round(12.0*float64(GetDpiForWindow(group))/96))
+  if aaRoundRect(dc,whole.left-own.left,whole.top-own.top,whole.right-own.left,
+      whole.bottom-own.top,float32(diameter)/2'f32,argb(fill),argb(border),
+      1.0'f32):
+    return true
+  discard SetDCBrushColor(dc,colorRef(fill));discard SetDCPenColor(dc,colorRef(border))
   RoundRect(dc,whole.left-own.left,whole.top-own.top,whole.right-own.left,whole.bottom-own.top,diameter,diameter)!=0
+
+proc plainEditFill(theme: NativeTheme, window: HWND): uint32 =
+  if standardRole(window).isSome: return editBackground(theme,window)
+  let p = palette(theme)
+  if IsWindowEnabled(window) == 0: return p.panel
+  styledRgb(window,unsafeAddr FillName[0]).get(p.surface)
 
 proc drawEditFrame(theme: NativeTheme, window: HWND): bool =
   # Paint only the non-client padding/border. The real EDIT owns its entire
@@ -766,25 +1319,34 @@ proc drawEditFrame(theme: NativeTheme, window: HWND): bool =
   discard SelectObject(dc, pen)
   let p = palette(theme)
   var bounds = RECT(right: outer.right-outer.left, bottom: outer.bottom-outer.top)
-  discard SetDCBrushColor(dc, colorRef(surfaceColor(theme, GetParent(window))))
+  discard SetDCBrushColor(dc, colorRef(outerSurface(theme,window)))
   if FillRect(dc, addr bounds, cast[HBRUSH](brush)) == 0: return false
-  discard SetDCBrushColor(dc, colorRef(if standardRole(window).isSome: editBackground(theme,window)
-    elif IsWindowEnabled(window) == 0: p.panel else: p.surface))
+  let fill = plainEditFill(theme,window)
+  discard SetDCBrushColor(dc, colorRef(fill))
   let standard = standardRole(window).isSome
   let standardBorder = if standard:
       (if standardInvalid(window): p.danger
-       elif GetFocus()==window: rgb24(neutralPalette(uiMode(theme))[UiColorToken.ring])
+       elif GetFocus()==window: rgb24(theme.uiPalette[UiColorToken.ring])
        else:
          let rgb=editBackground(theme,window)
          let base=srgb(float64((rgb shr 16) and 255)/255,float64((rgb shr 8) and 255)/255,float64(rgb and 255)/255)
-         rgb24(composite(neutralPalette(uiMode(theme))[UiColorToken.input],base)))
+         rgb24(composite(theme.uiPalette[UiColorToken.input],base)))
     else: 0'u32
-  discard SetDCPenColor(dc, colorRef(if standard: standardBorder
+  let border = if standard: standardBorder
     elif semanticVariant(window) == variantDanger: p.danger
     elif GetFocus() == window: p.accent
     elif semanticVariant(window) in {variantPrimary, variantGhost}: p.surface
-    else: p.controlLine))
-  let diameter = max(2'i32, int32(round((if standard: 12.0 else: 10.0) * float64(GetDpiForWindow(window)) / 96)))
+    else: p.controlLine
+  discard SetDCPenColor(dc, colorRef(border))
+  let radius = if (theme.isGallery or theme.isUnifiedTheme) and standard: GalleryControlRadius
+    elif standard: UiControlRadius else: NativeButtonRadius
+  let diameter = max(2'i32, int32(round(2*radius*float64(GetDpiForWindow(window))/96)))
+  # Anti-aliased frame. GDI+ inherits the device context clip, so the earlier
+  # ExcludeClipRect still keeps the real EDIT client untouched; the GDI round
+  # rectangle below stays the exact fallback.
+  if aaRoundRect(dc, 0, 0, bounds.right, bounds.bottom, float32(radius),
+      argb(fill), argb(border), 1.0'f32):
+    return true
   RoundRect(dc, 0, 0, bounds.right, bounds.bottom, diameter, diameter) != 0
 
 proc drawEditCue(theme: NativeTheme, window: HWND, dc: HDC) =
@@ -806,8 +1368,7 @@ proc drawEditCue(theme: NativeTheme, window: HWND, dc: HDC) =
   var bounds: RECT
   if GetClientRect(window, addr bounds) == 0: return
   let p = palette(theme)
-  discard SetDCBrushColor(dc, colorRef(if standardRole(window).isSome: editBackground(theme,window)
-    elif IsWindowEnabled(window) == 0: p.panel else: p.surface))
+  discard SetDCBrushColor(dc, colorRef(plainEditFill(theme,window)))
   if FillRect(dc, addr bounds, cast[HBRUSH](brush)) == 0: return
   let font = cast[HGDIOBJ](SendMessageW(window, WM_GETFONT, 0, 0))
   if font != nil: discard SelectObject(dc, font)
@@ -871,7 +1432,7 @@ proc editSkinMessage(theme: NativeTheme, window: HWND, message: UINT,
   false
 
 proc drawStandardProgress(theme: NativeTheme, window: HWND, dc: HDC): bool =
-  if not theme.isShadcn or standardRole(window)!=some(UiRole.progress):return false
+  if not theme.hasRuntimeUiTheme or standardRole(window)!=some(UiRole.progress):return false
   let saved=SaveDC(dc)
   if saved==0:return false
   defer:discard RestoreDC(dc,saved)
@@ -881,22 +1442,21 @@ proc drawStandardProgress(theme: NativeTheme, window: HWND, dc: HDC): bool =
   var r:RECT
   if GetClientRect(window,addr r)==0:return false
   let surface=surfaceRgb(theme,GetParent(window))
-  let primary=neutralPalette(uiMode(theme))[UiColorToken.primary]
+  let primary=theme.uiPalette[UiColorToken.primary]
   let track=composite(srgb(primary.r,primary.g,primary.b,0.2),surface)
   discard SetDCBrushColor(dc,colorRef(rgb24(surface)))
   discard FillRect(dc,addr r,cast[HBRUSH](brush))
-  discard SetDCBrushColor(dc,colorRef(rgb24(track)))
-  discard SetDCPenColor(dc,colorRef(rgb24(track)))
-  discard RoundRect(dc,0,0,r.right,r.bottom,r.bottom,r.bottom)
+  let capsule=float32(r.bottom)/2'f32
+  aaFillRoundRect(dc,0,0,r.right,r.bottom,capsule,rgb24(track)):
+    discard RoundRect(dc,0,0,r.right,r.bottom,r.bottom,r.bottom)
   let pos=SendMessageW(window,0x0408,0,0)
   let width=int32(round(float64(r.right)*float64(max(0,min(100,pos)))/100))
   if width>0:
     # Clip the filled full capsule at its current percent, preserving a flat
     # moving edge and the outer rounded track, as the upstream overflow clip.
     discard IntersectClipRect(dc,0,0,width,r.bottom)
-    discard SetDCBrushColor(dc,colorRef(rgb24(primary)))
-    discard SetDCPenColor(dc,colorRef(rgb24(primary)))
-    discard RoundRect(dc,0,0,r.right,r.bottom,r.bottom,r.bottom)
+    aaFillRoundRect(dc,0,0,r.right,r.bottom,capsule,rgb24(primary)):
+      discard RoundRect(dc,0,0,r.right,r.bottom,r.bottom,r.bottom)
   true
 
 proc drawProgress(theme: NativeTheme, window: HWND, dc: HDC): bool =
@@ -917,9 +1477,9 @@ proc drawProgress(theme: NativeTheme, window: HWND, dc: HDC): bool =
   let height = min(bounds.bottom, max(2'i32,
     int32(round(6 * float64(GetDpiForWindow(window)) / 96))))
   let top = (bounds.bottom-height) div 2
-  discard SetDCBrushColor(dc, colorRef(p.line))
-  discard SetDCPenColor(dc, colorRef(p.line))
-  discard RoundRect(dc, 0, top, bounds.right, top+height, height, height)
+  aaFillRoundRect(dc, 0, top, bounds.right, top+height, float32(height)/2'f32,
+      p.line):
+    discard RoundRect(dc, 0, top, bounds.right, top+height, height, height)
   let low = SendMessageW(window, 0x0407, 1, 0) # PBM_GETRANGE lower
   let high = SendMessageW(window, 0x0407, 0, 0)
   let pos = SendMessageW(window, 0x0408, 0, 0) # PBM_GETPOS, native/UIA value
@@ -928,14 +1488,13 @@ proc drawProgress(theme: NativeTheme, window: HWND, dc: HDC): bool =
       float64(min(high, pos)-low) / float64(high-low)))
     if width > 0:
       let fill = if IsWindowEnabled(window) == 0: p.muted else: p.accent
-      discard SetDCBrushColor(dc, colorRef(fill))
-      discard SetDCPenColor(dc, colorRef(fill))
-      discard RoundRect(dc, 0, top, width, top+height, height, height)
+      aaFillRoundRect(dc, 0, top, width, top+height, float32(height)/2'f32, fill):
+        discard RoundRect(dc, 0, top, width, top+height, height, height)
   true
 
 proc drawStandardDisplay(theme: NativeTheme, window: HWND, dc: HDC): bool =
   let role=standardRole(window)
-  if not theme.isShadcn or role notin [some(UiRole.badge),some(UiRole.kbd),some(UiRole.skeleton),some(UiRole.separator),some(UiRole.spinner)]:return false
+  if not theme.hasRuntimeUiTheme or role notin [some(UiRole.badge),some(UiRole.kbd),some(UiRole.skeleton),some(UiRole.separator),some(UiRole.spinner),some(UiRole.galleryTag),some(UiRole.galleryIndeterminateProgress)]:return false
   let saved=SaveDC(dc)
   if saved==0:return false
   defer:discard RestoreDC(dc,saved)
@@ -947,18 +1506,31 @@ proc drawStandardDisplay(theme: NativeTheme, window: HWND, dc: HDC): bool =
   discard SelectObject(dc,brush);discard SelectObject(dc,pen)
   let surface=surfaceRgb(theme,GetParent(window))
   if role==some(UiRole.separator):
-    let color=rgb24(composite(neutralPalette(uiMode(theme))[UiColorToken.border],surface))
+    let color=rgb24(composite(theme.uiPalette[UiColorToken.border],surface))
     discard SetDCBrushColor(dc,colorRef(color))
     return FillRect(dc,addr bounds,cast[HBRUSH](brush))!=0
   if role==some(UiRole.skeleton):
     let opacity=float64(cast[uint](GetPropW(window,unsafeAddr UiOpacityName[0])))/1000
-    let accent=neutralPalette(uiMode(theme))[UiColorToken.accent]
+    let accent=theme.uiPalette[UiColorToken.accent]
     let fill=rgb24(composite(srgb(accent.r,accent.g,accent.b,opacity),surface))
     discard SetDCBrushColor(dc,colorRef(rgb24(surface)))
     discard FillRect(dc,addr bounds,cast[HBRUSH](brush))
-    discard SetDCBrushColor(dc,colorRef(fill));discard SetDCPenColor(dc,colorRef(fill))
     let diameter=int32(round(16.0*float64(GetDpiForWindow(window))/96))
-    discard RoundRect(dc,0,0,bounds.right,bounds.bottom,diameter,diameter)
+    aaFillRoundRect(dc,0,0,bounds.right,bounds.bottom,float32(diameter)/2'f32,fill):
+      discard RoundRect(dc,0,0,bounds.right,bounds.bottom,diameter,diameter)
+    return true
+  if role==some(UiRole.galleryIndeterminateProgress):
+    let p=theme.uiPalette
+    let capsule=float32(bounds.bottom)/2'f32
+    aaFillRoundRect(dc,0,0,bounds.right,bounds.bottom,capsule,
+        rgb24(p[UiColorToken.secondary])):
+      discard RoundRect(dc,0,0,bounds.right,bounds.bottom,bounds.bottom,bounds.bottom)
+    let phase=float64(cast[uint](GetPropW(window,unsafeAddr UiAngleName[0])))/360
+    let length=max(1'i32,bounds.right div 3)
+    let offset=int32(round(float64(bounds.right-length)*(1-abs(phase*2-1))))
+    aaFillRoundRect(dc,offset,0,offset+length,bounds.bottom,capsule,
+        rgb24(p[UiColorToken.primary])):
+      discard RoundRect(dc,offset,0,offset+length,bounds.bottom,bounds.bottom,bounds.bottom)
     return true
   if role==some(UiRole.spinner):
     discard SetDCBrushColor(dc,colorRef(rgb24(surface)))
@@ -970,7 +1542,12 @@ proc drawStandardDisplay(theme: NativeTheme, window: HWND, dc: HDC): bool =
     let cy = (bounds.top + bounds.bottom) div 2
     let r = max(2'i32, int32(round(6.0 * scale)))
     let penWidth = max(1'i32, int32(round(1.5 * scale)))
-    let strokeColor = rgb24(composite(neutralPalette(uiMode(theme))[UiColorToken.foreground], surface))
+    let strokeColor = rgb24(composite(theme.uiPalette[UiColorToken.foreground], surface))
+    # GDI+ sweeps the same clockwise 270 degrees with round caps; the GDI arc
+    # below keeps its documented clockwise direction flag as the fallback.
+    if aaArc(dc, float32(cx), float32(cy), float32(r), float32(angle),
+        270.0'f32, argb(strokeColor), float32(penWidth)):
+      return true
     let hPen = CreatePen(0, penWidth, colorRef(strokeColor))
     if hPen != nil:
       let oldPen = SelectObject(dc, hPen)
@@ -986,17 +1563,22 @@ proc drawStandardDisplay(theme: NativeTheme, window: HWND, dc: HDC): bool =
       discard DeleteObject(hPen)
     return true
   let keyboard=role==some(UiRole.kbd)
-  let palette=neutralPalette(uiMode(theme))
-  let colors=if keyboard:UiPaintColors(fill:rgb24(palette[UiColorToken.muted]),
+  let tag=role==some(UiRole.galleryTag)
+  let palette=theme.uiPalette
+  let colors=if tag:UiPaintColors(fill:rgb24(palette[UiColorToken.secondary]),
+      border:rgb24(palette[UiColorToken.border]),text:rgb24(palette[UiColorToken.foreground]))
+    elif keyboard:UiPaintColors(fill:rgb24(palette[UiColorToken.muted]),
       border:rgb24(palette[UiColorToken.muted]),text:rgb24(palette[UiColorToken.mutedForeground]))
-    else:badgeAppearance(uiMode(theme),standardVariant(window),surface)
+    else:badgeAppearance(theme,standardVariant(window),surface)
   discard SetDCBrushColor(dc,colorRef(rgb24(surface)))
   discard FillRect(dc,addr bounds,cast[HBRUSH](brush))
   discard SetDCBrushColor(dc,colorRef(colors.fill))
   discard SetDCPenColor(dc,colorRef(colors.border))
-  let height=if keyboard:int32(round(12.0*float64(GetDpiForWindow(window))/96))
+  let height=if keyboard or tag:int32(round(12.0*float64(GetDpiForWindow(window))/96))
     else:bounds.bottom-bounds.top
-  discard RoundRect(dc,bounds.left,bounds.top,bounds.right,bounds.bottom,height,height)
+  aaRoundRectOr(dc,bounds.left,bounds.top,bounds.right,bounds.bottom,
+      float32(height)/2'f32,colors.fill,colors.border):
+    discard RoundRect(dc,bounds.left,bounds.top,bounds.right,bounds.bottom,height,height)
   let font=cast[HGDIOBJ](SendMessageW(window,WM_GETFONT,0,0))
   if font!=nil:discard SelectObject(dc,font)
   discard SetTextColor(dc,colorRef(colors.text));discard SetBkMode(dc,1)
@@ -1029,7 +1611,7 @@ proc readingTextMessage*(theme: NativeTheme, window: HWND, message: UINT,
   let bg = if styled: colorRef(surfaceColor(theme, window)) else: GetSysColor(5)
   let p = if styled: palette(theme) else: NativePalette()
   let ink = if not styled: GetSysColor(8)
-    elif role == ReadingRole.quote: colorRef(p.muted) else: colorRef(p.ink)
+    elif role in {ReadingRole.quote,ReadingRole.messageCaption}: colorRef(p.muted) else: colorRef(p.ink)
   let brush = cast[HBRUSH](GetStockObject(18))
   discard SetDCBrushColor(dc, bg)
   discard FillRect(dc, addr bounds, brush)
@@ -1064,7 +1646,8 @@ proc workbenchSeparatorMessage*(theme: NativeTheme, window: HWND, message: UINT,
                                 wp: WPARAM): bool =
   ## A workbench divider is a plain STATIC, not SS_ETCHEDHOR: the latter can
   ## paint an etched frame on the non-client path independently of WM_PAINT.
-  if not theme.isWorkbench or message notin [0x000f'u32, 0x0318'u32]: return false
+  if not (theme.isWorkbench or theme.isUnifiedTheme) or
+      message notin [0x000f'u32, 0x0318'u32]: return false
   var paint: PaintStruct
   let dc = if message == 0x0318: cast[HDC](wp) else: BeginPaint(window, addr paint)
   if dc == nil: return false
@@ -1078,9 +1661,63 @@ proc workbenchSeparatorMessage*(theme: NativeTheme, window: HWND, message: UINT,
   if message == 0x000f: discard EndPaint(window, addr paint)
   true
 
+proc isRatingGroup(window:HWND, role:Option[UiRole]):bool =
+  if role!=some(UiRole.radioGroup):return false
+  let child=GetWindow(window,5) # GW_CHILD; the rating group has only marked stock radios.
+  child!=nil and standardRatingMark(child)!=RatingMark.none
+
+proc drawRatingGroup(theme:NativeTheme,window:HWND,dc:HDC) =
+  withGallerySavedDc(window,dc,"rating group"):
+    var bounds:RECT
+    if GetClientRect(window,addr bounds)==0:return
+    let p=palette(theme)
+    let surface=colorRef(surfaceColor(theme,window))
+    let brush=GetStockObject(18)
+    let pen=GetStockObject(19)
+    if brush==nil or pen==nil:return
+    discard SelectObject(dc,brush)
+    discard SelectObject(dc,pen)
+    discard SetDCBrushColor(dc,surface)
+    discard FillRect(dc,addr bounds,cast[HBRUSH](brush))
+    let font=cast[HGDIOBJ](SendMessageW(window,WM_GETFONT,0,0))
+    if font!=nil:discard SelectObject(dc,font)
+    var caption:array[1024,WCHAR]
+    var count=GetWindowTextW(window,addr caption[0],int32(caption.len))
+    if count>0 and caption[count-1] in 0xd800'u16..0xdbff'u16:dec count
+    let inset=max(2'i32,int32(round(8*float64(GetDpiForWindow(window))/96)))
+    var extent:SIZE
+    if count>0:discard GetTextExtentPoint32W(dc,addr caption[0],count,addr extent)
+    discard SetDCPenColor(dc,colorRef(p.line))
+    discard RoundRect(dc,bounds.left,bounds.top+extent.cy div 2,
+      bounds.right,bounds.bottom,1,1)
+    var label=RECT(left:bounds.left+inset,top:bounds.top,
+      right:min(bounds.right-inset,bounds.left+inset+extent.cx+2),
+      bottom:min(bounds.bottom,bounds.top+extent.cy))
+    if count>0 and label.right>label.left and label.bottom>label.top:
+      discard FillRect(dc,addr label,cast[HBRUSH](brush))
+      discard SetBkMode(dc,1)
+      discard SetTextColor(dc,colorRef(if IsWindowEnabled(window)==0:p.muted else:p.ink))
+      discard DrawTextW(dc,addr caption[0],count,addr label,0x20 or 0x800 or 0x8000)
+
 proc skinMessage*(theme: NativeTheme, window: HWND, message: UINT,
                   wp: WPARAM, lp: LPARAM, reply: var LRESULT): bool =
-  if theme == systemTheme or message notin [SkinCtlColorEdit, SkinCtlColorStatic,
+  if theme == systemTheme:
+    if message == SkinEraseBackground and wp != 0 and
+        GetPropW(window,unsafeAddr PageMember[0]) != nil and not highContrastActive():
+      let fill = staticFill(window)
+      if fill.isSome:
+        let dc = cast[HDC](wp)
+        var bounds: RECT
+        let brush = GetStockObject(18)
+        if brush == nil or GetClientRect(window,addr bounds) == 0: return false
+        let old = SetDCBrushColor(dc,colorRef(fill.get))
+        if old == 0xffffffff'u32: return false
+        let ok = FillRect(dc,addr bounds,cast[HBRUSH](brush))
+        discard SetDCBrushColor(dc,old)
+        if ok != 0: reply = 1; return true
+    return message in [SkinCtlColorEdit,SkinCtlColorStatic] and
+      systemPlainColors(window,message,wp,lp,reply)
+  if message notin [SkinCtlColorEdit, SkinCtlColorStatic,
       SkinCtlColorButton, SkinEraseBackground, SkinNotify, 0x0083'u32, 0x0084'u32,
       0x0085'u32, WM_SETFONT, 0x02e3'u32, 0x031a'u32, 0x001a'u32,
       0x0007'u32, 0x0008'u32, 0x000a'u32, 0x000f'u32, 0x0318'u32]: return false
@@ -1090,7 +1727,19 @@ proc skinMessage*(theme: NativeTheme, window: HWND, message: UINT,
   if editor and message in [WM_SETFONT, 0x02e3'u32, 0x031a'u32, 0x001a'u32] and
       editSkinMessage(theme, window, message, wp, lp, reply): return true
   if not themeEnabled(theme, highContrastActive()): return false
-  if theme.isShadcn and standardRole(window) in [some(UiRole.badge),some(UiRole.kbd),some(UiRole.skeleton),some(UiRole.separator),some(UiRole.spinner)] and
+  let visualRole=standardRole(window)
+  if theme.hasRuntimeUiTheme and message in [SkinEraseBackground,0x000f'u32,0x0318'u32] and
+      isRatingGroup(window,visualRole):
+    if message==SkinEraseBackground:reply=1;return true
+    withGalleryPaintDc(window,message,wp,dc):
+      drawRatingGroup(theme,window,dc)
+    reply=0;return true
+  if theme.hasRuntimeUiTheme and visualRole in [some(UiRole.galleryAvatar),some(UiRole.galleryIcon)] and
+      message in [0x000f'u32,0x0318'u32]:
+    withGalleryPaintDc(window,message,wp,dc):
+      drawGalleryDisplay(theme,window,dc,visualRole.get)
+    reply=0;return true
+  if theme.hasRuntimeUiTheme and standardRole(window) in [some(UiRole.badge),some(UiRole.kbd),some(UiRole.skeleton),some(UiRole.separator),some(UiRole.spinner),some(UiRole.galleryTag),some(UiRole.galleryIndeterminateProgress)] and
       message in [0x000f'u32,0x0318'u32]:
     if message==0x0318 and wp!=0:
       if drawStandardDisplay(theme,window,cast[HDC](wp)):
@@ -1102,7 +1751,7 @@ proc skinMessage*(theme: NativeTheme, window: HWND, message: UINT,
         discard drawStandardDisplay(theme,window,dc)
         discard EndPaint(window,addr paint)
         reply=0;return true
-  if theme.isShadcn and standardRole(window)==some(UiRole.alert) and message in [0x000f'u32,0x0318'u32]:
+  if theme.hasRuntimeUiTheme and standardRole(window)==some(UiRole.alert) and message in [0x000f'u32,0x0318'u32]:
     var paint:PaintStruct
     let dc=if message==0x0318:cast[HDC](wp) else:BeginPaint(window,addr paint)
     if dc!=nil:
@@ -1163,18 +1812,19 @@ proc skinMessage*(theme: NativeTheme, window: HWND, message: UINT,
     let dc = cast[HDC](wp)
     let brush = GetStockObject(18)
     if dc == nil or brush == nil: return false
-    let background = if editor:
-        (if standardRole(child).isSome: editBackground(theme,child)
-         elif IsWindowEnabled(child) == 0: p.panel else: p.surface)
-      else: surfaceColor(theme, child)
+    let enabled = IsWindowEnabled(child) != 0
+    let background = if editor: plainEditFill(theme,child)
+      elif enabled: staticFill(child).get(surfaceColor(theme,child))
+      else: surfaceColor(theme,child)
     let ink = if IsWindowEnabled(child) == 0: p.muted
-      elif theme.isShadcn and standardRole(child) in [some(UiRole.alertTitle),some(UiRole.alertDescription)]: alertInk(theme,child)
+      elif theme.hasRuntimeUiTheme and standardRole(child) in [some(UiRole.alertTitle),some(UiRole.alertDescription)]: alertInk(theme,child)
       elif standardRole(child) in [some(UiRole.cardDescription),some(UiRole.fieldDescription),some(UiRole.emptyDescription),some(UiRole.inputGroupText)]: p.muted
       elif standardRole(child)==some(UiRole.fieldError): p.danger
       elif not editor and semanticVariant(child) == variantSecondary: p.muted
       elif not editor and semanticVariant(child) == variantDanger: p.danger
       else: p.ink
-    discard SetTextColor(dc, colorRef(ink))
+    let foreground = if enabled: styledRgb(child,unsafeAddr InkName[0]).get(ink) else: ink
+    discard SetTextColor(dc, colorRef(foreground))
     discard SetBkColor(dc, colorRef(background))
     discard SetBkMode(dc, if editor: 2 else: 1)
     discard SetDCBrushColor(dc, colorRef(background))
@@ -1190,7 +1840,9 @@ proc skinMessage*(theme: NativeTheme, window: HWND, message: UINT,
     if brush == nil: return false
     var bounds: RECT
     if GetClientRect(window, addr bounds) == 0: return false
-    discard SetDCBrushColor(dc, colorRef(surfaceColor(theme, window)))
+    var surface = surfaceColor(theme,window)
+    if IsWindowEnabled(window) != 0: surface = staticFill(window).get(surface)
+    discard SetDCBrushColor(dc, colorRef(surface))
     if FillRect(dc, addr bounds, cast[HBRUSH](brush)) == 0: return false
     reply = 1
     return true

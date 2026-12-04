@@ -29,7 +29,8 @@ suite "standard Empty native composition":
       let p=normalizeProps(n)
       check normalizeHostProps(n,hostCompatible).normalized.standardUi==p.standardUi
       check checkTypedCapabilities("empty",n.kind,p,win32Capabilities(shadcnLight),strict).len==0
-      expect UiError:discard checkTypedCapabilities("empty",n.kind,p,win32Capabilities(matsuDark))
+      check checkTypedCapabilities("empty",n.kind,p,win32Capabilities(matsuDark),strict).len==0
+      expect UiError:discard checkTypedCapabilities("empty",n.kind,p,win32Capabilities(systemTheme))
 
   test "unsupported Empty variants, media and direct actions are not silently dropped":
     for (kind,attrs) in [

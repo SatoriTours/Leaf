@@ -1,6 +1,5 @@
 ## Managed component instances and affected overlays. The accepted maps are flat;
 ## successful publication replaces entries and never retains a candidate chain.
-import ./task_worker
 import std/[tables,sets,options,algorithm]
 import ./[core,overlay_protocol,component_description,component_state,host_reconcile,backend,task_service,task_contracts,commit_map,graphics,animation,animation_binding,canvas_transition]
 export host_protocol.UpdateStats
@@ -1065,7 +1064,7 @@ method deferredRetiredInternal*(d:ManagedDriver):bool=
   d.data.tasks.taskRetiredInternal()
 method taskPumpPendingDriverInternal*(d:ManagedDriver):bool=
   let tasks=d.data.tasks
-  not tasks.taskRetiredInternal and (tasks.pendingTaskBytesInternal>0 or tasks.taskWorkerStatsInternal.reservedTasks>0)
+  tasks.taskServicePendingInternal()
 method pumpDeferred*(d:ManagedDriver):TaskPumpReport=
   d.data.tasks.pumpTaskService()
 method animationPumpPendingDriverInternal*(d:ManagedDriver):bool=
@@ -1170,7 +1169,11 @@ proc useNativePolicy*(runtime:Runtime,capabilities:BackendCapabilities,mode=comp
     if item.description.kind==DescriptionKind.host:
       let node=item.description.hostNode
       let props=normalizeHostProps(node,nativeStrict)
-      result.add(checkTypedCapabilities(item.path,node.kind,props.normalized,capabilities,mode,props.overlay,props.select))
+      if capabilities.plainContainerBackground or capabilities.untitledContainersOnly:
+        result.add(checkTypedCapabilities(item.path,node.kind,props.normalized,capabilities,mode,
+          props.overlay,props.select,props.popover,node.text))
+      else:
+        result.add(checkTypedCapabilities(item.path,node.kind,props.normalized,capabilities,mode,props.overlay,props.select))
   data.policy=nativeStrict
 
 proc listStats*(runtime:Runtime,key:string):tuple[activeRows,warmRows,instances,activeInstances,eventBindings:int]=

@@ -1,9 +1,9 @@
-import std/[unittest, os, tempfiles, json, options, osproc, strutils]
+import std/[unittest, os, tempfiles, json, options, osproc, strutils, strtabs]
 import leaf/[core, project, targets, build, doctor, pack]
 import leaf_cli as cli
 
 suite "explicit backend and headless toolchain selection":
-  test "current-directory CLI builds native headless and rejects native watch":
+  test "current-directory CLI builds native headless and rejects unsupported watch modes":
     let root = createTempDir("leaf-native-cli-", "")
     let previous = getCurrentDir()
     defer:
@@ -14,7 +14,10 @@ suite "explicit backend and headless toolchain selection":
       "version":"0.1.0", "entry":"main.nim", "include":["main.nim"], "backend":"native"}))
     setCurrentDir(root)
     check cli.main(@["--check"]) == 0
-    check cli.main(@["--watch"]) == 1
+    when defined(windows) and defined(amd64):
+      check cli.main(@["--watch", "--headless"]) == 1
+    else:
+      check cli.main(@["--watch"]) == 1
     check not fileExists(root / "target/nim/leaf_gpui.dll")
     check not fileExists(root / "target/nim/libleaf_gpui.so")
 
@@ -74,7 +77,9 @@ suite "explicit backend and headless toolchain selection":
       "entry":"main.nim", "include":["main.nim"], "backend":"native"}
     writeFile(root / "leaf.json", $config)
     check readProject(root).backend == backendNative
-    expect UiError: discard pack(readProject(root), "macos", root / "dist")
+    expect UiError: discard pack(readProject(root), "all", root / "dist")
+    when not (defined(macosx) and not defined(ios)):
+      expect UiError: discard pack(readProject(root), "macos", root / "dist")
     check not dirExists(root / "dist")
     config["backend"] = %false
     writeFile(root / "leaf.json", $config)
@@ -90,11 +95,44 @@ suite "explicit backend and headless toolchain selection":
     check "gpui" notin report
     check "cargo" notin report["tools"]
     check "rustc" notin report["tools"]
+  when defined(linux) and defined(amd64):
+    test "GTK development floor applies to native but not headless":
+      let pc = createTempDir("leaf-gtk-version-", "")
+      defer: removeDir(pc)
+      let oldPath = getEnv("PKG_CONFIG_PATH")
+      let hadPath = existsEnv("PKG_CONFIG_PATH")
+      let oldLib = getEnv("PKG_CONFIG_LIBDIR")
+      let hadLib = existsEnv("PKG_CONFIG_LIBDIR")
+      defer:
+        if hadPath: putEnv("PKG_CONFIG_PATH", oldPath)
+        else: delEnv("PKG_CONFIG_PATH")
+        if hadLib: putEnv("PKG_CONFIG_LIBDIR", oldLib)
+        else: delEnv("PKG_CONFIG_LIBDIR")
+      putEnv("PKG_CONFIG_PATH", "")
+      putEnv("PKG_CONFIG_LIBDIR", pc)
+      for version in ["missing", "4.12.5", "4.14.0", "4.14.5", "4.18.1"]:
+        if version != "missing":
+          writeFile(pc / "gtk4.pc", "Name: gtk4\nDescription: version fixture\nVersion: " & version & "\n")
+        if version in ["missing", "4.12.5"] or findExe("pkg-config").len == 0:
+          expect UiError: resolveBuild(backendNative).validateHost()
+        else:
+          resolveBuild(backendNative).validateHost()
+        resolveBuild(backendNative, headlessOnly = true).validateHost()
   test "unsupported native host is refused before starting build":
-    when not defined(windows):
-      expect UiError: resolveBuild(backendNative).validateHost()
-    else:
+    when (defined(windows) and defined(amd64)) or
+        (defined(macosx) and not defined(ios) and (defined(arm64) or defined(amd64))):
       resolveBuild(backendNative).validateHost()
+    elif defined(linux) and defined(amd64):
+      # Developer machines may or may not have the optional GTK4 SDK.
+      if findExe("pkg-config").len > 0 and execCmdEx("pkg-config --atleast-version=4.14 gtk4").exitCode == 0:
+        resolveBuild(backendNative).validateHost()
+      else:
+        expect UiError: resolveBuild(backendNative).validateHost()
+    else:
+      expect UiError: resolveBuild(backendNative).validateHost()
+    when defined(linux):
+      expect UiError: resolveBuild(backendNative, target = "macos").validateHost()
+      resolveBuild(backendNative, headlessOnly = true).validateHost()
   test "native project headless build runs without GPUI or Cargo":
     let root = createTempDir("leaf-native-headless-", "")
     defer: removeDir(root)
@@ -112,7 +150,7 @@ suite "explicit backend and headless toolchain selection":
       let symbols = execCmdEx("nm -u " & quoteShell(binary))
       checkpoint symbols.output
       check symbols.exitCode == 0
-      for forbidden in ["leaf_gpui", "vulkan", "user32", "gdi32", "comctl32"]:
+      for forbidden in ["leaf_gpui", "vulkan", "libgtk", "user32", "gdi32", "comctl32"]:
         check forbidden notin libraries.output.toLowerAscii
         check forbidden notin symbols.output.toLowerAscii
       let instructions = parseFile(binary.parentDir / "cache" / "app.json")
@@ -124,3 +162,29 @@ suite "explicit backend and headless toolchain selection":
       check "leaf_gpui_abi_version" notin generated
       check "gpui_bridge.nim" notin generated
       check "backends/win32/host.nim" notin generated
+
+  test "the default init build and .app hierarchy resolve assets outside their cwd":
+    let root = createTempDir("leaf-native-assets-", "")
+    defer: removeDir(root)
+    let projectRoot = root / "AppKitCounter"
+    initProject(projectRoot)
+    let project = readProject(projectRoot)
+    let binary = build(project, selection = some(resolveBuild(backendNative, headlessOnly = true)))
+    let env = newStringTable(modeCaseSensitive)
+    for key, value in envPairs():
+      if key != "LEAF_PROJECT_ROOT": env[key] = value
+    let contents = root / "Relocated.app" / "Contents"
+    let packaged = contents / "MacOS" / binary.extractFilename
+    createDir(packaged.parentDir)
+    copyFileWithPermissions(binary, packaged)
+    createDir(contents / "Resources/app/assets")
+    copyFile(projectRoot / "leaf.json", contents / "Resources/app/leaf.json")
+    copyFile(projectRoot / "assets/message.txt", contents / "Resources/app/assets/message.txt")
+    # This is an asset lookup test, not a test of an Apple binary or pack.
+    for entry in [binary, packaged]:
+      let run = execCmdEx(quoteShell(entry) & " --headless --click add --click add",
+        env = env, workingDir = root)
+      checkpoint run.output
+      require run.exitCode == 0
+      check "Count: 2" in run.output
+      check "多文件应用 · 资源随发布包迁移" in run.output
