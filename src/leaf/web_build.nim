@@ -3,7 +3,17 @@
 import std/[os, strutils, tempfiles, sets, monotimes, times]
 import ./[app_resources, core, package_files, process_io, project, web_assets]
 when defined(windows): from ./windows_paths import compilerPath
-when defined(posix): from std/posix_utils import mkdtemp
+when defined(macosx):
+  # Some Darwin SDK header modes hide this POSIX prototype. Use its exact
+  # char *mkdtemp(char *) ABI; the libc call still creates the directory at 0700.
+  proc systemMkdtemp(path: cstring): cstring {.importc: "mkdtemp", cdecl.}
+
+  proc mkdtemp(prefix: string): string =
+    result = prefix & "XXXXXX"
+    if systemMkdtemp(cast[cstring](addr result[0])) == nil:
+      raiseOSError(osLastError())
+elif defined(posix):
+  from std/posix_utils import mkdtemp
 
 type WebBuild* = ref object
   process*: ManagedProcess

@@ -21,6 +21,10 @@
 #define SPERR_ENGINE_BUSY MAKE_HRESULT(SEVERITY_ERROR, FACILITY_ITF, 0x5014)
 #endif
 
+/* Microsoft WinSDK SPENDSRSTREAMFLAGS: SPESF_EMULATED is bit 1.
+   Older MinGW-w64 SAPI headers omit the enum member. */
+static const unsigned leaf_sapi_stream_emulated = 1u << 1;
+
 /* Microsoft WinSDK sapi.h MIDL_INTERFACE / DECLSPEC_UUID declarations.
    Local GUID values avoid importing sapi.dll or linking its GUID library. */
 static const GUID token_class = {0xef411752,0x3736,0x4cb4,{0x9c,0x8c,0x8e,0xf4,0xcc,0xb5,0x8e,0xfe}};
@@ -212,9 +216,9 @@ static void read_batch(LeafSpeech *s, LeafSpeechBatch *b, BOOL final_only) {
         SPEVENT *event = &events[i];
         if (!b->failure.problem) {
             LeafSpeechFact *next = &b->facts[b->count];
-            if (!final_only && event->eEventId == SPEI_START_SR_STREAM && !(event->wParam & SPESF_EMULATED)) {
+            if (!final_only && event->eEventId == SPEI_START_SR_STREAM && !(event->wParam & leaf_sapi_stream_emulated)) {
                 next->kind = 0; ++b->count;
-            } else if (!final_only && event->eEventId == SPEI_END_SR_STREAM && !(event->wParam & SPESF_EMULATED)) {
+            } else if (!final_only && event->eEventId == SPEI_END_SR_STREAM && !(event->wParam & leaf_sapi_stream_emulated)) {
                 next->kind = 3; ++b->count;
             } else if ((event->eEventId == SPEI_RECOGNITION && !(event->wParam & SPREF_Emulated)) ||
                 (!final_only && event->eEventId == SPEI_HYPOTHESIS)) {
