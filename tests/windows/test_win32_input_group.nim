@@ -5,6 +5,7 @@ import leaf/[core,ui_thread,native_layout,native_theme,styles,backend_session]
 import leaf/backend as protocol
 import leaf/backends/win32/[api,host,backend,skin,row_pool]
 import leaf/ui as standard
+import leaf/ui/tokens
 
 var children:seq[HWND]
 proc collect(w:HWND,data:LPARAM):BOOL {.stdcall,raises:[].} =
@@ -40,6 +41,30 @@ proc UpdateWindow(w:HWND):BOOL {.stdcall,dynlib:"user32.dll",importc,raises:[].}
 proc GetPixel(dc:HDC,x,y:int32):DWORD {.stdcall,dynlib:"gdi32.dll",importc,raises:[].}
 
 proc GetWindowDC(w:HWND):HDC {.stdcall,dynlib:"user32.dll",importc,raises:[].}
+
+type CornerCoverage = tuple[low,high:float64]
+
+proc cornerCoverage(pixel,backdrop,ink:uint32):CornerCoverage =
+  # Intersect the coverage ranges inferred from each COLORREF channel.
+  # Allow one 8-bit level for raster/rounding, not a free color-distance threshold.
+  if pixel>0x00ffffff'u32:return (1.0,0.0) # includes CLR_INVALID
+  result=(0.0,1.0)
+  for shift in [0,8,16]:
+    let base=int((backdrop shr shift) and 0xff)
+    let target=int((ink shr shift) and 0xff)
+    let seen=int((pixel shr shift) and 0xff)
+    if seen<min(base,target) or seen>max(base,target):return (1.0,0.0)
+    if base!=target:
+      let a=float64(seen-base-1)/float64(target-base)
+      let b=float64(seen-base+1)/float64(target-base)
+      result.low=max(result.low,min(a,b))
+      result.high=min(result.high,max(a,b))
+
+proc hasStroke(coverage:CornerCoverage):bool =
+  coverage.low>=0.125 and coverage.low<=coverage.high # at least 1/8 coverage
+
+proc sameCoverage(before,after:CornerCoverage):bool =
+  max(before.low,after.low)<=min(before.high,after.high)
 
 suite "native single-line input group":
   test "native groups share one frame and addons focus the same EDIT":
@@ -121,24 +146,33 @@ suite "native single-line input group":
     let f=mounted(proc():Node=column(@[standard.inputGroup(standard.input("draft",invalid=invalid),
       prefix="https://",key="group")],styles=style({"padding":"24","width":"full"})))
     try:
+      let palette=uiPalette(shadcnLight)
+      let fill=palette[UiColorToken.background]
+      let backdrop=colorRef(rgb24(fill))
+      let neutral=colorRef(rgb24(composite(palette[UiColorToken.input],fill)))
+      let destructive=colorRef(rgb24(palette[UiColorToken.destructive]))
       let prefix=find(f.h.windowHandle,"https://")
       let addon=GetParent(prefix)
-      let refreshed=refreshSkin(addon)
-      let updated=UpdateWindow(addon)
-      let dc=GetDC(addon)
+      let canSample=IsWindow(prefix)!=0 and IsWindow(addon)!=0 and IsWindowVisible(addon)!=0
+      let refreshed=if canSample:refreshSkin(addon) else:0
+      let updated=if canSample:UpdateWindow(addon) else:0
+      let dc=if canSample:GetDC(addon) else:nil
       var colors:array[7,array[7,DWORD]]
-      var borderPixels:seq[tuple[x,y:int32]]
-      for x in 0'i32..6:
-        for y in 0'i32..6:
-          let pixel=GetPixel(dc,x,y)
-          colors[y][x]=pixel
-          if pixel==colorRef(0xe5e5e5):borderPixels.add((x,y))
-      discard ReleaseDC(addon,dc)
-      if borderPixels.len==0:
+      var borderPixels,backgroundPixels:seq[tuple[x,y:int32,coverage:CornerCoverage]]
+      if dc!=nil:
+        for x in 0'i32..6:
+          for y in 0'i32..6:
+            let pixel=GetPixel(dc,x,y)
+            colors[y][x]=pixel
+            let coverage=cornerCoverage(pixel,backdrop,neutral)
+            if hasStroke(coverage):borderPixels.add((x,y,coverage))
+            elif pixel==backdrop:backgroundPixels.add((x,y,coverage))
+        discard ReleaseDC(addon,dc)
+      if borderPixels.len==0 or backgroundPixels.len==0:
         let valid=IsWindow(addon)
         echo "input_group_observe: prefix=", cast[uint](prefix), " prefixValid=", IsWindow(prefix),
           " addon=", cast[uint](addon), " addonValid=", valid,
-          " addonVisible=", IsWindowVisible(addon), " screenDCRequested=", addon==nil,
+          " addonVisible=", IsWindowVisible(addon), " screenDCRequested=false",
           " dcNonNil=", dc!=nil, " refresh=", refreshed, " update=", updated
         if valid!=0:
           let group=inputGroupOf(addon)
@@ -153,15 +187,26 @@ suite "native single-line input group":
             " editorFocused=", editor!=nil and GetFocus()==editor,
             " clientOk=", clientOk, " client=", client, " windowOk=", windowOk, " window=", window,
             " groupWindowOk=", outerOk, " groupWindow=", outer, " originOk=", originOk, " origin=", origin
-        for y in 0..6:
-          var line="input_group_colorref[" & $y & "] x=0..6:"
-          for pixel in colors[y]:line.add(" " & pixel.toHex(8))
-          echo line
-      require borderPixels.len>0
+        if dc!=nil:
+          for y in 0..6:
+            var line="input_group_colorref[" & $y & "] x=0..6:"
+            for pixel in colors[y]:line.add(" " & pixel.toHex(8))
+            echo line
+      require borderPixels.len>0 and backgroundPixels.len>0
       invalid=true;discard f.runtime.refresh()
-      discard UpdateWindow(addon)
-      let after=GetDC(addon)
-      for point in borderPixels:
-        check GetPixel(after,point.x,point.y)!=colorRef(0xe5e5e5)
-      discard ReleaseDC(addon,after)
+      let after=if IsWindow(addon)!=0 and IsWindowVisible(addon)!=0:
+        discard UpdateWindow(addon)
+        GetDC(addon)
+      else:nil
+      require after!=nil
+      defer:discard ReleaseDC(addon,after)
+      # Verify the same curve and near-zero-coverage background controls.
+      for points in [borderPixels,backgroundPixels]:
+        for point in points:
+          let pixel=GetPixel(after,point.x,point.y)
+          let matched=sameCoverage(point.coverage,cornerCoverage(pixel,backdrop,destructive))
+          if not matched:
+            echo "input_group_repaint: x=", point.x, " y=", point.y,
+              " before=", colors[point.y][point.x].toHex(8), " after=", pixel.toHex(8)
+          check matched
     finally:f.close()
