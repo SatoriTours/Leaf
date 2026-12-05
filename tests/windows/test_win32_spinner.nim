@@ -1,11 +1,12 @@
 when not defined(windows): {.error:"Native Spinner tests require Windows".}
 import leaf
 import ../fixture_app
-import std/[unittest,widestrs,options]
+import std/[unittest,widestrs,options,math]
 import leaf/[ui_thread,native_layout,native_theme,styles,backend_session]
 import leaf/backend as protocol
 import leaf/backends/win32/[api,host,backend,skin,calls]
 import leaf/ui as standard
+import leaf/ui/tokens
 
 var children:seq[HWND]
 proc collect(w:HWND,data:LPARAM):BOOL {.stdcall,raises:[].} =
@@ -61,6 +62,54 @@ proc CreateCompatibleDC(dc:HDC):HDC {.stdcall,dynlib:"gdi32.dll",importc,raises:
 proc CreateCompatibleBitmap(dc:HDC,w,h:int32):HGDIOBJ {.stdcall,dynlib:"gdi32.dll",importc,raises:[].}
 proc DeleteDC(dc:HDC):BOOL {.stdcall,dynlib:"gdi32.dll",importc,raises:[].}
 
+type
+  SpinnerPixels = array[16,array[16,uint32]]
+  SpinnerArc = object
+    ok:bool
+    invalid,exactInk:int
+    annular,gap,outside:float64
+    sectors:array[9,float64]
+
+func neutralShade(pixel:uint32):int =
+  let shade=pixel and 0xff'u32
+  if pixel==shade*0x010101'u32:int(shade) else: -1 # includes CLR_INVALID
+
+func measureSpinnerArc(pixels:SpinnerPixels,background,foreground:uint32,
+    radius,penWidth:float64):SpinnerArc =
+  let bg=neutralShade(background)
+  let fg=neutralShade(foreground)
+  if bg<0 or fg<0 or bg==fg:return
+  # This fixture's pre-tick angle is 0 (right), sweeping clockwise on screen.
+  # Weight each neutral sample by its coverage between the two actual colors.
+  for y,row in pixels:
+    for x,pixel in row:
+      let shade=neutralShade(pixel)
+      if shade<min(bg,fg) or shade>max(bg,fg):
+        inc result.invalid
+        continue
+      if shade==bg:continue
+      if shade==fg:inc result.exactInk
+      let ink=float64(shade-bg)/float64(fg-bg)
+      let dx=float64(x)-7.5
+      let dy=float64(y)-7.5
+      # Allow pixel footprint and the GDI/GDI+ half-pixel origin difference.
+      if abs(hypot(dx,dy)-radius)>penWidth/2+1.5:
+        result.outside+=ink
+        continue
+      result.annular+=ink
+      let bearing=arctan2(dy,dx)*180/PI
+      let angle=if bearing<0:bearing+360 else:bearing
+      if angle<270:
+        result.sectors[int(angle/30)]+=ink
+      elif angle>=285 and angle<=345:
+        result.gap+=ink # omit end-cap margins in the unpainted quarter
+
+  let sectorArea=PI*radius*penWidth/6 # 30 degrees of a circular stroke
+  result.ok=result.invalid==0 and result.outside==0 and result.gap<=1 and
+    result.annular>=9*sectorArea*0.75
+  for ink in result.sectors:
+    result.ok=result.ok and ink>=sectorArea/2
+
 suite "native managed Spinner":
   test "rotation repaints native shape without recreating HWND or setting fonts":
     for theme in [shadcnLight,shadcnDark]:
@@ -90,21 +139,42 @@ suite "native managed Spinner":
         check (GetWindowLongW(shape,GWL_STYLE) and int32(WS_TABSTOP))==0
         # Render the real WM_PRINTCLIENT path to a private bitmap. This checks
         # arc coverage, not a screenshot/visual-acceptance substitute.
-        let screen=GetDC(shape)
-        let memory=CreateCompatibleDC(screen)
-        let bitmap=CreateCompatibleBitmap(screen,16,16)
-        let previous=SelectObject(memory,bitmap)
-        discard SendMessageW(shape,0x0318,cast[WPARAM](memory),0)
-        let foreground=colorRef(if theme==shadcnLight:0x0a0a0a'u32 else:0xfafafa'u32)
-        var ink=0
-        for y in 0'i32..<16:
-          for x in 0'i32..<16:
-            if GetPixel(memory,x,y)==foreground:inc ink
-        check ink>30 # a 270-degree two-pixel stroke, not a quarter circle
-        discard SelectObject(memory,previous)
-        discard DeleteObject(bitmap)
-        discard DeleteDC(memory)
-        discard ReleaseDC(shape,screen)
+        block:
+          require IsWindow(shape)!=0
+          let screen=GetDC(shape)
+          require screen!=nil
+          defer:discard ReleaseDC(shape,screen)
+          let memory=CreateCompatibleDC(screen)
+          require memory!=nil
+          defer:discard DeleteDC(memory)
+          let bitmap=CreateCompatibleBitmap(screen,16,16)
+          require bitmap!=nil
+          defer:discard DeleteObject(bitmap)
+          let previous=SelectObject(memory,bitmap)
+          require previous!=nil and cast[uint](previous)!=high(uint)
+          defer:discard SelectObject(memory,previous)
+          discard SendMessageW(shape,0x0318,cast[WPARAM](memory),0)
+
+          let surface=surfaceColor(theme,GetParent(shape))
+          let base=srgb(float64((surface shr 16) and 255)/255,
+            float64((surface shr 8) and 255)/255,float64(surface and 255)/255)
+          let background=colorRef(surface)
+          let foreground=colorRef(rgb24(composite(theme.uiPalette[UiColorToken.foreground],base)))
+          let dpi=GetDpiForWindow(shape)
+          require dpi>0
+          let scale=float64(dpi)/96
+          let radius=max(2.0,round(6*scale))
+          let penWidth=max(1.0,round(1.5*scale))
+          var pixels:SpinnerPixels
+          for y in 0'i32..<16:
+            for x in 0'i32..<16:
+              pixels[y][x]=GetPixel(memory,x,y)
+          let arc=measureSpinnerArc(pixels,background,foreground,radius,penWidth)
+          if not arc.ok:
+            echo "spinner_arc: theme=", theme, " dpi=", dpi, " radius=", radius,
+              " penWidth=", penWidth, " background=", background, " foreground=", foreground,
+              " ", arc
+          check arc.ok
         fontSets=0
         for t in [0.0,250.0,500.0]:
           discard f.runtime.pumpAnimations(t)
