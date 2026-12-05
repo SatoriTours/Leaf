@@ -1,6 +1,6 @@
 when not defined(windows): {.error:"Native radio group tests require Windows".}
 import ../fixture_app
-import std/[unittest,widestrs,strutils]
+import std/[unittest,widestrs,strutils,math]
 import leaf/[ui_thread,native_layout,native_theme,styles,backend_session,graphics,core]
 import leaf/backend as protocol
 import leaf/backends/win32/[api,host,backend,skin]
@@ -53,6 +53,23 @@ proc group(accepted:string, disabledItem="", onChange:Callback=nil,
     standard.radioGroupItem("pickup",captions[2],key=prefix&"-pickup",
       disabled=disabledItem=="pickup")], accepted, key=prefix, label="配送方式",
     onChange=onChange)
+
+func neutralShade(pixel:uint32):int =
+  let shade=pixel and 0xff'u32
+  if pixel==shade*0x010101'u32:int(shade) else: -1 # includes CLR_INVALID
+
+func neutralRingPixel(pixel,canvas,fill,border:uint32):bool =
+  let shade=neutralShade(pixel)
+  let outside=neutralShade(canvas)
+  let inside=neutralShade(fill)
+  let edge=neutralShade(border)
+  if min(min(shade,outside),min(inside,edge))<0:return false
+  # Dark's interior differs from the canvas. Either can be under the stroke.
+  # Require at least 1/8 of the contrast beyond the closer of the two.
+  let base=clamp(edge,min(outside,inside),max(outside,inside))
+  if edge<base: return shade>=edge and (base-shade)*8>=base-edge
+  if edge>base: return shade<=edge and (shade-base)*8>=edge-base
+  false
 
 suite "shadcn native radio group":
   test "items are stock radio buttons with one tab stop per group":
@@ -206,10 +223,48 @@ suite "shadcn native radio group":
         let mode=if theme==shadcnDark: UiColorMode.dark else: UiColorMode.light
         let offColors=checkAppearance(mode,UiRole.radioGroupItem,surface)
         let onColors=checkAppearance(mode,UiRole.radioGroupItem,surface,checked=true)
-        let offDC=GetDC(off)
-        require offDC!=nil
-        check GetPixel(offDC,0,10)==colorRef(offColors.border)
-        discard ReleaseDC(off,offDC)
+        block:
+          require IsWindow(off)!=0 and IsWindowVisible(off)!=0 and not checked(off)
+          require GetFocus()!=off or (SendMessageW(off,0x0129,0,0) and 1)!=0 # UISF_HIDEFOCUS
+          var bounds:RECT
+          require GetClientRect(off,addr bounds)!=0
+          let dpi=GetDpiForWindow(off)
+          require dpi>0
+          let glyph=checkMetrics(UiRole.radioGroupItem,standardSize(off))
+          let scale=float64(dpi)/96
+          let width=int32(round(glyph.width*scale))
+          let height=int32(round(glyph.height*scale))
+          require width>=6 and height>=6 and bounds.right-bounds.left>=width and
+            bounds.bottom-bounds.top>=height
+          let left=bounds.left
+          let top=bounds.top+(bounds.bottom-bounds.top-height) div 2
+          let mid=top+height div 2
+          let offDC=GetDC(off)
+          require offDC!=nil
+          defer:discard ReleaseDC(off,offDC)
+          let background=colorRef(canvas)
+          let fill=colorRef(offColors.fill)
+          let border=colorRef(offColors.border)
+          let corner=GetPixel(offDC,left,top)
+          let middle=GetPixel(offDC,left+width div 2,mid)
+          var pixels:array[3,array[3,DWORD]]
+          var valid=true
+          var ring=false
+          for y in 0'i32..2:
+            for x in 0'i32..2:
+              let pixel=GetPixel(offDC,left+x,mid+y-1)
+              pixels[y][x]=pixel
+              valid=valid and pixel<=0x00ffffff'u32
+              ring=ring or neutralRingPixel(pixel,background,fill,border)
+          if not (valid and ring and corner==background and middle==fill):
+            echo "radio_ring: theme=", theme, " dpi=", dpi, " bounds=", bounds,
+              " tangent=", (left,mid), " canvas/fill/border=", background.toHex(8),
+              "/", fill.toHex(8), "/", border.toHex(8), " corner/center=",
+              corner.toHex(8), "/", middle.toHex(8)
+            for row in pixels:echo row[0].toHex(8), " ", row[1].toHex(8), " ", row[2].toHex(8)
+          check valid and ring
+          check corner==background
+          check middle==fill
         let onDC=GetDC(on)
         require onDC!=nil
         check GetPixel(onDC,8,10)==colorRef(onColors.mark)
