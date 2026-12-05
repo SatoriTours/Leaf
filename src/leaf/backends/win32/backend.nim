@@ -3204,12 +3204,31 @@ proc command(win: Win32Backend, receiver: HWND, wp: WPARAM, lp: LPARAM): bool =
   if lp == 0: return false
   let window = cast[HWND](lp)
   let code = UINT((wp shr 16) and 0xffff)
+  when defined(leafProtocolProbes):
+    var bound = false
   for control in win.controls.values:
     if control.window != window: continue
-    if receiver != control.parentWindow or GetParent(window) != control.parentWindow: return false
+    when defined(leafProtocolProbes):
+      bound = true
+    if receiver != control.parentWindow or GetParent(window) != control.parentWindow:
+      when defined(leafProtocolProbes):
+        echo "CMDREJECT reason=parent handle=", uint64(cast[uint](window)),
+          " receiver=", uint64(cast[uint](receiver)),
+          " recorded=", uint64(cast[uint](control.parentWindow)),
+          " actual=", uint64(cast[uint](GetParent(window)))
+      return false
     if UINT(wp and 0xffff) != UINT(control.commandId) or
-        GetDlgCtrlID(window) != int32(control.commandId): return false
-    if controlsByCookie.getOrDefault(control.cookie) != control: return false
+        GetDlgCtrlID(window) != int32(control.commandId):
+      when defined(leafProtocolProbes):
+        echo "CMDREJECT reason=id handle=", uint64(cast[uint](window)),
+          " word=", uint64(wp and 0xffff), " recorded=", uint64(control.commandId),
+          " actual=", int64(GetDlgCtrlID(window))
+      return false
+    if controlsByCookie.getOrDefault(control.cookie) != control:
+      when defined(leafProtocolProbes):
+        echo "CMDREJECT reason=cookie handle=", uint64(cast[uint](window)),
+          " cookie=", uint64(control.cookie)
+      return false
     case control.entity.kind
     of NodeKind.button:
       if code == 0:
@@ -3243,6 +3262,9 @@ proc command(win: Win32Backend, receiver: HWND, wp: WPARAM, lp: LPARAM): bool =
           return true
         if role.isSome and role.get == UiRole.popoverClose:
           let root = win.popoverRootOf(control.entity.handle)
+          when defined(leafProtocolProbes):
+            echo "POPCLOSE handle=", uint64(cast[uint](control.window)),
+              " root=", uint64(root)
           if root != NoHandle: win.requestPopoverState(root, false, "close-control")
           return true
         if role.isSome and role.get == UiRole.selectTrigger:
@@ -3278,6 +3300,11 @@ proc command(win: Win32Backend, receiver: HWND, wp: WPARAM, lp: LPARAM): bool =
       if code == 0x300: win.sendEvent(control, change, control.editor.phase)
     else: discard
     return true
+  when defined(leafProtocolProbes):
+    if not bound:
+      echo "CMDREJECT reason=unbound handle=", uint64(cast[uint](window)),
+        " receiver=", uint64(cast[uint](receiver)), " code=", uint64(code)
+  false
 
 proc releaseRegions(win: Win32Backend) =
   for region in win.pendingRegions.mitems:
