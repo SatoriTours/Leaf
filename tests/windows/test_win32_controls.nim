@@ -957,7 +957,7 @@ suite "typed native control fonts":
         var fixed = font
         fixed["height"] = "42"
         var fill = font
-        fill["height"] = "fill"
+        fill["height"] = "full"
         column(@[input("same",multiline=true,key="body",styles=font,resetToken=3),
           input("same",key="single"),input("fixed",multiline=true,key="fixed",styles=fixed),
           column(@[input("fill",multiline=true,key="fill",styles=fill)],styles=style({"height":"75"}))]),calls,theme)
