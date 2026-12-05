@@ -16,6 +16,10 @@ jobs:
         with:
           nim-version: '2.2.6'
           repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: 安装 Linux GTK4 开发依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev
       - name: 构建 CLI 并回归共享运行时
         run: |
           nim c -d:release --out:target/nim/leaf src/leaf_cli.nim

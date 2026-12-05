@@ -1,6 +1,6 @@
 when not defined(windows): {.error:"Native Field tests require Windows".}
 import ../fixture_app
-import std/[unittest,widestrs,options]
+import std/[unittest,widestrs,options,strutils]
 import leaf/[core,ui_thread,native_layout,native_theme,styles,backend_session]
 import leaf/backend as protocol
 import leaf/backends/win32/[api,host,backend,skin,row_pool]
@@ -121,14 +121,42 @@ suite "native single-line input group":
     let f=mounted(proc():Node=column(@[standard.inputGroup(standard.input("draft",invalid=invalid),
       prefix="https://",key="group")],styles=style({"padding":"24","width":"full"})))
     try:
-      let addon=GetParent(find(f.h.windowHandle,"https://"))
-      discard refreshSkin(addon);discard UpdateWindow(addon)
+      let prefix=find(f.h.windowHandle,"https://")
+      let addon=GetParent(prefix)
+      let refreshed=refreshSkin(addon)
+      let updated=UpdateWindow(addon)
       let dc=GetDC(addon)
+      var colors:array[7,array[7,DWORD]]
       var borderPixels:seq[tuple[x,y:int32]]
       for x in 0'i32..6:
         for y in 0'i32..6:
-          if GetPixel(dc,x,y)==colorRef(0xe5e5e5):borderPixels.add((x,y))
+          let pixel=GetPixel(dc,x,y)
+          colors[y][x]=pixel
+          if pixel==colorRef(0xe5e5e5):borderPixels.add((x,y))
       discard ReleaseDC(addon,dc)
+      if borderPixels.len==0:
+        let valid=IsWindow(addon)
+        echo "input_group_observe: prefix=", cast[uint](prefix), " prefixValid=", IsWindow(prefix),
+          " addon=", cast[uint](addon), " addonValid=", valid,
+          " addonVisible=", IsWindowVisible(addon), " screenDCRequested=", addon==nil,
+          " dcNonNil=", dc!=nil, " refresh=", refreshed, " update=", updated
+        if valid!=0:
+          let group=inputGroupOf(addon)
+          let editor=inputGroupEditor(group)
+          var client, window, outer:RECT
+          var origin:POINT
+          let clientOk=GetClientRect(addon,addr client)
+          let windowOk=GetWindowRect(addon,addr window)
+          let outerOk=group!=nil and GetWindowRect(group,addr outer)!=0
+          let originOk=ClientToScreen(addon,addr origin)
+          echo "input_group_geometry: role=", standardRole(addon), " dpi=", GetDpiForWindow(addon),
+            " editorFocused=", editor!=nil and GetFocus()==editor,
+            " clientOk=", clientOk, " client=", client, " windowOk=", windowOk, " window=", window,
+            " groupWindowOk=", outerOk, " groupWindow=", outer, " originOk=", originOk, " origin=", origin
+        for y in 0..6:
+          var line="input_group_colorref[" & $y & "] x=0..6:"
+          for pixel in colors[y]:line.add(" " & pixel.toHex(8))
+          echo line
       require borderPixels.len>0
       invalid=true;discard f.runtime.refresh()
       discard UpdateWindow(addon)
