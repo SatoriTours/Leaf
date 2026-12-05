@@ -1879,6 +1879,16 @@ proc popoverTurn(win: Win32Backend) =
       win.popoverRects[root] = (px.x, px.y, px.width, px.height)
       inc win.stats.popoverShows
     else:
+      # The panel stayed visible, but a refused turn can rebuild the body
+      # subtree: the new controls carry no recorded visibility and the old
+      # windows are gone. Re-assert the accepted body instead of trusting
+      # isVisible alone, which would leave a rebuilt close control invisible
+      # and unclickable while the panel around it looks open.
+      if content != nil and (content.appliedVisible != some(true) or
+          IsWindowVisible(content.window) == 0):
+        win.layoutPopoverContent(content, px.widthDip, px.heightDip,
+          int(win.calls.dpi(host.triggerWindow)))
+        host.clearNeedsLayout()
       let before = win.popoverRects.getOrDefault(root)
       if (px.x, px.y, px.width, px.height) != before:
         host.place(px.x, px.y, px.width, px.height)

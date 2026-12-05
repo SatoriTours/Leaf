@@ -695,7 +695,17 @@ suite "native owned non-modal popover panel":
     check GetParent(f.windowOf("pp-body")) == panel
     check f.win.popoverStateForTest(pp).triggerWindow == f.windowOf("pp-trigger")
     let requests = state.requests
-    discard SendMessageW(f.windowOf("close"),BM_CLICK,0,0)
+    # A real click needs a real, visible, enabled close control inside the body
+    # window: the recovery must not leave it disabled, hidden or re-parented.
+    let closeBtn = f.windowOf("close")
+    require closeBtn != nil and IsWindow(closeBtn) != 0
+    let bodyWindow = f.windowOf("pp-body")
+    require bodyWindow != nil and IsWindow(bodyWindow) != 0
+    check IsWindowVisible(bodyWindow) != 0 # the panel body must really be shown
+    check IsWindowVisible(closeBtn) != 0
+    check IsWindowEnabled(closeBtn) != 0
+    check GetParent(closeBtn) == bodyWindow
+    discard SendMessageW(closeBtn,BM_CLICK,0,0)
     settle(f)
     check state.requests == requests+1 and not state.open and IsWindowVisible(panel) == 0
     let selects = state.selectRequests
