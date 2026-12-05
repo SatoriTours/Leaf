@@ -1475,16 +1475,31 @@ proc queuePopoverEvent(win: Win32Backend, root: NodeHandle, event: Event): uint6
 proc requestPopoverState(win: Win32Backend, root: NodeHandle, want: bool,
                           source = "unspecified"): uint64 {.discardable.} =
   let entity = win.entityOf(root)
-  if entity.handle == NoHandle or entity.popover.isNone: return
+  if entity.handle == NoHandle or entity.popover.isNone:
+    when defined(leafProtocolProbes):
+      echo "POPREQSKIP root=", uint64(root), " want=", want, " reason=no-entity"
+    return
   let props = entity.popover.get
   if want:
     let trigger = win.popoverTriggerControl(root)
-    if trigger == nil or trigger.window == nil: return
+    if trigger == nil or trigger.window == nil:
+      when defined(leafProtocolProbes):
+        echo "POPREQSKIP root=", uint64(root), " want=", want, " reason=no-trigger"
+      return
     if IsWindowEnabled(trigger.window) == 0 or IsWindowVisible(trigger.window) == 0:
+      when defined(leafProtocolProbes):
+        echo "POPREQSKIP root=", uint64(root), " want=", want, " reason=trigger-unusable"
       return
     let content = win.popoverContentControl(root)
-    if content == nil: return
-  if props.open == want: return
+    if content == nil:
+      when defined(leafProtocolProbes):
+        echo "POPREQSKIP root=", uint64(root), " want=", want, " reason=no-content"
+      return
+  if props.open == want:
+    when defined(leafProtocolProbes):
+      echo "POPREQSKIP root=", uint64(root), " want=", want,
+        " reason=already-want source=", source
+    return
   when defined(leafProtocolProbes):
     echo "POPREQ root=", uint64(root), " want=", want, " source=", source
   win.queuePopoverEvent(root, Event(kind: openChange, open: want))
@@ -3215,19 +3230,22 @@ proc command(win: Win32Backend, receiver: HWND, wp: WPARAM, lp: LPARAM): bool =
         echo "CMDREJECT reason=parent handle=", uint64(cast[uint](window)),
           " receiver=", uint64(cast[uint](receiver)),
           " recorded=", uint64(cast[uint](control.parentWindow)),
-          " actual=", uint64(cast[uint](GetParent(window)))
+          " actual=", uint64(cast[uint](GetParent(window))),
+          " code=", uint64(code), " role=", standardRoleOf(control)
       return false
     if UINT(wp and 0xffff) != UINT(control.commandId) or
         GetDlgCtrlID(window) != int32(control.commandId):
       when defined(leafProtocolProbes):
         echo "CMDREJECT reason=id handle=", uint64(cast[uint](window)),
           " word=", uint64(wp and 0xffff), " recorded=", uint64(control.commandId),
-          " actual=", int64(GetDlgCtrlID(window))
+          " actual=", int64(GetDlgCtrlID(window)),
+          " code=", uint64(code), " role=", standardRoleOf(control)
       return false
     if controlsByCookie.getOrDefault(control.cookie) != control:
       when defined(leafProtocolProbes):
         echo "CMDREJECT reason=cookie handle=", uint64(cast[uint](window)),
-          " cookie=", uint64(control.cookie)
+          " cookie=", uint64(control.cookie), " code=", uint64(code),
+          " role=", standardRoleOf(control)
       return false
     case control.entity.kind
     of NodeKind.button:
@@ -3264,7 +3282,8 @@ proc command(win: Win32Backend, receiver: HWND, wp: WPARAM, lp: LPARAM): bool =
           let root = win.popoverRootOf(control.entity.handle)
           when defined(leafProtocolProbes):
             echo "POPCLOSE handle=", uint64(cast[uint](control.window)),
-              " root=", uint64(root)
+              " receiver=", uint64(cast[uint](receiver)), " root=", uint64(root),
+              " code=", uint64(code)
           if root != NoHandle: win.requestPopoverState(root, false, "close-control")
           return true
         if role.isSome and role.get == UiRole.selectTrigger:
