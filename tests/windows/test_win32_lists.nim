@@ -382,6 +382,10 @@ suite "T2 real sub-control geometry and rebind semantics":
       setSelection(oldEdit, 1, 3)
       check selectionOf(oldEdit) == (1, 3)          # SET really landed
       let coldSelection = selectionOf(editIn(port, "L1"))  # fresh EDIT baseline
+      for i in 0..4:
+        let edit = editIn(port, "L" & $i)
+        require edit != nil
+        discard EnableWindow(edit,0)
       # Hand-off 1 creates idle long-value slots (the old frame leaves).
       scrollTo(port, SB_PAGEDOWN)
       f.settle()
@@ -399,6 +403,7 @@ suite "T2 real sub-control geometry and rebind semantics":
           if GetParent(child) != rowWindow: continue
           if nativeClass(child).toLowerAscii == "edit":
             inc emptyEdits
+            check IsWindowEnabled(child) != 0        # new binding restores the declared default
             check nativeText(child) == ""            # new binding, not old text
             let cue = cueOf(child)
             check cue.ok                              # getter must succeed

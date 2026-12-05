@@ -2,15 +2,37 @@
 
 **2026-10-31 当前入口：** Windows 默认使用 Win32，省略 backend 即可；`leaf pack --target windows` 生成无渲染桥接 DLL 的 ZIP，SDK 使用原生 schema 2。当前测试与发布状态见[进度](progress.md)，使用方法见[原生表单](../examples/native_forms/README.md)和[打包](packaging.md)。下文带日期的验收数字均保留其历史输入范围。
 
-当前代码／CI 状态统一见[开发进度总览](progress.md#当前总览2026-11-15)：`8b683ca` 的官方 Windows runner 已实际编译／运行成功，不再是仅 18 套代码生成检查的阶段。runner 动态收集 `tests/windows/test_*.nim`，不代表全部 `probe_*.nim` 或现场矩阵通过。身份、日志和未关闭门见[Windows 验收](windows-acceptance.md)。下文日期化数字仅保留对应历史输入，不批准完整平台或资源／现场门。
+当前代码／CI 状态统一见[开发进度总览](progress.md#当前总览2026-11-16)：`8b683ca` 的官方 Windows runner 已实际编译／运行成功，不再是仅 18 套代码生成检查的阶段。runner 动态收集 `tests/windows/test_*.nim`，不代表全部 `probe_*.nim` 或现场矩阵通过。身份、日志和未关闭门见[Windows 验收](windows-acceptance.md)。下文日期化数字仅保留对应历史输入，不批准完整平台或资源／现场门。
 
 2026-10-18 后续[真实窗口补验](windows-window-validation.md)：GPUI ABI1/2 本批任务流程、native_forms 键盘与基础 UIA 通过，期间发现原生模型标签缺字、resize才恢复的视觉失败；现已补局部客户区失效与屏幕回归，八套97/0开发自测及独立复验通过，重建应用的原键盘路径自然态完整。原失败保留。真实 IME、物理混合双屏和完整辅助技术 H 门仍未关闭；下方历史 NotRun 表述保留其日期范围。
+
+**Win32 内部 FFI 的编译门：** 修改句柄或回调声明时，用真实 STRICT SDK 编译并链接 `tests/windows/test_win32_strict_abi.nim`。它把 HWND 表和 raw pointer 表放在同一程序中，并用 SDK 原型检查枚举回调、HDC 和监视器调用；仅比较 `sizeof` 或生成 C 不足以发现表槽指针类型错误。随后构建正式计数器、控件套件与 Gallery；核实产物导入及内嵌 manifest，不以交叉链接替代 Windows 官方工具链和实窗运行。
 
 ## 当前范围
 
 A2 提供 Windows x64 原生表单后端：column、row、text、button、input、checkbox、toggle、progress、tag、separator、spinner。toggle 使用系统 checkbox 语义。默认后端已为原生；项目可省略 backend，显式 `"backend": "native"` 仍有效，其他后端被拒绝。
 
 原生后端支持有限 DIP 线性布局、系统字体测量、稳定控件身份、输入事件排队、受控值结算和递增 `resetToken`。普通同值响应保留编辑选区；组合输入期间延后冲突模型；显式 reset 在接受模型后的安全 turn 取消组合并设置最终值。平台句柄不进入 DSL、JSON 或业务事件。
+
+Win32 的 row／column 布局使用现有样式 `min_width`、`min_height`、`max_width`、`max_height` 约束节点外框（含 padding，单位 DIP），不限制用户能把顶层窗口缩到多小。最小值大于最大值时取最小值；父容器空间不足时仍遵守最小值，由原有裁剪处理溢出。增长到上限的节点把剩余空间留给仍可增长的兄弟；拉伸也不能突破上限。测量先约束宽度再算换行高度，最后才按窗口 DPI 换算像素。只修改或移除约束无需重建控件。真实窗口回归在 `tests/windows/test_win32_controls.nim`，须在 Windows 运行；本条不扩展其他后端的能力声明。
+
+Win32 的线性布局仅在子项显式指定正数 `flex_shrink` 时收缩。主轴空间不足时，按“收缩因子 × 基准尺寸”分摊不足；遇到最小值（未指定时为 0）便停止收缩，由其余可收缩项继续分摊。固定 gap 不参与收缩，全都达到下限后仍然裁剪溢出。存在正余量时，`justify: around` 让首尾各留半个额外间隔，`justify: evenly` 让首尾和子项之间各留相等的额外间隔；两者都保留原 gap。专用 split 分配和虚拟列表固定行槽仍由各自的布局规则决定。
+
+普通 Win32 页面可在无装饰、无标题的 `row`／`column` 上指定 `overflow: visible`。它不改变布局尺寸或原生父子关系，只让子控件越过这个容器的内容边界；最近的 hidden 祖先和顶层客户区仍会裁剪。原生窗口区域取自身及可见子片段的并集，空隙不会挡住下层按钮；重排仍按同父控件原有的原生 Z 顺序。稳定 key 的切换不会重建 EDIT；若切换把正在编辑的控件完全裁掉，用空区域保留焦点与选区，而非让被裁掉的像素响应鼠标。
+
+此能力限普通页面分支。带装饰或非默认 variant 的 visible 容器、标准 UI 角色、导航、Canvas、虚拟行、ScrollArea、overlay／popup 等专用域与 visible 分支相交时明确拒绝；互不相交的兄弟分支不受影响。默认仍是 hidden。实窗验收入口为 `tests/windows/test_win32_controls.nim` 的 `plain Win32 visible overflow` 套件（实际窗口区域、命中、焦点和失败恢复），目标 C 代码生成不能替代该验收。
+
+普通页面上无标题、默认 variant 的 `row`／`column` 也可指定 `overflow: scroll`。容器先按有限视口和现有 padding、gap、min/max、grow/shrink 等规则布局；哪个轴还有溢出，就显示哪个轴的系统滚动条。计算包含当前 DPI 的滚动条占位，一条出现可能带出另一条。嵌套滚动容器的内部内容不扩大外层范围；同 key 更新保留并按新范围夹紧偏移，退出 scroll 后清零。原生滚动条支持逐行、翻页和拖动；滚轮优先纵向，仅横向溢出时可用普通滚轮，Shift+滚轮或水平滚轮可横移。多行 EDIT 仍处理自身滚轮。普通容器原有的不透明背景和 compatible 装饰过滤规则仍适用；非容器、标准 UI 角色、列表／行、导航、Canvas、overlay／popup 等专用域不借此获得通用滚动能力，独立兄弟分支不受限。标准 ScrollArea 保持原有纵向协议。实窗夹具见同一文件的 `ordinary Win32 container scrolling` 套件；交叉链接不代表实窗操作已通过。
+
+Win32 普通 `text`、原生 `input`（单行或多行 EDIT）和 `button` 可分别设置 `font_size`（1–256 DIP，可带小数）和 `weight`（normal／medium／semibold／bold，对应 GDI 400／500／600／700）。未指定的字段沿用该主题角色的原值，字体家族不变；具体字形仍由 Windows 的字体映射器选择。字号按当前 DPI 四舍五入为像素字符高度，不用 LOGFONT 的零高度冒充指定值。超出样式范围时 strict 拒绝，compatible 报告并仅移除不支持的字段；若环境换算后不在 1–16384 像素内，原生操作明确失败。多行 EDIT 在工作台主题下继承阅读字体，移除样式后恢复原角色字体。其 auto 高度按一行字体度量，而非文档行数；固定与填充高度仍由布局决定。容器、标准 UI 角色（含 RichEdit）、专用阅读文本及其他种类不在此范围；不新增颜色、字体家族或其他平台的能力声明。
+
+实窗验证：带 v6／PerMonitorV2 manifest 运行 Windows runner。控件套件检查实际 HFONT、GDI 换行、按钮理想尺寸、编辑状态、失败恢复及资源释放；它还挂载未修改的 `examples/counter.nim`，检查 28 DIP 粗体标题、64 DIP 数字和点击更新。独立实际入口可用 `examples/project` 的既有项目配置构建并运行，核对 “Leaf Project” 26 DIP 标题与默认大小的计数、Add 交互，在不同 DPI 的显示器间移动后再核对。对照真实客户区显示和窗口所选字体；同一 DPI 上发送失效消息并不等于跨显示器验收。
+
+普通 Win32 `text`（STATIC）与原生 `input`（单行或多行 EDIT）可分别设置不透明 `color` 和 `background`。支持 `#RGB`、`#RRGGBB` 和 alpha 为 `FF` 的 `#RRGGBBAA`。未给的字段仍由当前系统／控件主题决定；高对比模式和原生禁用态优先，选区、插入光标和输入法仍由 EDIT 绘制。占位提示保留原主题提示色。可编辑 EDIT 使用父窗口的 `WM_CTLCOLOREDIT`，原生只读 EDIT 使用 `WM_CTLCOLORSTATIC`；这不新增只读属性。修改／移除颜色只重绘该 HWND。系统画刷或按绘图 DC 设色的 stock brush 都是借用的，不创建按颜色缓存的画刷。
+
+按钮、容器、标准 UI 角色（含结构化只读输入与 RichEdit）、专用阅读文本和其他种类不在此切片内。每个字段独立校验：半透明色、边框、全局 opacity 等未声明装饰在 strict 下拒绝，在 compatible 下报告并过滤，不丢弃有效的另一个字段。其他后端能力不变。
+
+独立实窗入口：原 `examples/counter.nim` 的 Count 应为 `#93C5FD`、说明文字应为 `#9CA3AF`，点击“增加 +1”后颜色保持；在 Windows x64 的 v6／PerMonitorV2 runner 中，`test_win32_controls` 检查实际计数器颜色与数字笔画像素，`test_win32_theme` 对照同父未着色控件、EDIT 客户区像素、换肤、选区、只读／禁用、失败回滚和资源。还需在获准桌面检查实际视觉、IME 和高对比切换；目标 C 生成与 headless 快照不是这些结果。
 
 颜色、字体等装饰受 capability 策略约束；required 能力不足在挂载前拒绝，compatible 可报告装饰降级。最早 A2 批次不含列表、导航或打包；后续已加入 Win32 列表、导航及本轮 Windows ZIP。Canvas 绘图、交互、tween／transition 已实现，示例见 `examples/simple_canvas.nim`、`examples/canvas_interaction.nim`、`examples/canvas_animation.nim` 与 `examples/canvas_transition.nim`；限定于 Windows VM／96 DPI／software 的验收不外推到硬件或高 DPI。Android 保留独立原生入口。各自历史测试不代表完整 T2、资源预算、视觉或全平台验收通过。
 

@@ -8,7 +8,8 @@
 | --- | --- |
 | 共享 Runtime、CLI、headless 与数据库测试 | Nim 2.2.6+、C 编译器 |
 | Windows 原生窗口与打包 | Windows x64、Nim、MinGW（含 windres） |
-| Android 现有构建路径 | 现成 SDK/NDK/JDK/离线 Gradle |
+| Linux x86_64 原生窗口与打包 | Nim、GCC、pkg-config、GTK 4.14 或更高的 GTK 4 开发文件；运行端见[打包要求](packaging.md) |
+| Android 原生 Views 与 debug APK | Nim 和[现成 SDK/NDK/JDK/离线 Gradle](nim-api.md#android-入口)；构建不需设备，安装/运行另需获准使用的 adb 设备 |
 
 不需要 Rust、Cargo、Vulkan 或其他渲染工具包。不要为了源码构建安装已删除的桥接依赖。
 
@@ -22,7 +23,7 @@ Windows CI 和 SDK 使用 Nim 官方文档提供的 MinGW 发行包（见 `scrip
 nim c -d:release --out:target/nim/leaf src/leaf_cli.nim
 ```
 
-Windows 产物为 `leaf.exe`。把 `target/nim` 加入当前终端 PATH 后，在应用目录：
+在 Windows 请把上面命令的输出写为 `--out:target/nim/leaf.exe`。下文的 `leaf` 表示这个 CLI 的绝对路径或当前终端已配置的命令。要验证三端入口，先打开[同源书架](../examples/bookshelf/README.md)，按目标从示例目录执行对应命令。下面是 **Windows x64** 应用项目中的常用命令（点击示例要求组件 key 为 `add`）：
 
 ```sh
 leaf doctor --json
@@ -32,7 +33,21 @@ leaf --headless --click add
 leaf pack --target windows
 ```
 
-`NIM` 指定 Nim 编译器；`LEAF_LIBRARY` 指向包含 `leaf.nim` 的源码目录。安装 SDK 时默认使用随包编译器和源码。`--backend native` 可省略；其他后端被拒绝。Linux/macOS GUI 尚未实现，使用 headless 检查。原生 `--watch` 暂不支持，不承诺热替换。
+`NIM` 指定 Nim 编译器；`LEAF_LIBRARY` 指向包含 `leaf.nim` 的源码目录。安装 SDK 时默认使用随包编译器和源码。`--backend native` 可省略；其他后端被拒绝。Linux 原生 GUI 走 GTK；没有 GTK 时仍可用 `leaf --check` 或 `leaf --headless` 跑共享逻辑，不代表窗口通过。书架以外的三端应用入口见 [Notes 的 main.nim](../examples/native_notes/main.nim)，组件范围见[逐项台账](ui/component-gallery/README.md)；macOS 的最小 AppKit 范围和待验证项目见[原生验收](native-macos-validation.md)。
+
+## Windows 开发监听
+
+在 Windows x64 应用目录或其子目录运行 `leaf --watch`。CLI 首次编译并打开原生窗口；之后修改项目中的 Nim 源码、配置或 `assets/` 资源会触发重新编译。新进程的原生窗口可见且初始控件树已挂载后，才终止旧进程。**这是进程替换，不迁移内存状态**；已写入文件或数据库的数据不受替换影响。
+
+首次构建或启动失败时，CLI 输出原因并以非零状态退出。后续编译错误、候选进程提前退出或窗口就绪超时不会关闭旧窗口；修正源码即可再次尝试。关闭当前窗口可正常结束，终端按 Ctrl+C 会停止监听及其子进程。Linux、macOS、移动端、浏览器及 headless 模式均不支持这项原生窗口监听。
+
+可用 `leaf --watch --log-file watch.jsonl --dump-tree tree.json` 记录诊断；公共树快照只从已接管的窗口发布。输出文件不要放进 `assets/`。
+
+## Web 开发监听（离线）
+
+从项目目录或子目录运行 `leaf --watch --target web [--no-open]`。监听只跟踪当前项目的 `leaf.json` 和声明的构建输入；通常不跟踪 `target/`、`dist/` 等生成目录。连续保存会合并；编译期间被新修改取代的候选不会发布。每轮构建限时 60 秒，失败后继续等待下一次改动，即使第一轮就失败也是如此。
+
+每次成功仅在终端输出新的独立 `index.html` 路径，旁边有对应的 `app.js`。默认只为首次成功请求系统打开，后续请手动打开终端给出的新路径。旧页面不会自动刷新；Ctrl+C 退出监听并清理正在构建的候选，不关闭浏览器或删除已发布的页面。不启动 HTTP 服务或后台监听进程。
 
 ## 测试入口
 
@@ -44,6 +59,12 @@ nim c -r scripts/test.nim --model-only
 nim c -r scripts/test.nim --database-only
 # 真实 Windows host（只能在 Windows 执行）
 nim c -r --out:target/nim/test_win32 scripts/test_win32.nim
+# 在获准使用的空闲 Windows x64 交互桌面，使用匹配源码的 CLI、Nim/MinGW、64 位 Python 3
+# 与系统 Windows PowerShell/CIM。运行总预算 10 分钟，失败清理另限 20 秒。
+python tests/windows/watch_cli.py target/nim/leaf.exe
+# Linux：使用已构建的 CLI、Nim、Node 和带沙箱的 Chromium；不启动本地服务器或打开桌面
+python3 tests/js/test_web_run_watch.py target/nim/leaf /path/to/nim
+python3 tests/js/test_web_records.py target/nim/leaf /path/to/nim
 ```
 
 测试应保留实际命令、退出码、输入快照与原始日志。Windows runner 在非 Windows 返回 NotRun/退出 2，不能当通过。截图、物理输入、IME、混合 DPI 和辅助技术仍需实际环境核查。

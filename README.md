@@ -7,7 +7,7 @@
 
 [![CI](https://github.com/SatoriTours/Leaf/actions/workflows/ci.yml/badge.svg)](https://github.com/SatoriTours/Leaf/actions/workflows/ci.yml)
 
-Windows x64 优先的 beta · [书架源码](examples/bookshelf/main.nim) · [第一个应用](docs/getting-started.md) · [文档](docs/README.md)
+Windows x64 优先的 beta · [同源书架：三端运行](examples/bookshelf/README.md) · [第一个应用](docs/getting-started.md) · [文档](docs/README.md)
 
 </div>
 
@@ -58,14 +58,14 @@ cd examples/bookshelf
 
 ## 能力与平台边界
 
-Windows 优先的 beta：当前桌面 GUI 仅支持 Windows x64。Linux 和 macOS 会明确报不支持，没有备用 GUI；可用 headless 检查共享逻辑。Android 保留已有原生路径，未经设备矩阵验收。完整 beta 门尚未闭合，见[开发进度](docs/progress.md)。
+Windows x64 已发布开发 SDK beta，不是稳定版。Linux x86_64 有 GTK 4.14+ 原生窗口、本地开发 SDK 和可搬迁应用包，后两者未公开发布；Android 可从同一书架源码构建原生 Views 的 debug APK，文件校验不等于设备验收。三端的启动命令、运行条件及预期见[同源书架](examples/bookshelf/README.md)，各组件按[逐项三端台账](docs/ui/component-gallery/README.md)判断。macOS 的基础 AppKit 宿主支持普通容器、文本与按钮。Windows beta 的历史交付门见[开发进度](docs/progress.md)。
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
 | 学状态、布局和事件 | [第一个应用](docs/getting-started.md) → [声明式组件](docs/declarative-components.md) → [Nim API](docs/nim-api.md) |
 | 学 Windows 原生交互 | [原生表单](examples/native_forms/README.md) · [万行 SQLite 列表](examples/native_list/README.md) · [低层计数器](examples/counter.nim) |
 | 生成带数据库的应用 | [脚手架](docs/scaffolding.md) → [Model](docs/models.md) → [迁移](docs/migrations.md) |
-| 构建、打包与理解架构 | [源码开发](docs/development.md) · [Windows 应用打包](docs/packaging.md) · [架构](docs/architecture.md) |
+| 构建、打包与理解架构 | [源码开发](docs/development.md) · [桌面应用打包](docs/packaging.md) · [架构](docs/architecture.md) |
 
 ## 性能：10,000 个对象的 CPU 侧开销
 

@@ -6,6 +6,18 @@ import leaf/backends/win32/[api,calls,host,focus_ring]
 proc UpdateWindow(window: HWND): BOOL {.stdcall,dynlib:"user32.dll",importc,raises:[].}
 proc GetForegroundWindow(): HWND {.stdcall,dynlib:"user32.dll",importc,raises:[].}
 
+suite "premultiplied ring pixels":
+  test "coverage times strength premultiplies and stays transparent outside":
+    # Opaque white mask at full strength becomes the ring colour, opaque.
+    check premultipliedRingPixel(0xabcdef'u32, 255'u8, 255'u8) == 0xffabcdef'u32
+    # No coverage (outside the stroke) or no alpha writes a transparent pixel.
+    check premultipliedRingPixel(0xabcdef'u32, 0'u8, 255'u8) == 0'u32
+    check premultipliedRingPixel(0xffffff'u32, 255'u8, 0'u8) == 0'u32
+    # Half strength keeps the ring visible but scaled in alpha and channels.
+    let half = premultipliedRingPixel(0xffffff'u32, 255'u8, 128'u8)
+    check (half shr 24) == 128'u32
+    check (half and 0xff'u32) == 128'u32
+
 suite "external standard focus adornment":
   test "ring is owned, outside geometry, click-through and reuses one window":
     let h=createHost("Focus adornment",DipSize(width:400,height:240),theme=shadcnLight)

@@ -1,6 +1,16 @@
 # 开发进度与下一步
 
-## 当前总览（2026-11-15）
+## 当前总览（2026-11-16）
+
+**阶段：Windows 优先的 beta 收口；测试环境改用局域网 RDP 测试机。** 代码基线 `9ce1949bfde5c2a2121d15383847806f2300103d`（`fix(ci): replace retired macos-14 runners with macos-15`）。主控实查该 SHA 五个 Actions 均为 success（共享＋Windows `43731327606`、数据库三平台 `43731327621`、Model 三平台 `43731327633`、SDK `43731327672`、SDK 快验 `43733584286`），**macOS 的 `macos-14` 阻塞已被改用 `macos-15` 消除**；但安全检测判定、cold USER／GDI resource 预算、150% DPI／IME／读屏器等现场能力仍未关闭。**CI 绿灯不等于完整 beta 通过，也未发布稳定版。**
+
+- **环境切换（用户 2026-11-16 明确变更）**：后续 Windows 测试改用局域网 RDP 测试机（仅 LAN／保留 NLA／非管理员账户；连接信息与凭据位置保存在本地验收状态 `~/.local/state/agent-artifacts/leaf/2026-11-15-beta-closure/status.md`，不写入受版本控制的文档）。本轮按变更停止旧 Docker VM（本人启动，stop 后 `Exited (143)`，无其他使用者；磁盘与历史证据保留）。端口已验证（TCP 可连、RDP 有应答），**尚未实际登录**：会话身份、DPI、截图与真实键鼠能力均未验证，GUI 验收当前阻塞。详见[Windows 环境](windows-environment.md#当前测试环境2026-11-16-起局域网-rdp-测试机)。
+- **README 改版（本轮唯一文档外交付，未提交）**：定位为**产品展示页**，验证记录、哈希与口径细节留在本页与本地 status，不在首页堆免责声明。首屏用真实窗口的原始像素裁切图（新增 `docs/screenshots/leaf-notes-{light,dark}-crop.png`，996×692，取自原图 1186×692，未缩放／未插值；网页呈现未做视觉验收，说明在 `docs/screenshots/README.md`）。代码示例为 `examples/counter.nim` 的 render 节选（保留 `text $n` 与 `disabled` 联动，省略样式行与标题文本）；该选行经脚本与源码逐行比对一致，**本机无 Nim 编译器，未在本机编译**，该文件在 CI `runtime` job 中以 `nim c -d:leafHeadlessOnly -r examples/counter.nim --headless --click add` 编译运行。性能只保留 2026-10-29 正式测量的 10k 三维度 p95 与一句口径；平台边界只写 Windows 优先 beta、Linux／macOS 未实现、Android 未做设备验收、完整门未闭合。
+- **GUI 预算**：本轮未消费"前置一次 + save 一次 + reopen 一次"（环境不具备登录与图像能力即停）。历史 Notes 应用启动计数保持 **32 次**、catalog **3 次**，不清零；未新增 catalog／资源活体目标。
+
+<a id="当前总览2026-11-15"></a>
+
+## 2026-11-15 总览快照
 
 **阶段：Windows 优先的 beta 收口。代码已到 `5ce24ea`，标准 UI 的 M2 首片（Dialog／Select／Popover／ScrollArea／RadioGroup）与组件目录、Notes 演示均已有实现和局部验收；完整 beta 交付门仍未满足：Model／数据库两条工作流的 `macos-14` job 未获 runner、0 step 即取消（原因未确定），安全检测判定未回，资源预算未定位，现场能力缺口仍在。未发布稳定版，也不宣称完整验收通过。**
 
@@ -331,7 +341,7 @@ Canvas 既有真实入口证据主要限定于 **Windows VM、非提权 Session 
 
 > 本节旧标题为 `## 当前总览（2026-10-31）`，降级后由上方显式 HTML 锚点保留旧外部链接 `progress.md#当前总览2026-10-31`。
 
-> 以下为 2026-10-31 当时的"当前总览"原文，仅作历史保留；当前状态见本页[当前总览](#当前总览2026-11-15)。
+> 以下为 2026-10-31 当时的"当前总览"原文，仅作历史保留；当前状态见本页[当前总览](#当前总览2026-11-16)。
 
 **阶段：Windows 优先的 beta；应用开发与打包链路已有实测证据，但最新本地候选出现未澄清的 Defender 检测，交付门阻塞。稳定版、完整平台验收和高负载性能目标尚未完成。**
 本节是当前状态入口；下方日期化记录保留各批次的输入与失败，其中“未提交／待 CI”等措辞仅指当时快照。

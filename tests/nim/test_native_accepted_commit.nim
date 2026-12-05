@@ -2,7 +2,7 @@
 ## maps are prepared before apply; accept only moves prepared values. Backend
 ## session queries delegate to that accepted map instead of keeping a second
 ## MaxNodes-sized table pair.
-import std/[unittest, tables, options]
+import std/[unittest, tables, options, strutils]
 import leaf/[core, widgets, components, backend, backend_session, host_protocol,
   host_reconcile, host_session, native_host_adapter, managed_runtime]
 import leaf/backends/headless
@@ -421,3 +421,176 @@ suite "accepted diagnostics read view":
     expect UiError: discard rt.flush()
     check session.capabilityIssues().len == 0
     session.dispose()
+
+suite "typed installation unwinds its own leases":
+  test "pre-body and post-apply scope defects release the same consumer and backend":
+    var fault = ""
+    var applied, disposed, entries: int
+    let scope: ExecutionScope = proc(body: proc() {.closure.}) =
+      inc entries
+      if fault == "before": raise newException(AssertionDefect, "before")
+      body()
+      if fault == "after": raise newException(AssertionDefect, "after")
+    let rt = newRuntime(componentApplication(component(Counter, 0), "install", executionScope = scope))
+    defer: rt.closeRuntime()
+    let sink = HostConsumer(sessionId: 43)
+    sink.prepare = proc(b: HostBatch) = discard
+    sink.apply = proc() = inc applied
+    sink.accept = proc(revision: uint64) {.raises: [].} = discard
+    sink.discardPrepared = proc() {.raises: [].} = discard
+    let backend = Backend(capabilities: fullCapabilities())
+    backend.prepare = proc(batch: UpdateBatch) = discard
+    backend.apply = proc(batch: UpdateBatch) = inc applied
+    backend.discardPrepared = proc() = discard
+    backend.restore = proc(entities: Table[NodeHandle, MountedEntity]) = discard
+    backend.dispose = proc() = inc disposed
+    for where in ["before", "after"]:
+      fault = where
+      let previous = applied
+      let consumerEntries = entries
+      expect AssertionDefect: discard attachHostSession(rt, sink)
+      check applied == previous + ord(where == "after") and entries == consumerEntries + 1
+      fault = ""
+      # The same consumer rejects a second owner until its exact lease is gone.
+      let host = attachHostSession(rt, sink)
+      host.close()
+      let orig = disposed
+      var reserved: BackendSession
+      fault = where
+      let before = applied
+      let backendEntries = entries
+      expect AssertionDefect:
+        discard attachBackendObserved(rt, backend, makeHost(), strict,
+          proc(s: BackendSession) {.raises: [].} = reserved = s)
+      fault = ""
+      check applied == before + ord(where == "after") and entries == backendEntries + 1
+      check reserved != nil and not reserved.ownsBackend(backend) and disposed == orig + 1
+      check reserved.faulted == (where == "after") and not rt.eventsFrozen
+      let fresh = attachBackend(rt, backend, makeHost(), strict)
+      check fresh.ownsBackend(backend) and not reserved.ownsBackend(backend)
+      let token = rt.committerOwner
+      reserved.dispose()
+      check fresh.ownsBackend(backend) and rt.committerOwner == token
+      check rt.dispatch("counter", Event(kind: click))
+      fresh.dispose()
+      check not fresh.ownsBackend(backend) and disposed == orig + 2
+
+  test "a stateful direct consumer retires only its unpublished stage before reuse":
+    var armed: ref Exception
+    var beforeBody, staged: bool
+    var scopes, depth, discards, faults, wrongPhase, accepts: int
+    var accepted: uint64
+    let scope: ExecutionScope = proc(body: proc() {.closure.}) =
+      inc scopes
+      inc depth
+      defer: dec depth
+      if beforeBody and armed != nil: raise move(armed)
+      body()
+      if armed != nil: raise move(armed)
+    let rt = newRuntime(componentApplication(component(Counter, 0), "pending", executionScope = scope))
+    defer: rt.closeRuntime()
+    let sink = HostConsumer(sessionId: 44)
+    sink.prepare = proc(batch: HostBatch) =
+      if staged: fail("previous stage still pending")
+      staged = true
+    sink.apply = proc() = discard
+    sink.accept = proc(revision: uint64) {.raises: [].} =
+      inc accepts
+      accepted = revision
+      staged = false
+    sink.discardPrepared = proc() {.raises: [].} =
+      if depth == 0 or not staged: inc wrongPhase
+      inc discards
+      staged = false
+    sink.faultPrepared = proc() {.raises: [].} =
+      if depth != 0 or not staged: inc wrongPhase
+      inc faults
+      staged = false
+
+    var stale: HostSession
+    for where in ["before", "catchable", "after"]:
+      beforeBody = where == "before"
+      armed = if where == "catchable": (ref Exception)(newException(ValueError, where))
+              else: (ref Exception)(newException(AssertionDefect, where))
+      let primary = armed
+      let revision = rt.acceptedRevision
+      let previousScopes = scopes
+      let previousDiscards = discards
+      let previousFaults = faults
+      let previousAccepts = accepts
+      var observed: ref Exception
+      try: discard attachHostSession(rt, sink)
+      except Exception as e: observed = e
+      check observed == primary and primary.msg == where
+      check not staged and wrongPhase == 0
+      check scopes - previousScopes == 1 + ord(where == "catchable")
+      check discards - previousDiscards == ord(where == "catchable")
+      check faults - previousFaults == ord(where == "after")
+      check accepts == previousAccepts and rt.acceptedRevision == revision and rt.committerOwner == 0
+      let fresh = attachHostSession(rt, sink)
+      let token = rt.committerOwner
+      if stale != nil:
+        stale.retire()
+        stale.close()
+      check token != 0 and rt.committerOwner == token
+      require rt.dispatch("counter", Event(kind: click))
+      check accepts == previousAccepts + 2 and accepted == revision + 1
+      check not staged and wrongPhase == 0
+      fresh.close()
+      stale = fresh
+
+  test "refusing a scoped installation rollback still freezes typed event delivery":
+    var rejectExit, rejectAbort: bool
+    let scope: ExecutionScope = proc(body: proc() {.closure.}) =
+      if rejectAbort:
+        rejectAbort = false
+        fail("refused abort entry")
+      body()
+      if rejectExit:
+        rejectExit = false
+        rejectAbort = true
+        fail("refused install exit")
+    let rt = newRuntime(componentApplication(component(Counter, 0), "abort", executionScope = scope))
+    defer: rt.closeRuntime()
+    let recorder = AcceptRecorder()
+    var backend: Backend
+    deltaBackend(backend, recorder)
+    var reserved: BackendSession
+    rejectExit = true
+    expect UiError:
+      discard attachBackendObserved(rt, backend, makeHost(), strict,
+        proc(s: BackendSession) {.raises: [].} = reserved = s)
+    check reserved.faulted and rt.eventsFrozen and rt.committerOwner == 0
+    check not reserved.ownsBackend(backend)
+
+  test "absent or defective metadata notification does not imply external cleanup":
+    var failInstall = false
+    let primary = newException(AssertionDefect, "install exit")
+    let scope: ExecutionScope = proc(body: proc() {.closure.}) =
+      body()
+      if failInstall: raise primary
+    let rt = newRuntime(componentApplication(component(Counter, 0), "notify", executionScope = scope))
+    defer: rt.closeRuntime()
+    let sink = HostConsumer(sessionId: 45)
+    var staged = false
+    sink.prepare = proc(batch: HostBatch) =
+      if staged: fail("previous stage still pending")
+      staged = true
+    sink.apply = proc() = discard
+    sink.accept = proc(r: uint64) {.raises: [].} = staged = false
+    sink.discardPrepared = proc() {.raises: [].} = staged = false
+    for defective in [false, true]:
+      if defective:
+        sink.faultPrepared = proc() {.raises: [].} =
+          raise newException(AssertionDefect, "metadata refusal")
+      failInstall = true
+      var observed: ref Exception
+      try: discard attachHostSession(rt, sink)
+      except Exception as e: observed = e
+      failInstall = false
+      check observed == primary and staged and rt.committerOwner == 0
+      if defective: check "metadata refusal" in primary.msg
+      else: check primary.msg == "install exit"
+      staged = false # Only the owner can repair external state in these cases.
+      let repaired = attachHostSession(rt, sink)
+      repaired.close()

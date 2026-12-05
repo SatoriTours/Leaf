@@ -1,5 +1,6 @@
 import std/[unittest, options]
 import leaf/[core, widgets, styles, host_protocol]
+import leaf/ui/[avatar, icons]
 
 suite "Typed host properties":
   test "host_props_preserve_absence_unicode_and_list_metadata":
@@ -30,6 +31,47 @@ suite "Typed host properties":
     expect UiError: discard normalizeHostProps(legacy, nativeStrict)
     expect UiError:
       discard normalizeHostProps(text("x",styles=style({"opacity":"nan"})),hostCompatible)
+  test "compatible text ignores legacy button decoration; strict still rejects":
+    for glyph in ["plus", "legacy-unknown-glyph"]:
+      let plain = ui(NodeKind.text, text="legacy", attributes=style({"button_icon":glyph}))
+      let props = normalizeHostProps(plain, hostCompatible)
+      check props.text == "legacy"
+      check props.normalized.control.buttonIcon == ButtonIcon.none
+      expect UiError: discard normalizeHostProps(plain, nativeStrict)
+
+  test "gallery displays and legacy buttons keep typed glyphs in both policies":
+    let examples = [
+      (avatar(""), UiRole.galleryAvatar, ButtonIcon.person),
+      (icon(ButtonIcon.plus,"新建"), UiRole.galleryIcon, ButtonIcon.plus),
+      (ui(NodeKind.text,text="星形",attributes=style(
+        {"button_icon":"star", "ui_role":"gallery_icon"})), UiRole.galleryIcon, ButtonIcon.star)]
+    let action = button("旧按钮",icon=ButtonIcon.notebook,leading=true)
+    for policy in [hostCompatible, nativeStrict]:
+      for (node, role, glyph) in examples:
+        let props = normalizeHostProps(node,policy).normalized
+        check props.standardUi.get.role == role
+        check props.control.buttonIcon == glyph
+      let legacy = normalizeHostProps(action,policy).normalized
+      check legacy.control.buttonIcon == ButtonIcon.notebook
+      check legacy.control.buttonLeading
+
+  test "required role, glyph and checkbox validation cannot be erased by compatibility":
+    for policy in [hostCompatible, nativeStrict]:
+      for attrs in [
+          style({"ui_role":"galleryIconTypo","button_icon":"plus"}),
+          style({"ui_role":"galleryIcon","button_icon":"not-a-glyph"}),
+          style({"ui_role":"galleryAvatar","button_icon":"not-a-glyph"}),
+          style({"ui_role":"galleryIcon"}),
+          style({"check_state":"mixed"})]:
+        expect UiError:
+          discard normalizeHostProps(ui(NodeKind.text,text="测试",attributes=attrs),policy)
+      expect UiError:
+        discard normalizeHostProps(ui(NodeKind.button,text="测试",
+          attributes=style({"ui_role":"galleryIcon","button_icon":"plus"})),policy)
+      expect UiError:
+        discard normalizeHostProps(ui(NodeKind.checkbox,text="测试",
+          attributes=style({"ui_role":"checkbox","check_state":"not-a-state"})),policy)
+
   test "event flags are typed and do not transport callbacks":
     let n = input("a", onChange=proc(e:Event)=discard, onSubmit=proc(e:Event)=discard)
     let props = normalizeHostProps(n,hostCompatible)

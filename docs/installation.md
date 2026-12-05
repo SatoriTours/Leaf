@@ -2,7 +2,7 @@
 
 [文档首页](README.md) · [源码开发](development.md)
 
-**本轮先支持 Windows x64。** 原生 SDK 包含 CLI、Leaf 源码、Nim 2.2.6 编译器和标准库；Windows 安装器下载并校验 MinGW。不包含渲染桥接库，也不需要 Rust。
+**本页区分已发布的 Windows x64 SDK 和本地验证的 Linux x86_64 开发快照。** 原生 SDK 包含 CLI、Leaf 源码、Nim 2.2.6 编译器和标准库；Windows 安装器下载并校验 MinGW。不包含渲染桥接库，也不需要 Rust。
 
 > **已核实的 Windows 原生 beta：** `beta.df53b244383b`，对应提交 `df53b244383bc79abd3d8a035d4ac29636602444`。[SDK 发布工作流](https://github.com/SatoriTours/Leaf/actions/runs/44879999177)已成功；2026-11-21 又按本页命令在非提权 Windows 11 x64、96 DPI 测试机上做了现场复核：全新 `-Prefix`／`-BinDir`、`-NoPath`、进程 PATH 不含任何既有 Nim/MinGW/Leaf，生成的 `leaf.cmd` 可 `--version`，`doctor` 报出的 Nim 2.2.6、MinGW gcc 与 `src` 全部位于本次安装目录，并用它构建、启动书架与 Notes 两个示例；Notes 主窗另做了产物绑定：同一 EXE 哈希、启动后新 PID 与主窗 HWND 的归属 PID 一致，且该 HWND 在截图时就是前景窗口。安装器要求 `schema: 2`、`backend: native`，拒绝旧 SDK；完整平台、资源与现场矩阵仍未完成。
 >
@@ -42,6 +42,34 @@ cd my-app
 
 依赖：Windows x64、PowerShell 5.1+、可写的用户目录，以及到 `raw.githubusercontent.com`、GitHub Release 下载地址和 `nim-lang.org` 的 HTTPS。SDK 自带 Nim 2.2.6 与标准库，安装器另行下载并校验 MinGW-w64 与独立的 `7zr.exe`；公开安装不要求预装 Nim、MinGW、7-Zip 或 Rust。`-NoPath` 不改用户 PATH，入口是 `-BinDir`（默认 `<Prefix>\bin`）下的 `leaf.cmd`，它直接调用本次安装的 `versions\<channel>-<id>\bin\leaf.exe`。
 
+## 离线安装 Linux x86_64 开发 SDK（本地快照）
+
+使用本地生成、来源可信的 `leaf-sdk-linux-x86_64.tar.gz`、同名 `.sha256` 和与之匹配的 `install.sh`。这是**开发 SDK**：包含 Leaf CLI、Leaf 库、Nim 2.2.6 及标准库。最终用户只运行应用时请看[应用打包](packaging.md)，不必安装 SDK。不要用 GitHub 上历史的 Linux beta 包代替本次快照。
+
+以下示例把文件放在私有临时目录，执行真实安装器但不改系统 PATH。假定当前目录包含上述三个文件：
+
+```sh
+base=$(mktemp -d)
+mirror="$base/mirror"
+mkdir -p "$mirror/releases/download/beta"
+cp leaf-sdk-linux-x86_64.tar.gz leaf-sdk-linux-x86_64.tar.gz.sha256 "$mirror/releases/download/beta/"
+sh ./install.sh --channel beta --download-base "file://$mirror" \
+  --prefix "$base/SDK with spaces" --bin-dir "$base/commands" --no-path
+"$base/commands/leaf" --version
+"$base/commands/leaf" doctor --target linux --json
+```
+
+`file://` 使用绝对路径；若镜像路径含空格，写为 `%20`。Linux 安装器依赖 curl、tar、GNU timeout 和 sha256sum（或 shasum）。先校验 sidecar 和 SDK 元数据，再检查暂存 CLI 与随包 Nim 的执行权限，用限时模式调用 CLI 及随包 Nim 的版本命令。编译器必须报告与 SDK 一致的 Nim 2.2.6 / Linux amd64；这些检查失败时不切换已有入口。它们验证内容一致性和本机可运行性，不验证发布者身份，也不将不可信的镜像变为可信来源。这里的 `--channel beta` 仅选择本地镜像目录及已有安装协议，`local.<输入清单散列前缀>` 表示未发布快照，`sdk.json.commit` 只是基线提交，实际输入还须对照冻结清单。
+
+Linux 原生 GUI 构建和 `leaf doctor --target linux` 共用版本门：需要系统 C 编译器、pkg-config，以及 **GTK 4.14 或更高的 GTK 4 开发文件**（可运行 `pkg-config --exists 'gtk4 >= 4.14'` 检查）。这是 Ubuntu 24.04 x86_64 参考环境的支持下限，不要求精确的 4.14.5；旧的 4.x 即使有 gtk4.pc 也不满足要求。`leaf --headless` 和 `leaf --check` 不需要 GTK。使用 SQLite 的应用需要系统 SQLite。运行窗体需要兼容的 glibc、GTK 4.14 或更高的 GTK 4 运行库和图形会话。检查 `doctor` 的 `host_available`、`host_error`，并确认 `nim` 和 `library` 在刚安装的 SDK 目录中；不必预装 Nim 或设置 `NIM`、`LEAF_LIBRARY`。进入具有 `leaf.json` 的书架项目，运行：
+
+```sh
+"$base/commands/leaf" build --target linux
+"$base/commands/leaf" run --target linux
+```
+
+此链路在 Ubuntu 24.04.5 x86_64、GTK 4.14.5、X11 的本地快照上验证；未实跑最低补丁 4.14.0 或更高小版本。没有发布 Linux SDK，也不涵盖 Wayland、其他发行版或最终版本验收。
+
 ## 创建完整应用
 
 ```sh
@@ -63,7 +91,8 @@ leaf run
 | 平台 | 当前范围 |
 | --- | --- |
 | Windows x64 | 系统原生控件、源码构建、ZIP 打包；SDK 发布链以该平台为目标 |
-| Linux / macOS | GUI 与应用打包未实现；共享逻辑可 headless 检查，不在本轮开发后端 |
+| Linux x86_64 | 当前工作树可生成开发 SDK；上文验证本地安装及 GTK 书架，不代表已发布或全部组件通过 |
+| macOS | 本次未验证 SDK 安装与运行 |
 | Android | 保留原生 Views、现有构建入口；需现成 SDK/NDK/JDK/离线 Gradle |
 | iOS | 后置 |
 

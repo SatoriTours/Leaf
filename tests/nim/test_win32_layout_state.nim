@@ -21,6 +21,16 @@ suite "Win32 layout invalidation":
       next.props.control.progress = some(42.0)
       check not layoutAffected(old, next)
 
+  test "opaque ink and background updates repaint without invalidating intrinsic sizes":
+    for kind in [NodeKind.text,NodeKind.input]:
+      let before = entity(kind)
+      var after = before
+      after.props.decoration.color = some(Rgba(r:255,a:255))
+      after.props.decoration.background = some(Rgba(b:255,a:255))
+      check not layoutAffected(before,after) and not layoutAffected(after,before)
+      after.props.decoration.fontSize = some(32.0)
+      check layoutAffected(before,after)
+
   test "auto content is measured but progress and callback changes are paint only":
     let old = entity()
     var next = old
@@ -36,6 +46,25 @@ suite "Win32 layout invalidation":
     next = progress
     next.props.control.progress = some(50.0)
     check not layoutAffected(progress, next)
+
+  test "animated Gallery progress keeps angle-only updates off the layout path":
+    var old=entity(NodeKind.tag)
+    old.props.standardUi=some(StandardUiProps(role:UiRole.galleryIndeterminateProgress,angleDegrees:some(10)))
+    var next=old
+    next.props.standardUi.get.angleDegrees=some(50)
+    check not layoutAffected(old,next)
+    next.props.standardUi.get.role=UiRole.spinner
+    check layoutAffected(old,next)
+
+  test "trackbar value changes do not force native geometry":
+    var old=entity(NodeKind.tag)
+    let interval=DecimalRange(minimum:0,maximum:100,step:5)
+    old.props.standardUi=some(StandardUiProps(role:UiRole.gallerySlider,slider:some((interval,65))))
+    var next=old
+    next.props.standardUi.get.slider.get.value=70
+    check not layoutAffected(old,next)
+    next.props.standardUi.get.slider.get.range.maximum=120
+    check layoutAffected(old,next)
 
   test "Canvas frames retain the transactional draw path even at fixed dimensions":
     for fixed in [false, true]:

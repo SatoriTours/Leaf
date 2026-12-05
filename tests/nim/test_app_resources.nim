@@ -104,6 +104,19 @@ suite "host resources":
     expect UiError: discard host.asset("x")
     expect UiError: discard host.dataPath("x")
     check calls == 0
+  test "a read-only reader grants no private paths or extraction on native either":
+    var calls = 0
+    let host = readOnlyResources(proc(name:string,limit:int):string =
+      inc calls
+      "bytes")
+    expect UiError: discard host.asset("name")
+    expect UiError: discard host.dataPath("name")
+    check calls == 0
+    check host.readAsset("name") == "bytes"
+    host.close()
+    expect UiError: discard host.readAsset("name")
+    check calls == 1
+
   test "owner thread gate runs before any reader or path work":
     var threadId = 10'u64
     var calls = 0

@@ -11,7 +11,7 @@ let Demo = defineComponent[int, State[int]]("ProjectDemo",
       text("Count: " & $n, key="count"),
       text(message, key="message"),
       button("Add", key="add", variant="primary",
-        onClick=(proc(e: Event) = discard count.update(proc(v: int): int = v + 1); stderr.writeLine("count=" & $ctx.value(count))))],
+        onClick=proc(e: Event) = discard count.update(proc(v: int): int = v + 1))],
       styles=style({"padding": "24", "gap": "12"}))
     host(body))
 

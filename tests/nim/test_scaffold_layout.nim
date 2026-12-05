@@ -11,7 +11,7 @@ discard generateScaffold(ScaffoldOptions(mode: smResource, target: "Note",
   fields: @["title:string"]), base)
 writeHeadlessRows(base)
 # Use the real Windows shell style in Linux's shared-native-layout probe too:
-# its GTK/CSS min_width:0 branch is outside this engine's capability contract.
+# keep this fixture on the Windows branch even when both styles are supported.
 let shell = base / "app/shell.nim"
 writeFile(shell, readFile(shell).replace("when defined(windows): style(",
   "when defined(windows) or defined(leafHeadlessOnly): style("))

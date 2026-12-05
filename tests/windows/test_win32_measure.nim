@@ -1,7 +1,7 @@
 import ../fixture_app
 when not defined(windows): {.error: "Real Win32 measurement tests require Windows".}
-import std/[unittest, strutils]
-import leaf/[core, native_layout]
+import std/[unittest, strutils, sets, options]
+import leaf/[core, native_layout, styles]
 import leaf/backends/win32/[api, calls, host, measure]
 
 proc owner(): Win32Host =
@@ -408,6 +408,45 @@ suite "W-MEASURE real system font theme and resource retry":
       check m.clean() and m.liveFonts == 0
       # A successful restore must not be performed again after ReleaseDC fails.
       if not failRestore: check selections == 2
+
+  test "styled HFONT remains owned until its DC is restored and deletion succeeds":
+    let h = owner()
+    defer: h.destroyHost()
+    var c = systemWin32Calls()
+    let select = c.selectObject
+    let release = c.deleteObject
+    var styled: HFONT
+    var selected, refuseRestore, refuseDelete: bool
+    var attempts = 0
+    c.selectObject = proc(dc:HDC, obj:HGDIOBJ):HGDIOBJ =
+      if selected and refuseRestore:
+        setLastError(5)
+        return nil
+      result = select(dc,obj)
+      if result != nil and cast[int](result) != -1: selected = obj == cast[HGDIOBJ](styled)
+    c.deleteObject = proc(obj:HGDIOBJ):BOOL =
+      if obj == cast[HGDIOBJ](styled):
+        inc attempts
+        if refuseDelete:
+          setLastError(5)
+          return 0
+      release(obj)
+    let m = newNativeMeasure(h.windowHandle,c)
+    defer: m.close()
+    styled = m.ensureFont(m.fontKey(defaultFont,DecorationProps(fontSize:some(20.0),weight:some(weightBold))))
+    refuseRestore = true
+    expect UiError: discard m.measureText("Measured",font=styled)
+    expect UiError: m.pruneFonts(default(HashSet[pointer]))
+    check selected and attempts == 0 and m.liveDCs == 1
+    var lf: LOGFONTW
+    check GetObjectW(cast[HGDIOBJ](styled),int32(sizeof(lf)),addr lf) == int32(sizeof(lf))
+    refuseRestore = false; refuseDelete = true
+    expect UiError: m.pruneFonts(default(HashSet[pointer]))
+    check not selected and attempts == 1 and m.liveDCs == 0
+    check GetObjectW(cast[HGDIOBJ](styled),int32(sizeof(lf)),addr lf) == int32(sizeof(lf))
+    refuseDelete = false
+    m.close()
+    check attempts == 2 and GetObjectW(cast[HGDIOBJ](styled),int32(sizeof(lf)),addr lf) == 0
 
   test "DeleteObject failure retains the same real font for retry":
     let h = owner()

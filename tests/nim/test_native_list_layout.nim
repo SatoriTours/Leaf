@@ -199,6 +199,31 @@ suite "bounded subtree layout":
     check size.width == 40.0
     check size.height == 30.0
 
+  test "uniform slots clip oversized row roots and children even at negative offsets":
+    var entities: Table[NodeHandle, MountedEntity]
+    let root = NodeHandle(2)
+    let child = NodeHandle(3)
+    entities[root] = MountedEntity(handle: root, parent: NodeHandle(1), kind: column,
+      props: NormalizedProps(layout: LayoutProps(minWidth: some(160.0), minHeight: some(60.0))))
+    entities[child] = MountedEntity(handle: child, parent: root, kind: text,
+      props: NormalizedProps(layout: LayoutProps(minWidth: some(160.0), minHeight: some(60.0))))
+    var scope = initLayoutScope(entities, proc(e: MountedEntity, a: DipSize): DipSize = DipSize())
+    let heights = fixedIndex(4, 32)
+    let port = DipRect(width: 80, height: 64)
+    for (index, offset, expected) in [
+        (0, 0.0, DipRect(width: 80, height: 32)),
+        (1, 0.0, DipRect(y: 32, width: 80, height: 32)),
+        (0, 12.0, DipRect(width: 80, height: 20)),
+        (2, 12.0, DipRect(y: 52, width: 80, height: 12)),
+        (0, 32.0, DipRect(width: 80, height: 0)),
+        (3, 0.0, DipRect(y: 96, width: 80, height: 0))]:
+      let slot = listRowRect(heights, binding(index), port, offset)
+      let boxes = scope.layoutUniformRow(root, slot, port)
+      require boxes.len == 2
+      for box in boxes:
+        check box.rect == DipRect(y: slot.y, width: 160, height: 60)
+        check box.clip == expected
+
   test "a virtual list stays a finite viewport leaf":
     var entities: Table[NodeHandle, MountedEntity]
     let list = MountedEntity(handle: NodeHandle(20), parent: NoHandle,

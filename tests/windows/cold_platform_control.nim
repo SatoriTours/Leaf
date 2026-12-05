@@ -24,7 +24,8 @@ else:
 
 type
   WinHandle = pointer
-  WinWindow = pointer
+  WinWindowTag {.importc: "struct HWND__", header: "<windows.h>", incompleteStruct.} = object
+  WinWindow = ptr WinWindowTag
   WinInstance = pointer
   WinIcon = pointer
   WinCursor = pointer

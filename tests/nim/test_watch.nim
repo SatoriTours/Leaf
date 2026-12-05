@@ -1,4 +1,5 @@
 import ./cleanup_support
+when defined(posix): from std/posix import kill, Pid, SIGINT
 import std/[unittest, os, osproc, tempfiles, tables, json, times, strutils, monotimes]
 import leaf/[watch_files, watch_ipc, watch, project, process_io, diagnostics]
 
@@ -7,6 +8,7 @@ import leaf/[watch_files, watch_ipc, watch, project, process_io, diagnostics]
 let arguments = commandLineParams()
 if arguments.len > 0 and arguments[0] == "c" and
     getEnv("LEAF_TEST_WATCH_COMPILER").len > 0:
+  if getEnv("LEAF_TEST_WATCH_COMPILER") == "silent failure": quit(37)
   let barrier = getEnv("LEAF_TEST_WATCH_BARRIER")
   if barrier.len > 0 and "--compileOnly" notin arguments:
     writeFile(barrier & ".entered", "entered")
@@ -30,12 +32,39 @@ proc waitFor(supervisor: WatchSupervisor, condition: proc(): bool) =
     if epochTime() > deadline: raise newException(IOError, "watch timed out: " & supervisor.message)
     sleep(10)
 
-proc readyProgram(version: string): string =
+proc readyProgram(version: string, beforeReady = ""): string =
   """import std/[os, json]
+BEFORE_READY
 writeFile(getEnv("LEAF_WATCH_READY"), $(%*{"version": 1, "token": getEnv("LEAF_WATCH_TOKEN"), "pid": getCurrentProcessId()}))
 echo "VERSION"
 while true: sleep(25)
-""".replace("VERSION", version)
+""".replace("VERSION", version).replace("BEFORE_READY", beforeReady)
+
+proc dumpProgram(title: string, gated: bool, afterReady = "sleep(45_000)"): string =
+  var before = ""
+  if gated:
+    before = """import std/[monotimes, times]
+let until = getMonoTime() + initDuration(seconds = 8)
+while not fileExists("release"):
+  if getMonoTime() >= until: quit(90)
+  sleep(5)
+"""
+  before.add("writeFile(getEnv(\"LEAF_WATCH_READY\").parentDir / \"tree.json\", $(%*{\"title\": \"" & title & "\"}))")
+  readyProgram(title, before).replace("while true: sleep(25)", afterReady)
+
+proc releaseCandidate(s: WatchSupervisor, directory: string) =
+  let receipt = s.sessionDir / $s.generation / "ready.json"
+  writeFile(directory / "release", "go")
+  let until = getMonoTime() + initDuration(seconds = 3)
+  while not isReady(receipt, s.sessionDir.extractFilename & "-" & $s.generation, s.candidate.pid):
+    if getMonoTime() >= until: raise newException(IOError, "gated candidate did not acknowledge")
+    sleep(5)
+
+proc watchRecords(log: string): seq[string] =
+  for line in lines(log):
+    let record = parseJson(line)
+    if record["phase"].getStr == "watch":
+      result.add(record["status"].getStr & ":" & $record["details"]["generation"].getInt)
 
 suite "Nim development watch":
   test "source and asset changes are detected, build directories and links are excluded":
@@ -97,12 +126,19 @@ suite "Nim development watch":
     supervisor.waitFor(proc(): bool = supervisor.current.pid != oldPid)
     check supervisor.message.len == 0
     check supervisor.generation >= 4
+    let compiler = getEnv("NIM", findExe("nim"))
+    let beforeFailure = supervisor.generation
+    putEnv("LEAF_TEST_WATCH_COMPILER", "silent failure")
+    putEnv("NIM", getAppFilename())
+    writeFile(entry, readyProgram("not built"))
+    supervisor.waitFor(proc(): bool = supervisor.generation > beforeFailure and supervisor.buildJob == nil)
+    check "exit 37" in supervisor.message
+    check not supervisor.current.poll()
     let repairedPid = supervisor.current.pid
     let oldGeneration = supervisor.generation
     let barrier = root / "compile-barrier"
-    putEnv("LEAF_TEST_WATCH_COMPILER", getEnv("NIM", findExe("nim")))
+    putEnv("LEAF_TEST_WATCH_COMPILER", compiler)
     putEnv("LEAF_TEST_WATCH_BARRIER", barrier)
-    putEnv("NIM", getAppFilename())
     writeFile(entry, readyProgram("stale"))
     supervisor.waitFor(proc(): bool = supervisor.buildJob != nil and fileExists(barrier & ".entered"))
     check supervisor.current.pid == repairedPid
@@ -131,7 +167,7 @@ suite "Nim development watch":
     let directory = root / "dump-error"
     createDir(directory)
     let entry = directory / "main.nim"
-    writeFile(entry, readyProgram("old"))
+    writeFile(entry, readyProgram("old", """writeFile("args.json", $(%commandLineParams()))"""))
     let dump = directory / "tree.json"
     writeFile(dump, "{\"known\":\"good\"}")
     let d = newDiagnostics(dumpFile = dump)
@@ -139,6 +175,7 @@ suite "Nim development watch":
     let s = newWatchSupervisor(readProject(entry), d, scanIntervalMs = 0, debounceMs = 0, headlessOnly = true)
     defer: s.close()
     s.waitFor(proc(): bool = s.current != nil)
+    check "--trace" notin readFile(directory / "args.json")
     let old = s.current
     defer: old.close()
     writeFile(entry, readyProgram("new").replace("echo", "writeFile(getEnv(\"LEAF_WATCH_READY\").parentDir / \"tree.json\", \"bad json\")\necho"))
@@ -161,8 +198,125 @@ suite "Nim development watch":
     s.waitFor(proc(): bool = s.current != nil)
     let oldPid = s.current.pid
     slowScan = true
-    writeFile(entry, readyProgram("ready then exit").replace("while true: sleep(25)", "sleep(100)\nquit(7)"))
+    writeFile(entry, readyProgram("ready then exit").replace("while true: sleep(25)", "sleep(100)\nstderr.write(\"late startup failure\")\nquit(7)"))
     s.waitFor(proc(): bool = s.message.len > 0 or s.finished)
+    check "late startup failure" in s.message
     check not s.finished
     check s.current.pid == oldPid
     check not s.current.poll()
+
+  test "the ready receipt and final rescan must both finish within the launch budget":
+    const budgetMs = 700
+    for slowFinalScan in [false, true]:
+      let directory = root / ("deadline-" & $slowFinalScan)
+      createDir(directory)
+      let entry = directory / "main.nim"
+      let tree = directory / "public.json"
+      let log = directory / "watch.jsonl"
+      let d = newDiagnostics(logFile = log, dumpFile = tree)
+      defer: d.close()
+      writeFile(entry, dumpProgram("old", false))
+      var delayBeforeLaunch = false
+      var armed = false
+      var scans = 0
+      let scanner: FileScanner = proc(path: string): FileSnapshot =
+        if delayBeforeLaunch:
+          delayBeforeLaunch = false
+          sleep(budgetMs + 150)
+        if armed:
+          inc scans
+          # scanIntervalMs=0: one ordinary scan, then the pre-commit scan.
+          if scans == 2 and slowFinalScan: sleep(budgetMs + 150)
+        scanFiles(path)
+      let s = newWatchSupervisor(readProject(entry), d, scanIntervalMs = 0, debounceMs = 0,
+        startupTimeoutMs = budgetMs, scanner = scanner, headlessOnly = true)
+      defer: s.close()
+      if slowFinalScan:
+        # Complete the build without stepping, then delay the ordinary scan in
+        # the very step that launches it. Pre-launch work is not startup time.
+        s.step()
+        let until = getMonoTime() + initDuration(seconds = 40)
+        while not s.buildJob.process.poll():
+          if getMonoTime() >= until: raise newException(IOError, "initial compile stalled")
+          sleep(5)
+        delayBeforeLaunch = true
+      s.waitFor(proc(): bool = s.current != nil or s.finished)
+      if s.current == nil: raise newException(IOError, "timely first launch rejected: " & s.message)
+      let old = s.current
+      let published = readFile(tree)
+      check parseJson(published)["title"].getStr == "old"
+      writeFile(entry, dumpProgram("new", true))
+      s.waitFor(proc(): bool = s.candidate != nil)
+      let candidate = s.candidate
+      if not slowFinalScan: sleep(budgetMs + 150)
+      s.releaseCandidate(directory)
+      armed = true
+      s.step()
+      if slowFinalScan: check scans == 2
+      check "startup timeout" in s.message
+      check s.current == old and not old.poll()
+      check s.candidate == nil and candidate.poll()
+      check readFile(tree) == published
+      check watchRecords(log) == @["ready:1", "error:2"]
+      s.close()
+      check old.poll() and not dirExists(s.sessionDir)
+
+  test "observable shutdown during final validation prevents replacement":
+    let cases = when defined(posix): @[0, 23, 130] else: @[0, 23]
+    for code in cases:
+      let directory = root / ("stop-at-commit-" & $code)
+      createDir(directory)
+      let entry = directory / "main.nim"
+      let tree = directory / "public.json"
+      let log = directory / "watch.jsonl"
+      let d = newDiagnostics(logFile = log, dumpFile = tree)
+      defer: d.close()
+      let exitOnClose = """let until = getTime().toUnix() + 45
+while not fileExists("close-current"):
+  if getTime().toUnix() >= until: quit(90)
+  sleep(5)
+quit(""" & $code & ")"
+      writeFile(entry, dumpProgram("old", false, exitOnClose).replace("import std/[os, json]", "import std/[os, json, times]"))
+      var old: ManagedProcess
+      var armed = false
+      var scans = 0
+      when defined(posix):
+        beginInterruptHandling()
+        defer:
+          # The process_io latch lasts until the next begin; leave it clear.
+          beginInterruptHandling()
+          endInterruptHandling()
+      let scanner: FileScanner = proc(path: string): FileSnapshot =
+        if armed:
+          inc scans
+          if scans == 2:
+            if code != 130:
+              writeFile(path / "close-current", "close")
+              let until = getMonoTime() + initDuration(seconds = 3)
+              while not old.checkExit():
+                if getMonoTime() >= until: raise newException(IOError, "current process did not close")
+                sleep(5)
+            when defined(posix):
+              if code != 0:
+                # 23: both exit and interrupt visible; 130: interrupt alone.
+                if kill(Pid(getCurrentProcessId()), SIGINT) != 0 or not wasInterrupted():
+                  raise newException(IOError, "test process did not receive SIGINT")
+        scanFiles(path)
+      let s = newWatchSupervisor(readProject(entry), d, scanIntervalMs = 0, debounceMs = 0,
+        scanner = scanner, headlessOnly = true)
+      defer: s.close()
+      s.waitFor(proc(): bool = s.current != nil)
+      old = s.current
+      writeFile(entry, dumpProgram("new", true))
+      s.waitFor(proc(): bool = s.candidate != nil)
+      let next = s.candidate
+      s.releaseCandidate(directory)
+      armed = true
+      s.step()
+      check scans == 2
+      check s.finished and s.exitCode == code
+      check s.current == old
+      check parseFile(tree)["title"].getStr == "old"
+      check watchRecords(log) == @["ready:1"]
+      s.close()
+      check old.checkExit() and next.checkExit() and not dirExists(s.sessionDir)

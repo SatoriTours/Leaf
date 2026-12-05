@@ -1,7 +1,7 @@
 when not defined(windows): {.error:"Native theme tests require Windows".}
 import ../fixture_app
-import std/[unittest,widestrs,strutils,sequtils]
-import leaf/[ui_thread,native_layout,native_theme,styles,backend_session,reading]
+import std/[unittest,widestrs,strutils,sequtils,tables,math]
+import leaf/[core,ui_thread,native_layout,native_theme,styles,backend_session,reading]
 import leaf/backend as protocol
 import leaf/backends/win32/[api,calls,host,backend,skin]
 import leaf/ui as standard
@@ -42,7 +42,8 @@ let ReactiveRoot=defineComponent[ReactiveBuild,State[int]]("ReactiveThemeFixture
     host(p.build()))
 
 type Fixture=tuple[h:Win32Host,win:Win32Backend,s:BackendSession,runtime:Runtime]
-proc mounted(build:FixtureBuild,theme=shadcnLight,calls=systemWin32Calls(),reactive:ReactiveBuild=nil):Fixture =
+proc mounted(build:FixtureBuild,theme=shadcnLight,calls=systemWin32Calls(),reactive:ReactiveBuild=nil,
+    mode=protocol.strict):Fixture =
   let activity=newUiScopeActivity()
   var app=fixtureApplication(build,"Standard runtime theme",560,640)
   if reactive!=nil:
@@ -54,7 +55,7 @@ proc mounted(build:FixtureBuild,theme=shadcnLight,calls=systemWin32Calls(),react
   let h=createHost(app.title,DipSize(width:560,height:640),calls,theme)
   h.setStartupScope(proc():bool=activity.busy or runtime.installingUpdate or runtime.installingHook)
   let win=newWin32Backend(h,calls)
-  let s=win.attachWin32Backend(runtime,protocol.strict)
+  let s=win.attachWin32Backend(runtime,mode)
   win.bindSession(s);h.bindSession(s,proc():bool=activity.busy)
   (h,win,s,runtime)
 proc close(f:Fixture) =
@@ -67,6 +68,7 @@ proc close(f:Fixture) =
 proc DeleteDC(dc: HDC): BOOL {.stdcall, dynlib:"gdi32.dll", importc, raises:[].}
 proc CreateCompatibleDC(dc: HDC): HDC {.stdcall, dynlib:"gdi32.dll", importc, raises:[].}
 proc CreateCompatibleBitmap(dc: HDC, width,height:int32): HGDIOBJ {.stdcall, dynlib:"gdi32.dll", importc, raises:[].}
+proc GetWindowDC(w:HWND):HDC {.stdcall,dynlib:"user32.dll",importc,raises:[].}
 proc GetPixel(dc: HDC, x,y: int32): DWORD {.stdcall, dynlib:"gdi32.dll", importc, raises:[].}
 
 proc GetPropW(window: HWND, name: WidePtr): HANDLE {.stdcall, dynlib:"user32.dll", importc, raises:[].}
@@ -87,7 +89,7 @@ type
     rc: RECT
     uItemState: UINT
 
-proc iconInkInLeadingSlot(button: HWND, ink: uint32): int =
+proc withButtonDraw(button: HWND, state: UINT, sample: proc(dc:HDC,r:RECT)) =
   # Drive the production parent's NM_CUSTOMDRAW path with the actual
   # mounted BUTTON and its fonts/metadata, but render into an isolated HDC.
   var rect: RECT
@@ -97,24 +99,483 @@ proc iconInkInLeadingSlot(button: HWND, ink: uint32): int =
   defer: discard ReleaseDC(button, screen)
   let buffer = CreateCompatibleDC(screen)
   require buffer != nil
-  defer: discard DeleteDC(buffer)
+  defer: check DeleteDC(buffer) != 0
   let bitmap = CreateCompatibleBitmap(screen, rect.right, rect.bottom)
   require bitmap != nil
-  defer: discard DeleteObject(bitmap)
+  defer: check DeleteObject(bitmap) != 0
   let previous = SelectObject(buffer, bitmap)
-  defer: discard SelectObject(buffer, previous)
+  require previous != nil and cast[int](previous) != -1
+  defer: check SelectObject(buffer, previous) == bitmap
   var draw: TestCustomDraw
   draw.hdr.hwndFrom = button
   draw.hdr.code = cast[UINT](-12'i32)
+  draw.uItemState = state
   draw.dwDrawStage = 1
   draw.hdc = buffer
   draw.rc.right = rect.right
   draw.rc.bottom = rect.bottom
   require SendMessageW(GetParent(button),0x4e,0,cast[LPARAM](addr draw)) == 4
-  let dpi = float64(GetDpiForWindow(button))/96
-  for x in int32(10*dpi) .. int32(22*dpi):
-    for y in 4'i32 ..< rect.bottom-4:
-      if GetPixel(buffer,x,y) == colorRef(ink): inc result
+  sample(buffer,draw.rc)
+
+type IconInk = object
+  coverage: float64 ## ink mass inside the slot, anti-aliased blends included
+  stray: int ## samples that are neither the fill nor a blend towards the ink
+
+func rgbChannels(pixel: uint32): array[3, float64] =
+  [float64((pixel shr 16) and 0xff'u32), float64((pixel shr 8) and 0xff'u32),
+    float64(pixel and 0xff'u32)]
+
+proc iconInkInLeadingSlot(button: HWND, ink: uint32): IconInk =
+  # The production path fills the whole client with the real surface before the
+  # glyph, so that fill is what GDI+ blended the stroke into. Weight the blend
+  # instead of demanding one pixel of exact ink, which only exists at some DPIs.
+  var probe: IconInk
+  withButtonDraw(button,0,proc(dc:HDC,r:RECT) =
+    let dpi = float64(GetDpiForWindow(button))/96
+    let fill = rgbChannels(GetPixel(dc,r.right-int32(6*dpi),r.top+int32(3*dpi)))
+    let target = rgbChannels(colorRef(ink))
+    var span = 0.0
+    for channel in 0..2:
+      span += (target[channel]-fill[channel])*(target[channel]-fill[channel])
+    require span > 16.0 # the ink must be distinguishable from its fill
+    for x in int32(10*dpi) .. int32(22*dpi):
+      for y in 4'i32 ..< r.bottom-4:
+        let sample = rgbChannels(GetPixel(dc,x,y))
+        var mix = 0.0
+        for channel in 0..2:
+          mix += (sample[channel]-fill[channel])*(target[channel]-fill[channel])
+        mix = mix / span
+        var offLine = 0.0
+        for channel in 0..2:
+          offLine = max(offLine, abs(sample[channel]-(fill[channel]+mix*(target[channel]-fill[channel]))))
+        if offLine > 24.0: inc probe.stray
+        else: probe.coverage += min(max(mix,0.0),1.0))
+  probe
+
+proc pixels(button:HWND,state:UINT=0):tuple[edge,face:DWORD] =
+  var colors:tuple[edge,face:DWORD]
+  withButtonDraw(button,state,proc(dc:HDC,r:RECT) =
+    colors = (GetPixel(dc,r.left,r.top),GetPixel(dc,r.right-10,(r.top+r.bottom) div 2)))
+  colors
+
+proc checkSwitchPixels(toggle: HWND, theme:NativeTheme, checked, disabled:bool) =
+  let nativeCheck = SendMessageW(toggle,BM_GETCHECK,0,0)
+  require nativeCheck == ord(checked) and (IsWindowEnabled(toggle)==0)==disabled
+  let p = palette(theme)
+  let dpi = GetDpiForWindow(toggle)
+  require dpi >= 96
+  let scale = float64(dpi)/96
+  withButtonDraw(toggle,0,proc(dc:HDC,r:RECT) =
+    let width = int32(round(36*scale))
+    let height = int32(round(20*scale))
+    let inset = int32(round(3*scale))
+    let dot = height-2*inset
+    let top = r.top+(r.bottom-r.top-height) div 2
+    let y = top+height div 2
+    let leftLobe = r.left+inset+dot div 2
+    let rightLobe = r.left+width-inset-dot+dot div 2
+    let thumbX = if nativeCheck==1: rightLobe else: leftLobe
+    let trackX = if nativeCheck==1: leftLobe else: rightLobe
+    # Middle of the gap between track end (36 DIP) and caption start (48 DIP).
+    let canvasX = r.left+int32(round(42*scale))
+    require top>=r.top and top+height<=r.bottom and canvasX<r.right
+    require abs(thumbX-trackX)>dot div 2 + 1
+    check GetPixel(dc,trackX,y)==colorRef(if disabled:p.line elif checked:p.accent else:p.controlLine)
+    check GetPixel(dc,thumbX,y)==colorRef(if checked and not disabled:p.onAccent else:p.surface)
+    check GetPixel(dc,canvasX,y)==colorRef(p.canvas))
+
+proc editOuterCorner(edit: HWND): DWORD =
+  # Only the ordinary, rounded workbench frame, not USER32 high contrast.
+  # Window DC origin = outer top-left; map the client origin before sampling.
+  var outer,client:RECT
+  var clientOrigin:POINT
+  require GetWindowRect(edit,addr outer)!=0 and GetClientRect(edit,addr client)!=0
+  require ClientToScreen(edit,addr clientOrigin)!=0
+  require client.right>0 and client.bottom>0 and clientOrigin.x>outer.left and clientOrigin.y>outer.top
+  # (0,0) is outside the client, outside the 5px rounded corner even with
+  # its 1px stroke, and also outside the >=5px GDI fallback at >=96 DPI.
+  require GetDpiForWindow(edit)>=96 and min(outer.right-outer.left,outer.bottom-outer.top)>12
+  discard SendMessageW(edit,0x0085,1,0) # WM_NCPAINT, entire nonclient area
+  let dc=GetWindowDC(edit)
+  require dc!=nil
+  defer: check ReleaseDC(edit,dc)!=0
+  result=GetPixel(dc,0,0)
+  require result!=0xffffffff'u32 # CLR_INVALID is not a colour observation
+
+proc GetTextColor(dc:HDC):DWORD {.stdcall,dynlib:"gdi32.dll",importc,raises:[].}
+proc GetDCBrushColor(dc:HDC):DWORD {.stdcall,dynlib:"gdi32.dll",importc,raises:[].}
+
+proc ctlColors(w: HWND, message: UINT): tuple[ink,bg: DWORD, brush: LRESULT] =
+  let dc = GetDC(w)
+  require dc != nil
+  defer: check ReleaseDC(w,dc) != 0
+  result.brush = SendMessageW(GetParent(w),message,cast[WPARAM](dc),cast[LPARAM](w))
+  require result.brush != 0
+  result.ink = GetTextColor(dc)
+  result.bg = GetBkColor(dc)
+  if result.brush == cast[LRESULT](GetStockObject(18)):
+    check GetDCBrushColor(dc) == result.bg
+
+proc rightClientPixel(w: HWND): DWORD =
+  var r: RECT
+  require GetClientRect(w,addr r) != 0 and r.right > 8 and r.bottom > 4
+  let dc = GetDC(w)
+  require dc != nil
+  defer: check ReleaseDC(w,dc) != 0
+  GetPixel(dc,r.right-5,r.bottom div 2)
+
+suite "ordinary page background":
+  test "nested STATIC surfaces, independent controls and exact ghost states":
+    for theme in [systemTheme,workbenchDark]:
+      var outer, inner: string
+      var toggleOn = true
+      var toggleDisabled = false
+      let f = mounted(proc(): Node =
+        let size = style({"width":"160","height":"36"})
+        var a = style({"width":"full","height":"full","padding":"14","gap":"8"})
+        var b = style({"padding":"10","gap":"6","width":"full"})
+        if outer.len > 0: a["background"] = outer
+        if inner.len > 0: b["background"] = inner
+        var own = size
+        own["background"] = "#715635"
+        let action = button("Action",variant=(if theme==systemTheme:"default" else:"ghost"),styles=size)
+        let boundary = if theme==systemTheme: text("baseline")
+          else: core.ui(NodeKind.row,attributes=style({"variant":"secondary"}),children= @[text("Panel")])
+        column(@[row(@[text("Inherited",styles=size),text("Own",styles=own),action],styles=b),
+          input("Editor",key="edit",styles=size),boundary,switch("Toggle",toggleOn,key="toggle",disabled=toggleDisabled,styles=size),
+          button("Plain",variant="default",styles=size)],styles=a),theme)
+      try:
+        let root = f.h.windowHandle
+        discard ShowWindow(root,SW_SHOW)
+        discard SetForegroundWindow(root)
+        let label = find(root,"Inherited"); let explicit = find(root,"Own")
+        let edit = find(root,"Editor"); let action = find(root,"Action"); let plain = find(root,"Plain")
+        require label!=nil and explicit!=nil and edit!=nil and action!=nil and plain!=nil
+        let rowWindow = GetParent(label); let columnWindow = GetParent(rowWindow)
+        let baseline = ctlColors(label,0x0138)
+        let editBase = ctlColors(edit,0x0133)
+        let creates = f.win.diagnostics.creates
+        let texts = f.win.diagnostics.setTexts
+        discard SetFocus(edit)
+        discard SendMessageW(edit,EM_SETSEL,1,4)
+        var plainBase:DWORD
+        let toggle=find(root,"Toggle")
+        require toggle!=nil
+        let propName=newWideCString("Leaf.Plain.Fill")
+        proc rawFill(w:HWND):uint = cast[uint](GetPropW(w,cast[WidePtr](unsafeAddr propName[0])))
+        if theme==workbenchDark and not highContrastActive():
+          plainBase = pixels(plain).face
+          check editOuterCorner(edit)==colorRef(palette(theme).canvas)
+        for phase in 0..3:
+          toggleOn = phase in [0,2]
+          toggleDisabled = phase >= 2
+          outer = if phase < 3: "#363636" else: ""
+          inner = if phase == 1: "#000000" else: ""
+          require f.runtime.refresh()
+          require api.RedrawWindow(root,nil,nil,0x185)!=0
+          check rawFill(columnWindow)==(if phase<3:0x363637'u else:0'u)
+          check rawFill(rowWindow)==(if phase==1:1'u else:0'u)
+          check ctlColors(edit,0x0133)==editBase
+          if highContrastActive():
+            check ctlColors(label,0x0138)==baseline
+          else:
+            if phase < 3:
+              let nearest = if phase == 1: 0'u32 else: colorRef(0x363636)
+              for w in [rowWindow,label]:
+                check ctlColors(w,0x0138).bg == nearest
+                check rightClientPixel(w)==nearest
+              check rightClientPixel(columnWindow)==colorRef(0x363636)
+              check ctlColors(explicit,0x0138).bg==colorRef(0x715635)
+            else: check ctlColors(label,0x0138)==baseline
+            if theme == workbenchDark:
+              let parentFill = if phase < 3: 0x363636'u32 else: palette(theme).canvas
+              let face = if phase == 1: 0'u32 else: parentFill
+              check ctlColors(find(root,"Panel"),0x0138).bg==colorRef(palette(theme).panel)
+              check pixels(action).face==colorRef(face)
+              check pixels(action,0x40).face==colorRef(if phase in [0,2]:0x444444'u32 else:palette(theme).accentSoft)
+              discard EnableWindow(action,0)
+              check pixels(action,0x40).face==colorRef(face)
+              discard EnableWindow(action,1)
+              checkSwitchPixels(toggle,theme,toggleOn,toggleDisabled)
+              check editOuterCorner(edit)==colorRef(parentFill)
+              check rightClientPixel(edit)==editBase.bg
+              check pixels(plain).face==plainBase
+              check pixels(plain).edge==colorRef(parentFill)
+          check GetFocus()==edit and selection(edit)==(1'u32,4'u32)
+          check find(root,"Inherited")==label and f.win.diagnostics.creates==creates and f.win.diagnostics.setTexts==texts
+        let resources = GetGuiResources(GetCurrentProcess(),0)
+        for n in 1..24:
+          outer="#" & toHex(0x123400+n,6)
+          require f.runtime.refresh()
+          discard ctlColors(label,0x0138)
+        check GetGuiResources(GetCurrentProcess(),0)<=resources+2
+      finally: close(f)
+
+  test "failure after writing black to the actual container HWND replays accepted RGB":
+    var fill = "#123456"
+    var target:HWND
+    var failed = false
+    var calls = systemWin32Calls()
+    let redraw = calls.redrawWindow
+    var observed:uint
+    let propName = newWideCString("Leaf.Plain.Fill")
+    calls.redrawWindow = proc(w:HWND,r:ptr RECT,g:HRGN,flags:UINT):BOOL =
+      if w==target and not failed:
+        failed = true
+        # The RGB property has already changed, even in system high contrast.
+        observed = cast[uint](GetPropW(w,cast[WidePtr](unsafeAddr propName[0])))
+        setLastError(5)
+        return 0
+      redraw(w,r,g,flags)
+    let f = mounted(proc():Node =
+      column(@[text("Leaf")],styles=style({"background":fill})),systemTheme,calls)
+    defer: close(f)
+    let root=f.h.windowHandle
+    target=GetParent(find(root,"Leaf"))
+    let before=ctlColors(find(root,"Leaf"),0x0138)
+    let rev=f.runtime.acceptedRevision
+    fill="#00000011"
+    expect UiError: discard f.runtime.refresh()
+    check not failed and f.runtime.acceptedRevision==rev
+    check GetParent(find(root,"Leaf"))==target and ctlColors(find(root,"Leaf"),0x0138)==before
+    fill="#000"
+    expect UiError: discard f.runtime.refresh()
+    check failed and observed == 1 and not f.s.faulted and f.runtime.acceptedRevision==rev
+    let label=find(root,"Leaf")
+    check ctlColors(label,0x0138)==before
+    require f.runtime.refresh()
+    if not highContrastActive(): check ctlColors(label,0x0138).bg==0
+
+  test "compatible raw variant still blocks a descendant after a sibling write fails and replays":
+    var boundary = true
+    var peerColor = "#135724"
+    var failed = false
+    var afterWrite:uint
+    var target:HWND
+    let fillName = newWideCString("Leaf.Plain.Fill")
+    proc rawFill(w:HWND):uint = cast[uint](GetPropW(w,cast[WidePtr](unsafeAddr fillName[0])))
+    var calls=systemWin32Calls()
+    let redraw=calls.redrawWindow
+    calls.redrawWindow=proc(w:HWND,r:ptr RECT,g:HRGN,flags:UINT):BOOL =
+      if target!=nil and w==target and not failed:
+        afterWrite=rawFill(w)
+        failed=true
+        setLastError(5)
+        return 0
+      redraw(w,r,g,flags)
+    let f=mounted(proc():Node =
+      let inside=row(@[text("Inside")],key="declared",styles=style({"background":"#135724"}))
+      let guard=core.ui(NodeKind.column,key="guard",children= @[inside],
+        attributes=(if boundary:style({"variant":"danger"}) else:default(Styles)))
+      column(@[guard,row(@[text("Peer")],key="peer",styles=style({"background":peerColor}))],
+        styles=style({"background":"#123456"})),workbenchDark,calls,mode=protocol.compatible)
+    defer: close(f)
+    let root=f.h.windowHandle
+    # A truly unsupported raw column variant: the effective variant itself
+    # cannot be what stops the ordinary HWND chain during restore.
+    let guardHandle=f.s.handleFor(f.runtime.find("guard").id)
+    check f.s.acceptedEntities[guardHandle].props.control.variant.get(variantDefault)==variantDefault
+    proc verify(blocked:bool) =
+      let inside=find(root,"Inside")
+      let peer=find(root,"Peer")
+      require inside!=nil and peer!=nil
+      let inner=GetParent(inside)
+      let guard=GetParent(inner)
+      let page=GetParent(guard)
+      require GetParent(GetParent(peer))==page
+      check rawFill(page)==0x123457'u
+      check rawFill(inner)==(if blocked:0'u else:0x135725'u)
+      check rawFill(GetParent(peer))==0x135725'u
+      if not highContrastActive():
+        # If the replay lost the raw boundary, Inside would inherit #123456
+        # even though its own effective fill was correctly omitted.
+        check ctlColors(inside,0x0138).bg==colorRef(if blocked:palette(workbenchDark).canvas else:0x135724'u32)
+        check ctlColors(peer,0x0138).bg==colorRef(0x135724)
+    verify(true)
+    target=GetParent(find(root,"Peer"))
+    let rev=f.runtime.acceptedRevision
+    let gen=f.s.mountGeneration
+    peerColor="#000"
+    expect UiError: discard f.runtime.refresh()
+    require failed and afterWrite==1 and not f.s.faulted
+    check f.runtime.acceptedRevision==rev and f.s.mountGeneration==gen+1
+    verify(true) # resolves fresh HWNDs after replay, not pre-failure handles
+    peerColor="#135724"
+    boundary=false
+    require f.runtime.refresh()
+    verify(false) # unchanged child declaration now paints, same neighbour
+
+suite "opaque native text and edit colors":
+  test "real STATIC and EDIT retain system or theme defaults for each absent field":
+    for theme in [systemTheme,shadcnDark]:
+      var ink,fill: string
+      proc page(): Node =
+        let box = style({"width":"180","height":"40"})
+        var d = box
+        if ink.len != 0: d["color"] = ink
+        if fill.len != 0: d["background"] = fill
+        column(@[text("MMM",key="t",styles=d),text("peer",styles=box),
+          input("edit",key="e",styles=d),input("sibling",styles=box),
+          input("many lines",key="m",multiline=true,styles=d)])
+      let f=mounted(page,theme)
+      try:
+        let root=f.h.windowHandle
+        discard ShowWindow(root,SW_SHOW)
+        discard SetForegroundWindow(root)
+        let label=find(root,"MMM"); let peer=find(root,"peer")
+        let edit=find(root,"edit"); let other=find(root,"sibling")
+        let multi=find(root,"many lines")
+        require label!=nil and peer!=nil and edit!=nil and other!=nil and multi!=nil
+        let sm=0x0138'u32; let em=0x0133'u32
+        let labelBase=ctlColors(peer,sm); let editBase=ctlColors(other,em)
+        require ctlColors(label,sm)==labelBase and ctlColors(edit,em)==editBase
+        discard SetFocus(edit)
+        require GetFocus()==edit
+        discard SendMessageW(edit,EM_SETSEL,1,3)
+        ink="#ab1122"; require f.runtime.refresh()
+        let userInk=colorRef(0xab1122)
+        let userFill=colorRef(0x236241)
+        if not highContrastActive():
+          check ctlColors(label,sm).ink==userInk and ctlColors(edit,em).ink==userInk
+          check ctlColors(label,sm).bg==labelBase.bg and ctlColors(edit,em).bg==editBase.bg
+        fill="#236241"; require f.runtime.refresh()
+        require api.RedrawWindow(root,nil,nil,0x185) != 0 # invalidate/erase/all children/update now
+        if highContrastActive():
+          check ctlColors(label,sm)==labelBase and ctlColors(edit,em)==editBase
+        else:
+          for (w,msg) in [(label,sm),(edit,em),(multi,em)]:
+            let receipt=ctlColors(w,msg)
+            check receipt.ink==userInk and receipt.bg==userFill
+            check receipt.brush==cast[LRESULT](GetStockObject(18))
+            check rightClientPixel(w)==userFill # reads the actual painted window
+        check ctlColors(peer,sm)==labelBase and ctlColors(other,em)==editBase
+        check selection(edit)==(1'u32,3'u32) and GetFocus()==edit
+        # Stock read-only EDIT routes colors via WM_CTLCOLORSTATIC. A disabled
+        # EDIT uses that message too, but must match its disabled unstyled peer.
+        require SendMessageW(edit,0x00cf,1,0)!=0
+        if not highContrastActive():
+          require api.RedrawWindow(root,nil,nil,0x185) != 0
+          check ctlColors(edit,sm).bg==userFill and rightClientPixel(edit)==userFill
+        require SendMessageW(edit,0x00cf,0,0)!=0
+        discard EnableWindow(edit,0); discard EnableWindow(other,0)
+        check ctlColors(edit,sm)==ctlColors(other,sm)
+        discard EnableWindow(edit,1); discard EnableWindow(other,1)
+        ink=""; require f.runtime.refresh()
+        check ctlColors(edit,em).ink==editBase.ink and ctlColors(label,sm).ink==labelBase.ink
+        if not highContrastActive(): check ctlColors(edit,em).bg==userFill
+        let layouts=f.win.diagnostics.layouts
+        let resources=GetGuiResources(GetCurrentProcess(),0)
+        for n in 1..32:
+          fill="#" & toHex(0x132400+n,6)
+          require f.runtime.refresh()
+          if not highContrastActive(): check ctlColors(edit,em).bg==colorRef(uint32(0x132400+n))
+        check GetGuiResources(GetCurrentProcess(),0)<=resources+2
+        fill=""; require f.runtime.refresh()
+        check find(root,"edit")==edit and find(root,"MMM")==label
+        check ctlColors(edit,em)==editBase and ctlColors(label,sm)==labelBase
+        check f.win.diagnostics.layouts==layouts
+      finally: close(f)
+
+  test "color changes leave a natively disabled EDIT alone until enabled changes":
+    var disabled = true
+    var hint = "declared"
+    var d: Styles
+    let f = mounted(proc(): Node =
+      column(@[input("value",key="e",disabled=disabled,placeholder=hint,styles=d),
+        input("peer",disabled=true)]),systemTheme)
+    defer: close(f)
+    let root = f.h.windowHandle
+    let edit = find(root,"value")
+    let peer = find(root,"peer")
+    require edit != nil and peer != nil and IsWindowEnabled(edit) == 0
+    disabled = false
+    require f.runtime.refresh() and IsWindowEnabled(edit) != 0
+    discard EnableWindow(edit,0)
+    let cue = newWideCString("native cue")
+    require SendMessageW(edit,EM_SETCUEBANNER,0,cast[LPARAM](unsafeAddr cue[0])) != 0
+    discard SendMessageW(edit,EM_SETSEL,1,3)
+    proc currentCue(): string =
+      let buf = newWideCString(64)
+      require SendMessageW(edit,EM_GETCUEBANNER,cast[WPARAM](unsafeAddr buf[0]),64) != 0
+      $buf
+    for next in [style({"background":"#236241"}),default(Styles),style({"color":"#ab1122"})]:
+      d = next
+      require f.runtime.refresh()
+      check find(root,"value") == edit and IsWindowEnabled(edit) == 0
+      check ctlColors(edit,0x0138) == ctlColors(peer,0x0138)
+      check currentCue() == "native cue" and selection(edit) == (1'u32,3'u32)
+    # A real declarative change remains authoritative in either direction.
+    discard EnableWindow(edit,1)
+    disabled = true
+    hint = "next cue"
+    require f.runtime.refresh()
+    check IsWindowEnabled(edit) == 0 and currentCue() == hint
+    disabled = false
+    require f.runtime.refresh()
+    check IsWindowEnabled(edit) != 0 and find(root,"value") == edit
+    if not highContrastActive(): check ctlColors(edit,0x0133).ink == colorRef(0xab1122)
+
+  test "theme switch changes only inherited colors and leaves the focused EDIT alone":
+    var mode=UiColorMode.light
+    let f=mounted(proc():Node =
+      standard.theme(mode,column(@[text("ink",styles=style({"color":"#112233"})),
+        text("plain label"),input("fill",styles=style({"background":"#506070"})),
+        input("plain edit")]),key="theme"),shadcnLight)
+    defer: close(f)
+    let root=f.h.windowHandle
+    discard ShowWindow(root,SW_SHOW)
+    let edit=find(root,"fill"); let plain=find(root,"plain edit")
+    let label=find(root,"ink"); let peer=find(root,"plain label")
+    require edit!=nil and plain!=nil and label!=nil and peer!=nil
+    discard SetFocus(edit)
+    discard SendMessageW(edit,EM_SETSEL,1,3)
+    let lightBg=ctlColors(peer,0x0138).bg
+    mode=UiColorMode.dark
+    require f.runtime.refresh()
+    require f.h.nativeTheme==shadcnDark
+    check GetFocus()==edit and selection(edit)==(1'u32,3'u32) and find(root,"fill")==edit
+    let dark=ctlColors(peer,0x0138)
+    let editBase=ctlColors(plain,0x0133)
+    let styled=ctlColors(label,0x0138)
+    let filled=ctlColors(edit,0x0133)
+    if not highContrastActive():
+      check dark.bg!=lightBg and styled.bg==dark.bg and styled.ink==colorRef(0x112233)
+      check filled.ink==editBase.ink and filled.bg==colorRef(0x506070)
+    else:
+      check styled==dark and filled==editBase
+
+  test "partial HWND color update failure restores both accepted fields":
+    var next=false
+    var target:HWND
+    var updates=0
+    var calls=systemWin32Calls()
+    let setter=calls.setProp
+    calls.setProp=proc(w:HWND,name:WidePtr,value:HANDLE):BOOL =
+      if w==target:
+        inc updates
+        if updates==2:
+          target=nil
+          setLastError(5)
+          return 0
+      setter(w,name,value)
+    let f=mounted(proc():Node =
+      input("restore ink",key="edit",styles=style({"color":(if next:"#abc" else:"#def"),
+        "background":(if next:"#123" else:"#456")})),systemTheme,calls)
+    defer: close(f)
+    target=find(f.h.windowHandle,"restore ink")
+    require target!=nil
+    let before=ctlColors(target,0x0133)
+    let rev=f.runtime.acceptedRevision
+    next=true
+    var error=""
+    try: discard f.runtime.refresh()
+    except UiError as e: error=e.msg
+    check updates==2 and "SetPropW plain color" in error and "restore failed" notin error
+    require not f.s.faulted and f.runtime.acceptedRevision==rev
+    check ctlColors(find(f.h.windowHandle,"restore ink"),0x0133)==before
+    require f.runtime.refresh()
+    if not highContrastActive():
+      check ctlColors(find(f.h.windowHandle,"restore ink"),0x0133).bg==colorRef(0x112233)
 
 suite "workbench native presentation":
   test "the real selected surface, text-only name, and divider use workbench semantics":
@@ -182,14 +643,19 @@ suite "workbench native presentation":
       check text(leading) == "Shared leading"
       check presentationBits(leading) == (0x100'u or uint(ord(ButtonIcon.notebook)))
       check presentationBits(centered) == 0
-      check iconInkInLeadingSlot(leading,palette(theme).ink) > 0
-      check iconInkInLeadingSlot(centered,palette(theme).ink) == 0
+      let leadingInk = iconInkInLeadingSlot(leading,palette(theme).ink)
+      if leadingInk.coverage < 3.0:
+        echo "leading icon ink: theme=", theme, " dpi=", GetDpiForWindow(leading),
+          " coverage=", leadingInk.coverage, " stray=", leadingInk.stray
+      check leadingInk.coverage >= 3.0 # a whole glyph outline, not one pixel
+      check leadingInk.stray == 0 # every sample is fill or a blend towards ink
+      check iconInkInLeadingSlot(centered,palette(theme).ink).coverage == 0
       withIcon = false
       discard f.runtime.refresh()
       f.win.safeListTurn()
       check find(root, "Shared leading") == leading
       check presentationBits(leading) == 0
-      check iconInkInLeadingSlot(leading,palette(theme).ink) == 0
+      check iconInkInLeadingSlot(leading,palette(theme).ink).coverage == 0
     finally: f.close()
 
   test "recycled native rows clear presentation from their previous binding":

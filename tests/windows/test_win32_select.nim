@@ -37,6 +37,7 @@ proc GetWindow(window: HWND, command: DWORD): HWND
 proc GetForegroundWindow(): HWND
 proc SetForegroundWindow(window: HWND): BOOL
 proc SetCursorPos(x, y: int32): BOOL
+proc WindowFromPoint(point: POINT): HWND
 proc SendInput(count: UINT, inputs: pointer, size: int32): UINT
 {.pop.}
 
@@ -114,12 +115,9 @@ proc foreground(window: HWND) =
       raise newException(IOError, "window could not be made foreground")
     sleep(10)
 
-proc mounted(build: FixtureBuild, calls = systemWin32Calls(),
-             hostCalls = systemWin32Calls(),
-             width = 520, height = 420): Fixture =
+proc mounted(app: Application, calls, hostCalls: Win32Calls,
+             width, height: int): Fixture =
   let activity = newUiScopeActivity()
-  let app = fixtureApplication(build, "Select transactions", width, height)
-    .withNativeTheme(shadcnLight)
   let runtime = newRuntime(guardUiApplication(app,
     proc(): uint64 = uint64(GetCurrentThreadId()), activity))
   let h = createHost(app.title, DipSize(width: float64(width),
@@ -131,6 +129,12 @@ proc mounted(build: FixtureBuild, calls = systemWin32Calls(),
   win.bindSession(session)
   h.bindSession(session, proc(): bool = activity.busy)
   (h, win, session, runtime)
+
+proc mounted(build: FixtureBuild, calls = systemWin32Calls(),
+             hostCalls = systemWin32Calls(), width = 520, height = 420): Fixture =
+  let app = fixtureApplication(build, "Select transactions", width, height)
+    .withNativeTheme(shadcnLight)
+  mounted(app, calls, hostCalls, width, height)
 
 proc close(f: Fixture) =
   f.h.destroyHost()
@@ -226,6 +230,17 @@ proc rowPoint(popup: HWND, ordinal, rows: int): POINT =
   discard ClientToScreen(popup, addr origin)
   POINT(x: origin.x + (client.right - client.left) div 2,
     y: origin.y + height * int32(ordinal) + height div 2)
+
+let ControlledOutsideSelect = defineComponent[bool, State[bool]]("ControlledOutsideSelect",
+  proc(ctx: MountContext, refuse: bool): State[bool] = ctx.state(false),
+  proc(ctx: ComponentContext, refuse: bool, open: State[bool]): UiDescription =
+    host(column(@[
+      standard.button("关闭", key = "shutdown", onClick = proc(e: Event) =
+        discard open.update(proc(old: bool): bool = false)),
+      standard.select(standard.selectTrigger("选择", key = "colour-trigger"),
+        standard.selectContent(rowsFor(4, @[])), open = ctx.value(open), key = "colour",
+        onOpenChange = proc(e: Event) =
+          if e.open or not refuse: discard open.update(proc(old: bool): bool = e.open))])))
 
 suite "native owned Select popup":
   test "the accepted open state publishes one owned anchored popup in the turn":
@@ -437,14 +452,47 @@ suite "native owned Select popup":
       discard GetWindowRect(outside, addr frame)
       clickAt(POINT(x: (frame.left + frame.right) div 2,
         y: (frame.top + frame.bottom) div 2))
-      pumpQueue(f.h.windowHandle)
+      discard f.h.pumpQueued()
       f.settle()
       check not accepted(f).open
       check not f.win.selectStateForTest(f.handleOf("colour")).visible
       # The click really reached the control under the cursor exactly once.
-      check state.outsideClicks == 1
+      check state.outsideClicks == 1 and GetFocus() == outside
     finally:
       f.close()
+
+  test "a same-owner background click restores focus only for an accepted Select close":
+    for refuse in [false, true]:
+      let app = componentApplication(component(ControlledOutsideSelect, refuse),
+        "Select outside focus", 520, 420).withNativeTheme(shadcnLight)
+      let f = mounted(app, systemWin32Calls(), systemWin32Calls(), 520, 420)
+      try:
+        f.settle()
+        let owner = f.h.windowHandle
+        foreground(owner)
+        let popup = openSelect(f)
+        require GetFocus() == popup and GetForegroundWindow() == popup
+        var rect: RECT
+        require GetClientRect(owner, addr rect) != 0
+        var point = POINT(x: rect.right - 8, y: rect.bottom - 8)
+        require ClientToScreen(owner, addr point) != 0
+        require WindowFromPoint(point) == owner
+        let before = f.win.diagnostics.selectRequests
+        clickAt(point)
+        discard f.h.pumpQueued()
+        for i in 0..2: f.win.safeListTurn()
+        check f.win.diagnostics.selectRequests == before + 1
+        check accepted(f).open == refuse and accepted(f).value == ""
+        check (IsWindowVisible(popup) != 0) == refuse
+        if refuse:
+          check GetFocus() == owner
+          discard f.runtime.dispatch("shutdown", Event(kind: click))
+          f.win.safeListTurn()
+          check not accepted(f).open and GetFocus() == owner
+        else:
+          check GetFocus() == f.triggerWindow()
+      finally:
+        f.close()
 
   test "a disabled candidate cannot be committed by clicking its row":
     let state = SelectState()

@@ -17,6 +17,7 @@ suite "explicit managed component descriptions":
     check node.kind==DescriptionKind.component
     check initialized==0 and rendered==0
     let copy=Counter
+    check Counter.typeId==currentSourcePath() & "::Counter"
     check Counter.typeId==copy.typeId
     check first.SameName.typeId!=second.SameName.typeId
   test "typed models read candidate State only through context":

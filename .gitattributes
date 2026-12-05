@@ -3,3 +3,7 @@ src/leaf/templates/** text eol=lf
 src/leaf/vendor/orm/** text eol=lf
 src/leaf/vendor/sqlite/** text eol=lf
 tests/fixtures/** text eol=lf
+
+# Media fixtures must retain their binary signatures on every checkout.
+tests/fixtures/gallery_media/*.png binary
+tests/fixtures/gallery_media/*.jpg binary

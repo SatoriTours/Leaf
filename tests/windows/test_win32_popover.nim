@@ -407,11 +407,13 @@ proc injectedCalls(): Win32Calls =
     rawDestroy(window)
   calls
 
-proc mounted(state: PopoverState, width = 480, height = 360): Fixture =
+proc mounted(state: PopoverState, width = 480, height = 360,
+    render: proc(): Node = nil, calls = injectedCalls()): Fixture =
   let activity = newUiScopeActivity()
   let app = fixtureApplication(
     proc(): Node =
-      if state.moved: movedPage(state)
+      if render != nil: render()
+      elif state.moved: movedPage(state)
       elif state.dialogOpen or state.dialogPanelOpen: dialogPage(state)
       else: page(state), "Popover mount", width, height).withNativeTheme(shadcnLight)
   let runtime = newRuntime(guardUiApplication(app,
@@ -420,7 +422,7 @@ proc mounted(state: PopoverState, width = 480, height = 360): Fixture =
     height: float64(height)), calls = systemWin32Calls(), theme = shadcnLight)
   h.setStartupScope(proc(): bool = activity.busy or runtime.installingUpdate or
     runtime.installingHook)
-  let win = newWin32Backend(h, calls = injectedCalls())
+  let win = newWin32Backend(h, calls = calls)
   let session = win.attachWin32Backend(runtime, protocol.strict)
   win.bindSession(session)
   h.bindSession(session, proc(): bool = activity.busy)
@@ -577,11 +579,11 @@ proc dominantColor(window: HWND, includeChildren = false,
 type
   EditModel = object
     text, popoverText: string
-    open, dark, ignoreEvent, rebuild: bool
+    open, dark, ignoreEvent, rebuild, refuseClose: bool
     requests: int
 
 let EditDemo = defineComponent[int, State[EditModel]]("PopoverEditFixture",
-  proc(ctx: MountContext, p: int): State[EditModel] = ctx.state(EditModel()),
+  proc(ctx: MountContext, p: int): State[EditModel] = ctx.state(EditModel(refuseClose: p != 0)),
   proc(ctx: ComponentContext, p: int, state: State[EditModel]): UiDescription =
     let m = ctx.value(state)
     let update = proc(f: proc(old: EditModel): EditModel {.closure.}) =
@@ -606,7 +608,7 @@ let EditDemo = defineComponent[int, State[EditModel]]("PopoverEditFixture",
       onOpenChange = proc(e: Event) = update(proc(old: EditModel): EditModel =
         result = old
         inc result.requests
-        result.open = e.open))
+        if e.open or not old.refuseClose: result.open = e.open))
     let toggle = standard.button((if m.dark: "浅色" else: "深色"),
       key = "theme-toggle", onClick = proc(e: Event) =
         update(proc(old: EditModel): EditModel =
@@ -618,9 +620,9 @@ let EditDemo = defineComponent[int, State[EditModel]]("PopoverEditFixture",
       (if m.dark: UiColorMode.dark else: UiColorMode.light),
       column(@[], key = "theme"), key = "theme"), @[host(page)]))
 
-proc mountedReactive(width = 480, height = 360): Fixture =
+proc mountedReactive(width = 480, height = 360, refuseClose = false): Fixture =
   let activity = newUiScopeActivity()
-  let app = componentApplication(component(EditDemo, 0), "Popover edit",
+  let app = componentApplication(component(EditDemo, ord(refuseClose)), "Popover edit",
     width, height).withNativeTheme(shadcnLight)
   let runtime = newRuntime(guardUiApplication(app,
     proc(): uint64 = uint64(GetCurrentThreadId()), activity))
@@ -635,6 +637,79 @@ proc mountedReactive(width = 480, height = 360): Fixture =
   (h, win, session, runtime)
 
 suite "native owned non-modal popover panel":
+  test "failed overflow region restores independent Select and Popover bindings":
+    let state = PopoverState(open:true)
+    var width = "64"
+    proc render(): Node =
+      column(@[
+        column(@[text("first", styles=style({"height":"8"})),
+          button("outside", key="wide-action", styles=style({"width":width, "height":"10"}))],
+          key="carrier", styles=style({"width":"20","height":"10","gap":"12","overflow":"visible"})),
+        standard.select(standard.selectTrigger(key="sel-trigger"),
+          standard.selectContent(@[standard.selectItem("a","A"), standard.selectItem("b","B")]),
+          key="sel", label="Choice", value="b", open=state.selectOpen,
+          onOpenChange=proc(e: Event) =
+            inc state.selectRequests
+            state.selectOpen = e.open),
+        standard.popover(standard.popoverTrigger("Open",key="pp-trigger"),
+          standard.popoverContent(@[standard.popoverClose("Close",key="close")],key="pp-body"),
+          key="pp", name="Panel", open=state.open, onOpenChange=proc(e: Event) =
+            inc state.requests
+            state.open = e.open)])
+    var calls = systemWin32Calls()
+    let install = calls.setRegion
+    var target: HWND
+    var refused = false
+    calls.setRegion = proc(w: HWND, r: HRGN, redraw: BOOL): int32 =
+      if target != nil and target == w:
+        target = nil; refused = true
+        setLastError(5)
+        return 0
+      install(w,r,redraw)
+    let f = mounted(state, render=render, calls=calls)
+    defer: close(f)
+    settle(f)
+    let pp = f.s.handleFor(f.runtime.find("pp").id)
+    let sel = f.s.handleFor(f.runtime.find("sel").id)
+    require IsWindowVisible(panelOf(f)) != 0 and f.win.selectStateForTest(sel).live
+    require f.win.selectHostForTest(sel).triggerWindow == f.windowOf("sel-trigger")
+    let oldWidth = rectOf(f.windowOf("wide-action")).width
+    let rev = f.runtime.acceptedRevision
+    let generation = f.s.mountGeneration
+    target = f.windowOf("carrier")
+    require target != nil
+    width = "80"
+    var reason = ""
+    try: discard f.runtime.refresh()
+    except UiError as e: reason = e.msg
+    check "SetWindowRgn" in reason and "restore failed" notin reason
+    require refused and not f.s.faulted
+    check f.runtime.acceptedRevision == rev and f.s.mountGeneration == generation+1
+    check f.s.acceptedEntities[sel].select.get.value == "b"
+    check f.s.acceptedEntities[pp].popover.get.open
+    width = "64" # Only the subsequent native requests may change accepted state.
+    f.win.safeListTurn()
+    let panel = panelOf(f)
+    require panel != nil and IsWindowVisible(panel) != 0
+    check rectOf(f.windowOf("wide-action")).width == oldWidth
+    check GetParent(f.windowOf("pp-body")) == panel
+    check f.win.popoverStateForTest(pp).triggerWindow == f.windowOf("pp-trigger")
+    let requests = state.requests
+    discard SendMessageW(f.windowOf("close"),BM_CLICK,0,0)
+    settle(f)
+    check state.requests == requests+1 and not state.open and IsWindowVisible(panel) == 0
+    let selects = state.selectRequests
+    discard SendMessageW(f.windowOf("sel-trigger"),BM_CLICK,0,0)
+    settle(f)
+    let popup = f.win.selectStateForTest(sel)
+    require popup.visible and popup.popup != nil and IsWindowVisible(popup.popup) != 0
+    check state.selectRequests == selects+1 and state.selectOpen
+    check f.win.selectHostForTest(sel).triggerWindow == f.windowOf("sel-trigger")
+    width = "80"
+    require f.runtime.refresh()
+    check not f.s.faulted and f.runtime.acceptedRevision > rev
+    check rectOf(f.windowOf("wide-action")).width > oldWidth
+
   test "page sentinel and trigger are real visible controls":
     let state = PopoverState()
     let f = mounted(state)
@@ -1167,6 +1242,36 @@ suite "dialog-hosted popover":
     check state.requests == 1
     check not state.open
     check IsWindowVisible(panel) == 0
+    check GetFocus() == f.windowOf("sentinel")
+
+  test "a same-owner background click returns focus only for the accepted close":
+    for refuse in [true, false]:
+      let f = mountedReactive(refuseClose = refuse)
+      try:
+        discard f.runtime.dispatch("r", Event(kind: openChange, open: true))
+        f.win.safeListTurn()
+        let owner = f.h.windowHandle
+        let panel = f.win.popoverStateForTest(f.s.handleFor(f.runtime.find("r").id)).panelHandle
+        let edit = f.windowOf("r-edit")
+        let trigger = f.windowOf("r-trigger")
+        foreground(panel)
+        discard SetFocus(edit)
+        require GetFocus() == edit and IsWindowVisible(panel) != 0
+        var client: RECT
+        require GetClientRect(owner, addr client) != 0
+        var point = POINT(x: client.right - 8, y: client.bottom - 8)
+        require ClientToScreen(owner, addr point) != 0
+        let background = WindowFromPoint(point)
+        require background == owner or
+          (isAncestorOf(owner, background) and classNameOf(background) == "Static")
+        clickAt(point.x, point.y)
+        discard f.h.pumpQueued()
+        for i in 0..2: f.win.safeListTurn()
+        check f.runtime.find("r").node.popoverProps.get.open == refuse
+        check (IsWindowVisible(panel) != 0) == refuse
+        if refuse: check GetFocus() != trigger
+        else: check GetFocus() == trigger
+      finally: close(f)
 
   test "a panel Esc request the caller ignores keeps the live body and EDIT":
     let state = PopoverState()

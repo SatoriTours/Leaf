@@ -1,9 +1,11 @@
 ## Retained Android adapter/Runtime seam; scripted Views, no device IME claim.
-import std/[unittest, tables, options, algorithm]
+import std/[unittest, tables, options, algorithm, os]
 import ../fixture_app
+import leaf/native_theme
+import leaf/ui as standard
 import leaf/[backend, backend_session, mobile_host, native_layout]
 import leaf/backends/android/backend as android_backend
-import leaf/backends/android/[list_layout, list_geometry, list_protection]
+import leaf/backends/android/[list_layout, list_geometry, list_protection, wire]
 
 type Fixture = ref object
   owner:MobileHost
@@ -17,18 +19,21 @@ type Fixture = ref object
   source:uint64
   builds,renders,creates:int
 
-proc fixture():Fixture =
+proc fixture(multiline=false,gallery=false):Fixture =
   result=Fixture()
   let f=result
   var items:seq[string]
   for i in 0..<100:items.add($i)
   let list=virtualList("list",items,proc(index:int):Node =
     inc f.builds
-    column(@[input($index,key="editor")],key="row"),rowHeight=24,overscan=0)
+    if gallery:standard.field(@[standard.label("行"),standard.input($index,key="editor")],key="row")
+    else:column(@[input($index,key="editor",multiline=multiline)],key="row"),rowHeight=24,overscan=0)
   f.owner=newMobileHost(proc():Application = fixtureApplication(proc():Node =
     inc f.renders
     list))
   var p:AndroidPlatform
+  p.withGallery=gallery;p.withControls=gallery;p.withFontSize=gallery;p.theme=galleryDark
+  p.withMultiline=multiline
   p.withLists=true
   p.measure=proc(e:MountedEntity,s:DipSize):DipSize = DipSize(width:s.width,height:24)
   p.stage=proc(frame:AndroidFrame) = f.staged=frame
@@ -63,6 +68,8 @@ proc fixture():Fixture =
   check f.owner.resume(f.mount)
   f.list=f.session.handleFor(f.owner.runtime.find("list").id)
   f.source=f.session.acceptedEntities[f.list].list.get.sourceGeneration
+  if multiline and getEnv("LEAF_MULTILINE_FRAMES").len>0:
+    writeFile(getEnv("LEAF_MULTILINE_FRAMES") / "list-init.lav",encodeAndroidFrame(f.staged))
   check f.adapter.queueListViewports(f.session)==1
   check f.owner.safeTurn(f.mount)
 
@@ -81,6 +88,16 @@ proc record(f:Fixture,handle:NodeHandle,sequence:uint64,
     (if mount==0:f.session.mountGeneration else:mount),sequence,binding,reasons)
 
 suite "Android protected row backend":
+  test "geometry-only publication retains P1 field links and negotiated colors":
+    let f=fixture(gallery=true)
+    defer:f.owner.close()
+    let before=f.staged
+    require before.withGallery and before.fields.len==4 and before.theme==galleryDark
+    require f.adapter.requestListOffset(f.list,f.source,24)
+    require f.adapter.flushListGeometry()
+    check f.staged.withGallery and f.staged.fields==before.fields and f.staged.theme==galleryDark
+    check encodeAndroidFrame(f.staged)[0..3]=="LAV9"
+
   test "a fact replaces an old queued viewport before business delivery":
     let f=fixture()
     defer:f.owner.close()
@@ -165,3 +182,25 @@ suite "Android protected row backend":
     check f.adapter.queueProtectionViewports(other.session).queued==0
     check other.session.pendingRowRequests==0
     check f.adapter.queueProtectionViewports(f.session).queued==1
+
+  test "multiline protected editor survives viewport change and retires only after release":
+    let f=fixture(true)
+    defer:f.owner.close()
+    let h=f.editor(0)
+    proc save(name:string) =
+      let dir=getEnv("LEAF_MULTILINE_FRAMES")
+      if dir.len!=0:writeFile(dir / (name & ".lav"),encodeAndroidFrame(f.staged))
+    save("list-rows")
+    check f.record(h,1,{rowFocused,rowComposing})
+    check f.adapter.requestListOffset(f.list,f.source,240)
+    check f.adapter.flushListGeometry()
+    save("list-park")
+    check f.adapter.queueListViewports(f.session)==1
+    check f.owner.safeTurn(f.mount)
+    save("list-recycle")
+    check f.indexes == @[0,10,11,12,13] and f.editor(0)==h
+    check f.record(h,2,{})
+    check f.adapter.queueProtectionViewports(f.session).queued==1
+    check f.owner.safeTurn(f.mount)
+    save("list-release")
+    check not f.adapter.protocol.bindingValid(h,1)

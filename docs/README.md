@@ -1,6 +1,6 @@
 # Leaf 文档
 
-**先在 Windows 做出原生窗口，再按需要深入。** Linux/macOS 后端暂缓；原生 SDK 的发布状态须以对应提交工作流为准。
+**第一次使用，先选平台运行[同源书架](../examples/bookshelf/README.md)。** Windows x64 可使用已发布的 beta SDK；Linux x86_64 的 GTK 窗口、本地开发 SDK 与应用包已有实测，但没有本轮公开下载；Android 生成 debug APK，不以构建代替设备验收。发布与安装范围见 [SDK 安装](installation.md)。macOS 的独立范围见 [AppKit 最小宿主](native-macos-validation.md)。
 
 [返回项目首页](../README.md) · [Windows 原生表单](../examples/native_forms/README.md) · [当前能力与限制](progress.md)
 
@@ -21,13 +21,14 @@
 | 查询、保存、校验与事务 | [SQLite Model](models.md) |
 | 建表、升级与回滚 | [数据库迁移](migrations.md) |
 | 路由、页面组与生成器约定 | [应用脚手架](scaffolding.md) |
-| 完整界面的源码 | [原生表单](../examples/native_forms/README.md) · [SQLite 列表](../examples/native_list/README.md) |
+| 完整界面的源码 | [原生表单](../examples/native_forms/README.md) · [SQLite 列表](../examples/native_list/README.md) · [Notes 入口](../examples/native_notes/main.nim) |
 
 ## 理解或开发框架
 
 | 主题 | 查阅 |
 | --- | --- |
 | 谁管理状态？如何提交和绘制？ | [架构与设计](architecture.md) |
+| 查一个组件在 Windows、Linux、Android 上验过什么 | [70 项组件画廊与逐项台账](ui/component-gallery/README.md) |
 | 源码构建、测试、诊断与性能 | [源码开发](development.md) |
 | 哪些已经交付，哪些尚未验收？ | [开发进度](progress.md) |
 | 结果对应哪个输入和环境？ | [验证记录](verification.md) |

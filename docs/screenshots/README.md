@@ -20,6 +20,8 @@
 
 开发者另查看了 720 DIP 窄窗和深浅两色键盘焦点，并用真实键鼠搜索、清空、新建、输入两行中文、保存、关闭，按原数据库路径重开后搜索并选中，核对标题、两行正文和保存状态。探针日志、窄窗／焦点／重开截图及构建清单见本机证据 `~/.local/state/agent-artifacts/leaf/2026-11-18-notes-demo-example/windows/workbench-1118/final/`。不代表独立验收或已覆盖更窄窗口、实际 IME、高 DPI、系统高对比和读屏矩阵。
 
+## 原始截图（2026-11-07，历史批次）
+
 `leaf-notes-light.png` 与 `leaf-notes-dark.png` 来自真实运行的 [Leaf Notes](../../examples/native_notes/README.md)，不是 HTML 原型或概念图。
 
 - 环境：Windows 11 VM，非提权交互 Session 1，实际 **96 DPI**。
@@ -33,3 +35,22 @@
 以上是开发者自测与实拍证据，不等于独立验收。当前缺少符合模型边界的独立 Codex 验收通道；未覆盖完整真实 IME、高 DPI／混屏、高对比或辅助技术矩阵，也没有声称 GitHub 线上渲染已验收。
 
 原始测试、截图、EXE 与脚本留在任务证据 `notes-demo-ui-final2-1107` / `notes-demo-entry-final2-1107` / `notes-demo-regression-v2-final-1107`，本机短状态索引：`~/.local/state/agent-artifacts/leaf/2026-11-07-notes-demo/status.md`。历史 `native-forms-win32.png` 保留供旧说明引用。
+
+## 1:1 局部裁切（2026-11-16，历史 README 首图）
+
+`leaf-notes-light-crop.png` / `leaf-notes-dark-crop.png` 是上面两张原图的**纯裁切**，曾用于 README 首图（原图宽 1186 px，页面可能按容器宽度缩放）：
+
+- 裁切区域：原图坐标 `x=190, y=0, w=996, h=692`（保留搜索列表与编辑区，去掉左侧导航栏）。
+- 工具与操作：`vips crop <原图> <输出> 190 0 996 692`，只做区域像素拷贝，**没有缩放、插值、锐化或重绘**；输出尺寸 996×692 与原图对应区域一致。
+- 原图仍完整保留，可和以下 1:1 裁切对照。
+
+| 文件 | 尺寸 | 说明 |
+| --- | --- | --- |
+| `leaf-notes-light.png` | 1186×692 | 原图（2026-11-07 实拍） |
+| `leaf-notes-dark.png` | 1186×692 | 原图（同批实拍） |
+| `leaf-notes-light-crop.png` | 996×692 | 原图 `x=190` 起的 1:1 裁切 |
+| `leaf-notes-dark-crop.png` | 996×692 | 原图 `x=190` 起的 1:1 裁切 |
+
+裁切文件本身是原始像素拷贝；但其在 GitHub 页面上的实际显示尺寸、清晰度与深浅色切换未做视觉验收（本机无浏览器渲染环境）。
+
+裁切不是新的运行证据：它不改变原图的拍摄日期、EXE/源码身份与验证范围，也不弥补未覆盖的 IME／高 DPI／读屏器等缺口。

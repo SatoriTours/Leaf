@@ -1,6 +1,7 @@
-import std/[unittest, tables]
+import std/[unittest, tables, os]
 import leaf
 import ../../examples/[counter, todo, components, errors, kit]
+from ../../examples/project/src/app import projectDemoApp
 import leaf/host_session
 
 suite "Migrated Nim application behaviors":
@@ -11,6 +12,22 @@ suite "Migrated Nim application behaviors":
     check runtime.find("count").node.text == "5"
     discard runtime.dispatch("reset", Event(kind: click))
     check runtime.find("count").node.text == "0"
+
+  test "multi-module project publishes two Add events and keeps its asset":
+    let project = currentSourcePath().parentDir.parentDir.parentDir / "examples" / "project"
+    let hadRoot = existsEnv("LEAF_PROJECT_ROOT")
+    let oldRoot = getEnv("LEAF_PROJECT_ROOT")
+    putEnv("LEAF_PROJECT_ROOT", project)
+    defer:
+      if hadRoot: putEnv("LEAF_PROJECT_ROOT", oldRoot)
+      else: delEnv("LEAF_PROJECT_ROOT")
+    let message = readFile(project / "assets" / "message.txt")
+    let rt = newRuntime(projectDemoApp())
+    defer: rt.closeRuntime()
+    for n in 0..2:
+      if n > 0: require rt.dispatch("add", Event(kind: click))
+      check rt.find("count").node.text == "Count: " & $n
+      check rt.find("message").node.text == message
 
   test "todo submit toggle and delete use captured stable task IDs":
     let runtime = newRuntime(todoApp())

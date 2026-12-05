@@ -360,3 +360,55 @@ suite "Leaf Notes real application":
     check rt.find("resultCount").node.text == "1 份笔记"
     discard rt.dispatch("search", Event(kind: change, value: ""))
     check rt.find("resultCount").node.text == "2 份笔记"
+
+  test "desktop cancel discards unsaved draft without writing SQLite and stays aligned in narrow window":
+    let path = base / "desktop-cancel.sqlite3"
+    let store = openNotesStore(path)
+    let original = store.notes()[0]
+    let rt = newRuntime(notesApp(store))
+    rt.enterEdit()
+    for width in [1184.0, 600.0, 520.0]:
+      let boxes = notebookBoxes(rt.find("notebook"), width)
+      let cancelBox = boxes["cancel"]
+      let readBox = boxes["read"]
+      let saveBox = boxes["save"]
+      check cancelBox.rect.y == saveBox.rect.y
+      check readBox.rect.y == saveBox.rect.y
+      check cancelBox.rect.height == 32
+      check cancelBox.rect.width >= 72
+      check cancelBox.rect.x + cancelBox.rect.width <= cancelBox.clip.x + cancelBox.clip.width
+    discard rt.dispatch("title", Event(kind: change, value: "桌面取消前标题"))
+    discard rt.dispatch("body", Event(kind: change, value: "桌面取消前正文\n第二行"))
+    check store.loadNote(original.id).title == original.title
+    discard rt.dispatch("cancel", Event(kind: click))
+    check rt.find("reading") != nil
+    check rt.readingTitle() == original.title
+    check rt.find("saveStatus").node.text == "所有更改已保存"
+    check store.loadNote(original.id).title == original.title
+    check store.loadNote(original.id).body == original.body
+    # Re-enter edit and verify original text is restored
+    rt.enterEdit()
+    check rt.find("title").node.text == original.title
+    check rt.find("body").node.text == original.body
+    rt.closeRuntime()
+    store.close()
+
+    # Reopen after cancel confirms formal SQLite record is unchanged
+    let reopenedAfterCancel = openNotesStore(path)
+    check reopenedAfterCancel.loadNote(original.id).title == original.title
+    check reopenedAfterCancel.loadNote(original.id).body == original.body
+
+    # Explicit save on seeded record and reopen verifies persistence
+    let rt2 = newRuntime(notesApp(reopenedAfterCancel))
+    rt2.enterEdit()
+    discard rt2.dispatch("title", Event(kind: change, value: "桌面保存中文标题"))
+    discard rt2.dispatch("body", Event(kind: change, value: "保存第一行\n保存第二行"))
+    discard rt2.dispatch("save", Event(kind: click))
+    check rt2.find("saveStatus").node.text == "所有更改已保存"
+    rt2.closeRuntime()
+    reopenedAfterCancel.close()
+
+    let reopenedAfterSave = openNotesStore(path)
+    defer: reopenedAfterSave.close()
+    check reopenedAfterSave.loadNote(original.id).title == "桌面保存中文标题"
+    check reopenedAfterSave.loadNote(original.id).body == "保存第一行\n保存第二行"

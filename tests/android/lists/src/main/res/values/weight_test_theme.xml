@@ -1,0 +1,16 @@
+<resources>
+    <style name="WeightTestTheme" parent="@android:style/Theme.Material.Light">
+        <item name="android:editTextStyle">@style/WeightTestEditor</item>
+        <item name="android:textViewStyle">@style/WeightTestLabel</item>
+    </style>
+    <style name="WeightTestEditor" parent="@android:style/Widget.Material.EditText">
+        <item name="android:textAppearance">@null</item>
+        <item name="android:typeface">normal</item>
+        <item name="android:fontFamily">@null</item>
+        <item name="android:textStyle">normal</item>
+    </style>
+    <style name="WeightTestLabel" parent="@android:style/Widget.Material.TextView">
+        <item name="android:fontFamily">serif</item>
+        <item name="android:textStyle">italic</item>
+    </style>
+</resources>

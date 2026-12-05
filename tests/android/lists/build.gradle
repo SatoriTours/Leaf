@@ -27,3 +27,20 @@ android {
 }
 
 dependencies { implementation 'androidx.recyclerview:recyclerview:1.4.0' }
+
+// JVM replay of LAV bytes emitted by tests/nim/test_android_layout_parity.nim.
+android.testOptions.unitTests.includeAndroidResources = true
+android.testOptions.unitTests.all {
+    def frames = providers.gradleProperty('leafLayoutFrames')
+    if (frames.isPresent()) {
+        inputs.dir(frames.get())
+        systemProperty 'leaf.layout.frames', file(frames.get()).absolutePath
+    }
+    systemProperty 'robolectric.offline', 'true'
+    if (providers.gradleProperty('leafRobolectricJars').isPresent())
+        systemProperty 'robolectric.dependency.dir', providers.gradleProperty('leafRobolectricJars').get()
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}

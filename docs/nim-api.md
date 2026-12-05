@@ -79,6 +79,18 @@ componentView:
 
 Win32 可通过 Nim 构造器 `input(value, multiline=true, ...)` 创建原生多行 EDIT：Enter 插入换行，不触发 `onSubmit`，支持折行与滚动。模型中的 LF／CRLF 在原生边界统一为 CRLF；Windows 的 `e.value` 使用原生 CRLF，跨平台存储可自行规范化。相同 key 的单／多行模式必须保持不变；切换模式请使用新 key。不支持的平台必须拒绝该能力，不能悄悄降成单行。
 
+Android Views 从 ABI6/LAV6 起用同一个 `input(value, multiline=true, ...)` 创建普通多行 EditText。Enter 插入 LF 而不提交，长行可折行；显式高度限定可视区，内容可在框内滚动。单行仍使用 Done 提交。Android 不做 Windows 的 CRLF 转换：模型写入保留原字符串，`e.value` 来自实际 Editable（包括已有的 CRLF）；内部选区用该文本的 UTF-16 代码单元偏移，补充字符占两位，LF 一位，CRLF 两位。稳定 key 的文字或样式更新保留编辑框；改变单／多行模式须换 key。旧版 Android 宿主在提交前拒绝多行，不降级。
+
+Web DOM 的普通 `checkbox` 和 `switch` 使用原生 HTML 复选框，后者具有 switch 语义。可见标签与控件关联；鼠标点击标签、点击控件或在控件上按空格，均通过 `onChange(e)` 提交一次实际布尔值 `e.checked`。模型确认、替换或拒绝不会反发 Change。空标签保留为空；需要可辨识名称时请提供有意义的标签。此支持不含标准 UI 角色、单选、三态或图标变体。
+
+Web DOM 的普通 `input` 映射到 HTML 文本输入框，`multiline=true` 映射到 textarea。textarea 在 DOM 边界将 CRLF／CR 表示为 LF，模型本身不会在渲染时被改写。Change 返回实际 DOM 值；正／反向选区按该值的 UTF-16 单元计算。单行模型含换行会在准备阶段拒绝（HTML 文本框不能保留它）。普通更新保留元素，切换单／多行须换 key。非零 resetToken、标准角色及特殊编辑语义不降级：浏览器没有可依赖的 API 在活动组合期间强制取消 IME 并原位复位。
+
+Web DOM 的普通容器和控件支持 `min_width`、`max_width`、`min_height`、`max_height`。任一边界启用后，整棵挂载树用共享原生布局分配尺寸，由浏览器测量普通文本与原生控件；超出普通内容区的部分裁剪，也不会响应点击。撤回最后一个边界会恢复原 DOM flex 布局，保留未被替换的控件。此能力在 Chromium 的可连接、可测量、横排从左到右宿主中验证：宿主从外部正常流获得有限宽度，应用尺寸封顶；宿主有明确分配的高度时限制高度，否则采用应用高度。不要让宿主依赖这棵树决定自身的有界分配。未声明隐藏／尺寸未定、CSS 变换或缩放、任意内部 CSS 覆盖、Web 通用滚动、其他浏览器或其他后端的支持。
+
+宿主缩放分配尺寸、公开模型样式更新及普通异步字体加载会自动重新布局。嵌入方若通过 CSSOM 改变有效字体，或把已经 `load()` 的 `FontFace` 加入／移出 `document.fonts`（可能没有字体加载完成事件），应通知每个受影响的挂载：`mount.invalidateDomFonts()`（`leaf/backends/browser_dom` 的 `DomMount`），或 `host.invalidateDomFonts()`（`leaf/web` 的 `WebProjectHost`）。同一挂载的同批通知会合并；没有边界或已关闭时不做测量。环境重排只更新显示几何，不产生业务事件或业务修订。
+
+可信 input 经宿主队列投递。组合期间保留浏览器草稿，确认时最多投递一次 Change；没有实际改值的取消不产生 Change。单行非组合 Enter 提交，多行 Enter 由浏览器处理。部分 Chromium 输入路径的最后一个可信 input 仍标记为 composing，随后只有不可信的 compositionend；此时等待后续可信的结束信号（例如非组合确认键释放或焦点离开），不把脚本事件、超时或未确认的草稿当作提交。
+
 选择松石主题后，`column`／`row` 的 `variant="primary"` 使用内容表面、`"secondary"` 使用面板底色，默认继承父容器；`button(..., variant="ghost")` 是安静的文字操作。`input(..., variant="primary")` 用于标题，`"ghost"` 用于无常驻边框的正文，聚焦仍有提示。完整应用见 [Leaf Notes](../examples/native_notes/README.md)，不代表支持任意 decoration 或 Android 多行输入。
 
 <details>
@@ -222,7 +234,9 @@ Android 源码项目可在 `platforms.android` 显式配置移动入口，例如
 
 `leaf build --target android` 输出 `target/android/<slug>.apk`，可用 `--output PATH.apk` 指定路径。各架构编译、Gradle 与 APK 校验都有时限，日志保存在项目 `target/android/.build-*/logs/`。Android 自动选择 native，拒绝其他后端、headless 和 watch。
 
-`leaf run --target android --device SERIAL` 构建后使用 `adb install -r` 保留数据并启动；省略 device 时必须恰有一台就绪设备。`leaf pack --target android [--binary APK] [--output DIR]` 检查包名、版本、SDK、ABI、ELF 对齐、资源和许可证，再生成 APK、许可证 ZIP 与各自 SHA256；已有发布文件拒绝覆盖。这里的 APK 是调试安装包，商店签名/AAB、API26 设备运行、arm64/16KiB 页运行仍需分别验证。SDK 归档包含 `native/android/src/main`，工具链从已安装的 SDK/NDK/JDK/Gradle 取得。
+`leaf run --target android --device SERIAL` 构建后使用 `adb install -r` 保留数据并启动；省略 device 时必须恰有一台就绪设备。`leaf pack --target android [--binary APK] [--output DIR]` 校验最终 APK 后生成 APK、许可证 ZIP 与各自 SHA256；已有发布文件拒绝覆盖。这里的 APK 是调试安装包，商店签名/AAB、API26 设备运行、arm64/16KiB 页运行仍需分别验证。SDK 归档包含 `native/android/src/main`，工具链从已安装的 SDK/NDK/JDK/Gradle 取得。
+
+build 和 pack（包括外部 `--binary APK`）共用同一关卡：Build Tools 36.0.0 的 `zipalign -c -P 16 4` 检查 ZIP 内未压缩 .so 可按 16 KiB 边界直接映射；`OK - compressed` 不代表可直接映射。工具使用同版 apksig 读取最终二进制清单、JDK ZipFile 核对条目的压缩方法：`application android:extractNativeLibs="false"` 时，`lib/` 下所有 .so 都必须是 STORED；显式 true 或省略（Android 允许提取的默认值）时才允许压缩库，压缩库不要求 ZIP 数据偏移对齐。未能识别的属性值（如资源引用）不作允许处理。随后用同版 `apksigner verify` 按 APK 声明的 SDK 范围验签，既不重签，也不把验签成功当作发行证书身份认证。另核对包名、版本、启动 Activity、minSdk/targetSdk 和 ABI 集合，从各声明 ABI 取出实际的 `libleaf_android.so` 核 ELF64 架构和所有 LOAD 段对齐，无论其 ZIP 条目是否压缩；资源与许可证与输入逐项核对。以上均为离线文件检查，不代表已在 16 KiB 设备上安装、加载或运行。
 
 </details>
 
