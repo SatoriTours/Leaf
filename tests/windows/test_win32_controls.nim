@@ -4,7 +4,7 @@ from leaf/backends/win32/skin import highContrastActive
 when not defined(windows): {.error: "Real Win32 controls tests require Windows".}
 import std/[unittest, tables, options, os, widestrs, strutils, sets, math]
 import leaf/[core, widgets, styles, backend, backend_session, native_layout, ui_thread, native_theme]
-import leaf/backends/win32/[api, calls, host, backend]
+import leaf/backends/win32/[api, calls, host, backend, container_bars]
 
 type DLLVERSIONINFO = object
   cbSize,major,minor,build,platform: DWORD
@@ -253,6 +253,60 @@ suite "ordinary Win32 container scrolling":
       f.h.requestClose())
     check f.h.pump() == 0
 
+  test "a bar that should be removed but stays visible is refused and rolled back":
+    var sticky = true # claim success without letting the native bar disappear
+    var c = systemWin32Calls()
+    let write = c.setScrollInfo
+    c.setScrollInfo = proc(w: HWND, bar: int32, info: ptr SCROLLINFO, redraw: BOOL): int32 =
+      if sticky and int64(info.nPage) >= int64(info.nMax) - int64(info.nMin) + 1:
+        return info.nPos
+      write(w,bar,info,redraw)
+    var overflow = "scroll"
+    let f = mounted(proc():Node = column(@[input("sticky child",key="c",
+      styles=style({"width":"180","height":"30"}))],key="p",
+      styles=style({"width":"100","height":"80","overflow":overflow})),c)
+    defer: f.h.destroyHost()
+    let host = f.h.windowHandle
+    discard ShowWindow(host,SW_SHOW)
+    var child = findText(host,"sticky child")
+    require child != nil
+    var owner = GetParent(child)
+    proc bars(x,y:bool) =
+      let flags = GetWindowLongW(owner,GWL_STYLE)
+      check ((flags and 0x00100000) != 0) == x
+      check ((flags and 0x00200000) != 0) == y
+    require f.runtime.refresh()
+    bars(true,false)
+    let rev = f.runtime.acceptedRevision
+    overflow = "hidden"
+    var reason = ""
+    var axis = ""
+    var verdict = barAccepted
+    var detail = ""
+    try: discard f.runtime.refresh()
+    except UiError as error:
+      reason = error.msg
+      if error of ContainerScrollError:
+        let bar = (ref ContainerScrollError)(error)
+        axis = bar.axis
+        verdict = bar.failure
+        detail = bar.detail
+    require reason == "Win32 container scrollbar readback failed"
+    # Whichever axis the plan drops first is the one that reports here.
+    check axis in ["horizontal","vertical"] and verdict == barExpectationUnmet
+    check "scroll bar exists against the plan's page range" in detail
+    check f.runtime.acceptedRevision == rev and not f.s.faulted
+    child = findText(host,"sticky child") # recovery may rebuild the native tree
+    require child != nil
+    owner = GetParent(child)
+    bars(true,false) # the accepted bars survived the refused removal
+    sticky = false
+    require f.runtime.refresh()
+    child = findText(host,"sticky child")
+    require child != nil
+    owner = GetParent(child)
+    bars(false,false) # the honest write removes them now
+
   test "a failed geometry turn restores the bar and child without poisoning the next input":
     var failRead, failPost: bool
     var writes: seq[int32]
@@ -300,9 +354,23 @@ suite "ordinary Win32 container scrolling":
     discard SendMessageW(owner,WM_HSCROLL,SB_LINEDOWN,0)
     failRead = true
     var reason = ""
+    var axis = ""
+    var verdict = barAccepted
+    var detail = ""
+    var written = (nMin:0'i32, nMax:0'i32, nPage:0'u32, nPos:0'i32)
     try: discard f.h.pump()
-    except UiError as error: reason = error.msg
+    except UiError as error:
+      reason = error.msg
+      if error of ContainerScrollError:
+        let bar = (ref ContainerScrollError)(error)
+        axis = bar.axis
+        verdict = bar.failure
+        detail = bar.detail
+        written = bar.written
     require reason == "Win32 container scrollbar readback failed"
+    check axis == "horizontal" and verdict == barStateDiffers
+    check "present scroll bar does not report the written state" in detail
+    check written.nPos == line # the attempt that was refused is reported
     check writes == @[line,0'i32]
     checkPosition(0)
     f.win.relayout(DipSize(width:ctx.contentWidth,height:ctx.contentHeight),int(ctx.scale*96))
@@ -374,9 +442,17 @@ suite "ordinary Win32 container scrolling":
       let rev = f.runtime.acceptedRevision
       width = "490"; inject = true
       var reason = ""
+      var axis = ""
+      var verdict = barAccepted
       try: discard f.runtime.refresh()
-      except UiError as error: reason = error.msg
+      except UiError as error:
+        reason = error.msg
+        if error of ContainerScrollError:
+          let bar = (ref ContainerScrollError)(error)
+          axis = bar.axis
+          verdict = bar.failure
       require reason == "Win32 container scrollbar readback failed" and wrote and not inject
+      check axis == "horizontal" and verdict == barStateDiffers
       check not f.s.faulted and f.runtime.acceptedRevision == rev
       check facts() == accepted
       check int32(round(f.h.context.contentWidth*f.h.context.scale)) == wide

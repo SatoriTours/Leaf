@@ -15,8 +15,12 @@ proc speechNameChanged(event:DWORD,window:HWND,idObject,idChild:int32) {.stdcall
 proc chartSystemColor(i:int32):DWORD {.stdcall,dynlib:"user32.dll",importc:"GetSysColor",raises:[].}
 
 type
-  ContainerScrollError = object of UiError
-    retryable: bool # No native write, or a verified successful geometry replay.
+  ContainerScrollError* = object of UiError
+    retryable*: bool # No native write, or a verified successful geometry replay.
+    axis*: string # "horizontal" or "vertical"
+    failure*: BarFailure # which post-condition could not be claimed
+    written*: tuple[nMin, nMax: int32, nPage: uint32, nPos: int32]
+    detail*: string # human-readable observation, never the base message
   ContainerViewport = tuple[size: DipSize, dpi: int]
   Win32Diagnostics* = object
     creates*, destroys*, setTexts*, measures*, layouts*, callbackErrors*: uint64
@@ -6802,21 +6806,45 @@ proc applyContainerBars(win: Win32Backend, control: NativeControl, frame: Contai
       nMax: int32(axis.last + page - 1), nPage: UINT(page), nPos: int32(axis.pos))
     control.uncertainBars.incl(horizontal)
     discard win.calls.setScrollInfo(control.window, bar, addr info, 1)
-    # SetScrollInfo returns the resulting position, *not* a success flag.
+    # SetScrollInfo returns the resulting position, *not* a success flag, and it
+    # does not promise that the bar survives: a page that covers the range
+    # removes it, and Windows may still answer GetScrollInfo for the removed bar
+    # with a meaningless tuple. Verify the plan's post-condition instead: the
+    # surviving style bit decides a removal, an exact readback a remaining bar.
+    let expectation = barExpectation(info.nMin, info.nMax, info.nPage)
+    var observed = BarObservation(windowValid: IsWindow(control.window) != 0)
     var got = SCROLLINFO(cbSize: info.cbSize, fMask: info.fMask)
-    let readback = win.calls.scrollInfo(control.window, bar, addr got) != 0
-    let matches = readback and
-      (got.nMin, got.nMax, got.nPage, got.nPos) == (info.nMin, info.nMax, info.nPage, info.nPos)
-    # A page that covers the range removes the bar, and a removed bar cannot be
-    # read back: that refusal is the state the plan asked for, not a bad write.
-    # A bar that still exists must report exactly the written fields.
-    if classifyBarReadback(readback, matches, info.nMin, info.nMax, info.nPage) == barMismatch:
-      raise newException(ContainerScrollError, "Win32 container scrollbar readback failed: " &
-        (if horizontal: "horizontal" else: "vertical") &
-        " wrote (" & $info.nMin & "," & $info.nMax & "," & $info.nPage & "," & $info.nPos &
-        ") read " & (if readback:
+    if observed.windowValid:
+      setLastError(0)
+      let style = GetWindowLongW(control.window, GWL_STYLE)
+      if style == 0 and lastError() != 0:
+        observed.styleQueryFailed = true # style 0 alone is a real observation
+      else:
+        observed.stylePresent =
+          (uint32(style) and (if horizontal: WS_HSCROLL else: WS_VSCROLL)) != 0
+        if observed.stylePresent:
+          observed.readback = win.calls.scrollInfo(control.window, bar, addr got) != 0
+          observed.matches = observed.readback and
+            (got.nMin, got.nMax, got.nPage, got.nPos) ==
+              (info.nMin, info.nMax, info.nPage, info.nPos)
+    let verdict = classifyBar(expectation, observed)
+    if verdict != barAccepted:
+      # Keep the published message stable; the observation is reported separately.
+      var error = newException(ContainerScrollError,
+        "Win32 container scrollbar readback failed")
+      error.axis = if horizontal: "horizontal" else: "vertical"
+      error.failure = verdict
+      error.written = (info.nMin, info.nMax, info.nPage, info.nPos)
+      let readState = if observed.styleQueryFailed: "style query failed"
+        elif not observed.stylePresent: "bar absent"
+        elif observed.matches: "exact"
+        elif observed.readback:
           "(" & $got.nMin & "," & $got.nMax & "," & $got.nPage & "," & $got.nPos & ")"
-        else: "nothing"))
+        else: "readback refused"
+      error.detail = describeBarFailure(verdict) & ": " & error.axis &
+        " expected " & $expectation & " wrote (" & $info.nMin & "," & $info.nMax &
+        "," & $info.nPage & "," & $info.nPos & ") observed " & readState
+      raise error
   if frame.dpi > 0 and control.appliedVisible.get(false) and control.appliedClip.isSome:
     let clip = control.appliedClip.get
     if clip.right > clip.left and clip.bottom > clip.top:
