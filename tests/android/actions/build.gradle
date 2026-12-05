@@ -23,6 +23,9 @@ android {
         kotlin.directories.add('src/main/java')
         kotlin.directories.add('../../../native/android/src/main/java')
         jniLibs.directories.add(evidence.dir('jniLibs').asFile.absolutePath)
+        // The lists suite is compiled into this module, so its test themes
+        // (R.style.WeightTestTheme) must be part of this module's R.
+        res.srcDirs += ['../lists/src/main/res']
     }
     // The lists project remains the native/device entry. Both host suites use this runner.
     sourceSets.test.kotlin.directories.add('../lists/src/test/java')

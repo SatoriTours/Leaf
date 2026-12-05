@@ -9,7 +9,9 @@ permissions:
 jobs:
   runtime:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # 289 sequential suites cost ~11s each here: the 2026-12-05 run reached 246
+    # suites in 45 minutes, so the old 45 minute budget cancelled a healthy run.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: jiro4989/setup-nim-action@v2
@@ -30,7 +32,9 @@ jobs:
           nim c -d:leafHeadlessOnly -r example/main.nim --check
   windows:
     runs-on: windows-2022
-    timeout-minutes: 30
+    # 65 native suites; the previous 30 minute budget was already consumed by
+    # 63 of them before the last suites ran.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: 准备 Windows 编译链

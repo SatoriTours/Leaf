@@ -4,7 +4,7 @@ import ../../[core, styles, backend, backend_session, native_layout, native_edit
   height_index, native_list_layout, native_theme, graphics, canvas_input, overlay_protocol,
   select_protocol, popover_protocol, scroll_area_protocol, radio_group_protocol]
 import ./[api, calls, host, capabilities, measure, control_ids, list_host, row_pool,
-  resource_owner, navigation_input, skin, canvas, layout_state, visible_layout, focus_ring, accessibility,
+  resource_owner, navigation_input, skin, canvas, layout_state, visible_layout, container_bars, focus_ring, accessibility,
   live_provider, overlay_host, select_host, select_provider, popover_host, scroll_area_host, gallery_media, gallery_actions, gallery_tabs, gallery_data, gallery_richedit, gallery_carousel, gallery_speech]
 import ../../ui/[fields, theme, gallery_tokens, tokens, avatar, icons]
 import ../../overlay_geometry
@@ -6804,9 +6804,19 @@ proc applyContainerBars(win: Win32Backend, control: NativeControl, frame: Contai
     discard win.calls.setScrollInfo(control.window, bar, addr info, 1)
     # SetScrollInfo returns the resulting position, *not* a success flag.
     var got = SCROLLINFO(cbSize: info.cbSize, fMask: info.fMask)
-    if win.calls.scrollInfo(control.window, bar, addr got) == 0 or
-        (got.nMin, got.nMax, got.nPage, got.nPos) != (info.nMin, info.nMax, info.nPage, info.nPos):
-      raise newException(ContainerScrollError, "Win32 container scrollbar readback failed")
+    let readback = win.calls.scrollInfo(control.window, bar, addr got) != 0
+    let matches = readback and
+      (got.nMin, got.nMax, got.nPage, got.nPos) == (info.nMin, info.nMax, info.nPage, info.nPos)
+    # A page that covers the range removes the bar, and a removed bar cannot be
+    # read back: that refusal is the state the plan asked for, not a bad write.
+    # A bar that still exists must report exactly the written fields.
+    if classifyBarReadback(readback, matches, info.nMin, info.nMax, info.nPage) == barMismatch:
+      raise newException(ContainerScrollError, "Win32 container scrollbar readback failed: " &
+        (if horizontal: "horizontal" else: "vertical") &
+        " wrote (" & $info.nMin & "," & $info.nMax & "," & $info.nPage & "," & $info.nPos &
+        ") read " & (if readback:
+          "(" & $got.nMin & "," & $got.nMax & "," & $got.nPage & "," & $got.nPos & ")"
+        else: "nothing"))
   if frame.dpi > 0 and control.appliedVisible.get(false) and control.appliedClip.isSome:
     let clip = control.appliedClip.get
     if clip.right > clip.left and clip.bottom > clip.top:

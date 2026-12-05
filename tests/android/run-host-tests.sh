@@ -26,7 +26,7 @@ fi
 mkdir -p -- "$2"
 out=$(cd -- "$2" && pwd)
 mkdir -p "$out"/{bin,frames,logs,nimcache}
-export GRADLE_USER_HOME="$out/gradle-home"
+export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$out/gradle-home}"
 cd "$root"
 
 emit() {
@@ -74,29 +74,85 @@ OWNERS
   export LEAF_P6_FOCUS_FRAMES="$LEAF_P6_TREE_FRAMES"
   printf '%s\t%s\t%s\n' tests/nim/test_android_p6_tree_virtual_owner.nim LEAF_P6_FOCUS_FRAMES p6_tree_virtual_owner >> "$out/fixture-map.tsv"
 fi
-gradle_args=()
 if [[ "$group" != actions ]]; then
   emit gallery LEAF_GALLERY_FRAMES lists tests/nim/test_android_gallery.nim
   emit ime LEAF_IME_FRAMES lists tests/nim/test_android_ime.nim
   emit multiline LEAF_MULTILINE_FRAMES lists tests/android/lists/multiline_frames.nim
-  gradle_args+=("-PleafLayoutFrames=$out/frames/lists")
+  emit layout_parity LEAF_ANDROID_LAYOUT_FRAMES lists tests/nim/test_android_layout_parity.nim
+  emit font LEAF_FONT_FRAMES lists tests/nim/test_android_font_size.nim
 fi
 suites=(actions lists)
 if [[ "$group" != all ]]; then suites=("$group"); fi
 for suite in "${suites[@]}"; do
+  : > "$out/jvm-classes-$suite.txt"
   for f in "tests/android/$suite/src/test/java/dev/leaf/testlists/"*Test.kt; do
     test -f "$f"
     class=${f##*/}; class="dev.leaf.testlists.${class%.kt}"
     printf '%s\n' "$class" >> "$out/jvm-classes.txt"
-    if [[ "$group" != all ]]; then gradle_args+=(--tests "$class"); fi
+    printf '%s\n' "$class" >> "$out/jvm-classes-$suite.txt"
   done
 done
 (cd "$out/frames"; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$out/frames.sha256"
+# The layout replay directory only exists for the lists suites; actions must not
+# declare a missing input directory.
+shared_gradle_args=()
+if [[ -d "$out/frames/lists" ]]; then
+  shared_gradle_args+=("-PleafLayoutFrames=$out/frames/lists")
+fi
+
+run_gradle() {
+  local rc=0
+  timeout 265s "$GRADLE" -p "$root/tests/android/actions" --offline --no-daemon --console=plain --max-workers=2 \
+    --project-cache-dir "$out/project-cache" -Pkotlin.compiler.execution.strategy=in-process \
+    "-PleafEvidence=$out" "-PleafOwnerFrames=$out/frames" "-PleafRobolectricJars=$jars" \
+    -Pandroid.builder.sdkDownload=false testDebugUnitTest "$@" "${shared_gradle_args[@]}" \
+    >> "$out/logs/gradle.log" 2>&1 || rc=$?
+  return "$rc"
+}
+
+# Variable rows take their two heights from Android's own glyph metrics: run the
+# detached measurement, feed the printed values back into the same Nim producer,
+# then replay the regenerated frames. No synthetic height is accepted.
+if [[ "$group" != actions ]]; then
+  if ! run_gradle --tests dev.leaf.testlists.FontSizeTest.measureVariableRow; then
+    echo "variable-row measurement round trip failed; see $out/logs/gradle.log" >&2
+    exit 1
+  fi
+  results="$out/gradle-build/test-results/testDebugUnitTest"
+  heights=$(grep -rho 'LEAF_ROW_HEIGHTS=[0-9.]*,[0-9.]*' "$results" 2>/dev/null | head -1 | cut -d= -f2)
+  if [[ ! "$heights" =~ ^[0-9]+(\.[0-9]+)?,[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "no LEAF_ROW_HEIGHTS measurement in $results" >&2
+    exit 1
+  fi
+  printf 'LEAF_FONT_ROW_HEIGHTS\t%s\n' "$heights" >> "$out/fixture-map.tsv"
+  LEAF_FONT_FRAMES="$out/frames/lists" LEAF_FONT_ROW_HEIGHTS="$heights" \
+    timeout 45s "$out/bin/font" > "$out/logs/font.rowheights.log" 2>&1
+  for step in 0 1; do
+    if [[ ! -f "$out/frames/lists/list-native-$step.lav" ]]; then
+      echo "missing list-native-$step.lav after the height round trip" >&2
+      exit 1
+    fi
+  done
+  (cd "$out/frames"; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$out/frames.sha256"
+fi
+
+# Each suite gets its own test JVM: the two Robolectric shadow sets implement the
+# same bridge, and one shared JVM would let the wrong sink win the cast.
 rc=0
-timeout 265s "$GRADLE" -p "$root/tests/android/actions" --offline --no-daemon --console=plain --max-workers=2 \
-  --project-cache-dir "$out/project-cache" -Pkotlin.compiler.execution.strategy=in-process \
-  "-PleafEvidence=$out" "-PleafOwnerFrames=$out/frames" "-PleafRobolectricJars=$jars" \
-  -Pandroid.builder.sdkDownload=false testDebugUnitTest "${gradle_args[@]}" > "$out/logs/gradle.log" 2>&1 || rc=$?
+for suite in "${suites[@]}"; do
+  suite_args=()
+  while IFS= read -r class; do
+    suite_args+=(--tests "$class")
+  done < "$out/jvm-classes-$suite.txt"
+  if run_gradle "${suite_args[@]}"; then
+    rm -rf "${out}/test-results-${suite}"
+    cp -a "${out}/gradle-build/test-results/testDebugUnitTest" "${out}/test-results-${suite}"
+  else
+    rc=$?
+    cp -a "${out}/gradle-build/test-results/testDebugUnitTest" "${out}/test-results-${suite}" 2>/dev/null || true
+    break
+  fi
+done
 printf '%s\n' "$rc" > "$out/jvm.exit"
 printf 'Gradle exit %s; outputs: %s\n' "$rc" "$out"
 exit "$rc"

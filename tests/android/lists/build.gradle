@@ -23,6 +23,7 @@ android {
         kotlin.directories.add('src/main/java')
         kotlin.directories.add('../../../native/android/src/main/java')
         jniLibs.directories.add(evidence.dir('jniLibs').asFile.absolutePath)
+        res.srcDirs += ['src/main/res']
     }
 }
 
