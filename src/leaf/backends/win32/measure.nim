@@ -158,10 +158,11 @@ proc ensureFont*(m: NativeMeasure, key: FontKey): HFONT =
       for i,c in "Microsoft YaHei UI":
         ncm.lfMessageFont.lfFaceName[i] = WCHAR(ord(c))
       ncm.lfMessageFont.lfCharSet = 1 # DEFAULT_CHARSET
-      # CLEARTYPE_QUALITY: the modern families ask for subpixel text. The
-      # classic system theme keeps whatever the OS message font declares, so
-      # no measurement of the legacy path changes.
-      ncm.lfMessageFont.lfQuality = 5
+      # ANTIALIASED_QUALITY: the approved standard theme asks for grayscale
+      # antialiasing, never forced subpixel ClearType. The classic system theme
+      # keeps whatever the OS message font declares, so no measurement of the
+      # legacy path changes.
+      ncm.lfMessageFont.lfQuality = 4
     if key.height != 0: ncm.lfMessageFont.lfHeight = key.height
     if key.weight != 0: ncm.lfMessageFont.lfWeight = key.weight
     result = m.calls.createFont(addr ncm.lfMessageFont)

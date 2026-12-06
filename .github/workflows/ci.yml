@@ -32,9 +32,10 @@ jobs:
           nim c -d:leafHeadlessOnly -r example/main.nim --check
   windows:
     runs-on: windows-2022
-    # 65 native suites; the previous 30 minute budget was already consumed by
-    # 63 of them before the last suites ran.
-    timeout-minutes: 45
+    # 63 native suites plus the CLI/packaging steps now run to completion in one
+    # job; the previous 45 minute budget was exhausted by the last suite and the
+    # package step, so the budget carries that measured tail.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: 准备 Windows 编译链
