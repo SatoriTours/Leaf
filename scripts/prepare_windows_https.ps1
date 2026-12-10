@@ -1,7 +1,12 @@
-# Git for Windows 2.56 moved the native x64 runtime from mingw64 to ucrt64.
-# Inspect only the installed Git root and supported OpenSSL 3 x64 layouts.
+# Git for Windows 2.56 moved the native x64 runtime from mingw64 to ucrt64, and
+# 2.56.1 bundles OpenSSL 4 (libssl-4-x64.dll). Inspect only the installed Git
+# root and the supported OpenSSL 3/4 x64 layouts of the same distribution.
+
 param([string]$GitExecutable)
 $ErrorActionPreference = 'Stop'
+
+# Supported OpenSSL x64 ABI suffixes, newest first.
+$leafOpenSslAbis = @('4-x64', '3-x64')
 
 function Resolve-LeafGitExecutable {
     param([string]$GitExecutable)
@@ -25,28 +30,40 @@ function Get-LeafGitHttpsRuntime {
     $checked = @()
     foreach ($prefix in @('ucrt64', 'mingw64')) {
         $bin = Join-Path $root "$prefix/bin"
-        $ssl = Join-Path $bin 'libssl-3-x64.dll'
-        $crypto = Join-Path $bin 'libcrypto-3-x64.dll'
-        $openssl = Join-Path $bin 'openssl.exe'
-        $checked += $ssl, $crypto, $openssl
-        $complete = $true
-        foreach ($file in @($ssl, $crypto, $openssl)) {
-            if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or
-                (Get-Item -LiteralPath $file).Length -eq 0) { $complete = $false }
-        }
-        foreach ($certDir in @('etc/ssl/certs', 'ssl/certs')) {
-            $certificates = Join-Path $root "$prefix/$certDir/ca-bundle.crt"
-            $checked += $certificates
-            if ($complete -and (Test-Path -LiteralPath $certificates -PathType Leaf) -and
-                (Get-Item -LiteralPath $certificates).Length -gt 0) {
-                return [pscustomobject]@{
-                    OpenSslBin = $bin; Certificates = $certificates; SslVersion = '3-x64'
-                    SslLibrary = $ssl; CryptoLibrary = $crypto; OpenSslExecutable = $openssl
+        foreach ($abi in $leafOpenSslAbis) {
+            $ssl = Join-Path $bin "libssl-$abi.dll"
+            $crypto = Join-Path $bin "libcrypto-$abi.dll"
+            $openssl = Join-Path $bin 'openssl.exe'
+            $checked += $ssl, $crypto, $openssl
+            $complete = $true
+            foreach ($file in @($ssl, $crypto, $openssl)) {
+                if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or
+                    (Get-Item -LiteralPath $file).Length -eq 0) { $complete = $false }
+            }
+            foreach ($certDir in @('etc/ssl/certs', 'ssl/certs')) {
+                $certificates = Join-Path $root "$prefix/$certDir/ca-bundle.crt"
+                $checked += $certificates
+                if ($complete -and (Test-Path -LiteralPath $certificates -PathType Leaf) -and
+                    (Get-Item -LiteralPath $certificates).Length -gt 0) {
+                    return [pscustomobject]@{
+                        OpenSslBin = $bin; Certificates = $certificates; SslVersion = $abi
+                        SslMajor = [int](@($abi.Split('-'))[0])
+                        SslLibrary = $ssl; CryptoLibrary = $crypto; OpenSslExecutable = $openssl
+                    }
                 }
             }
         }
     }
     throw "Git HTTPS dependencies missing or empty; checked supported paths: $($checked -join ', ')"
+}
+
+function Assert-LeafGitHttpsOpenSslVersion {
+    param([Parameter(Mandatory)]$Runtime)
+    $version = & $Runtime.OpenSslExecutable version
+    if ($LASTEXITCODE -ne 0 -or $version -notmatch ('^OpenSSL ' + $Runtime.SslMajor + '\.')) {
+        throw "Git HTTPS requires the OpenSSL $($Runtime.SslMajor) runtime shipped with this Git installation: $version"
+    }
+    return $version
 }
 
 function Write-LeafGitHttpsEnvironment {
@@ -114,10 +131,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         $ssl = [Runtime.InteropServices.NativeLibrary]::Load($runtime.SslLibrary)
         [Runtime.InteropServices.NativeLibrary]::GetExport($crypto, 'OpenSSL_version_num') | Out-Null
         [Runtime.InteropServices.NativeLibrary]::GetExport($ssl, 'SSL_CTX_new') | Out-Null
-        $version = & $runtime.OpenSslExecutable version
-        if ($LASTEXITCODE -ne 0 -or $version -notmatch '^OpenSSL 3\.') {
-            throw "Git HTTPS requires working OpenSSL 3: $version"
-        }
+        $version = Assert-LeafGitHttpsOpenSslVersion -Runtime $runtime
         Publish-LeafGitHttpsEnvironment -Runtime $runtime -PathFile $env:GITHUB_PATH -EnvironmentFile $env:GITHUB_ENV
         Write-Host "Git HTTPS: $version; runtime=$($runtime.OpenSslBin); CA=$($runtime.Certificates)"
     } finally {

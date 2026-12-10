@@ -522,12 +522,12 @@ param([string]$Helper, [string]$FixtureRoot)
 $ErrorActionPreference = 'Stop'
 . $Helper
 function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } }
-function Make-Git($Name, $Prefix, $CertDir) {
+function Make-Git($Name, $Prefix, $CertDir, $Abi = '3-x64') {
     $root = Join-Path $FixtureRoot $Name
     $bin = Join-Path $root "$Prefix/bin"
     $cert = Join-Path $root "$Prefix/$CertDir/ca-bundle.crt"
     New-Item -ItemType Directory -Force $bin, (Split-Path $cert -Parent), (Join-Path $root 'cmd') | Out-Null
-    foreach ($file in @('libssl-3-x64.dll', 'libcrypto-3-x64.dll', 'openssl.exe')) {
+    foreach ($file in @("libssl-$Abi.dll", "libcrypto-$Abi.dll", 'openssl.exe')) {
         Set-Content -LiteralPath (Join-Path $bin $file) 'fixture bytes'
     }
     Set-Content -LiteralPath $cert 'fixture CA bytes'
@@ -590,6 +590,34 @@ Set-Content -LiteralPath (Join-Path $current 'mingw64/bin/libcrypto-3-x64.dll') 
 Reject $git 'Mixed incomplete profiles accepted'
 Remove-Item -LiteralPath (Join-Path $legacy 'mingw64/bin/libssl-3-x64.dll')
 Reject (Join-Path $legacy 'cmd/git.exe') 'Missing ssl accepted'
+# Git for Windows 2.56.1 bundles OpenSSL 4 (libssl-4-x64.dll) in ucrt64/bin.
+# That ABI must be accepted and publish its own Nim suffix, still inside the
+# same installed Git root and the same CA location.
+$abi4 = Make-Git 'Git 中文 abi4 spaces' 'ucrt64' 'etc/ssl/certs' '4-x64'
+$abi4Git = Join-Path $abi4 'cmd/git.exe'
+$runtime4 = Get-LeafGitHttpsRuntime -GitExecutable $abi4Git
+AssertFixturePath ($runtime4.OpenSslBin) ((Join-Path $abi4 'ucrt64/bin')) 'OpenSSL 4 runtime not selected'
+AssertFixturePath ($runtime4.Certificates) ((Join-Path $abi4 'ucrt64/etc/ssl/certs/ca-bundle.crt')) 'OpenSSL 4 CA not selected'
+AssertEqual ($runtime4.SslVersion) ('4-x64') 'OpenSSL 4 Nim suffix not reported'
+AssertEqual ($runtime4.SslMajor) (4) 'OpenSSL 4 major not reported'
+$abi4Path = Join-Path $FixtureRoot 'abi4_github_path'
+$abi4Env = Join-Path $FixtureRoot 'abi4_github_env'
+Write-LeafGitHttpsEnvironment -Runtime $runtime4 -PathFile $abi4Path -EnvironmentFile $abi4Env
+AssertEqual ((Get-Content -LiteralPath $abi4Path)) ($runtime4.OpenSslBin) 'OpenSSL 4 runtime PATH not transmitted'
+Assert ((Get-Content -LiteralPath $abi4Env) -contains 'NIM_SSL_VERSION=4-x64') 'OpenSSL 4 Nim suffix not transmitted'
+# One Git root holding both ABIs: the newest complete pair wins, and an
+# incomplete newest pair must still fall back inside that same prefix.
+$abiBoth = Make-Git 'Git abi4 and abi3' 'ucrt64' 'etc/ssl/certs' '3-x64'
+Make-Git 'Git abi4 and abi3' 'ucrt64' 'etc/ssl/certs' '4-x64' | Out-Null
+$abiBothGit = Join-Path $abiBoth 'cmd/git.exe'
+AssertEqual ((Get-LeafGitHttpsRuntime -GitExecutable $abiBothGit).SslVersion) ('4-x64') 'OpenSSL 4 was not preferred over 3'
+Remove-Item -LiteralPath (Join-Path $abiBoth 'ucrt64/bin/libssl-4-x64.dll')
+AssertEqual ((Get-LeafGitHttpsRuntime -GitExecutable $abiBothGit).SslVersion) ('3-x64') 'Incomplete OpenSSL 4 did not fall back to complete 3'
+# An ABI-4 ssl DLL must never be paired with an ABI-3 crypto DLL.
+$abiMixed = Make-Git 'Git abi mixed' 'ucrt64' 'etc/ssl/certs' '4-x64'
+Remove-Item -LiteralPath (Join-Path $abiMixed 'ucrt64/bin/libcrypto-4-x64.dll')
+Set-Content -LiteralPath (Join-Path $abiMixed 'ucrt64/bin/libcrypto-3-x64.dll') 'fixture bytes'
+Reject (Join-Path $abiMixed 'cmd/git.exe') 'Mixed OpenSSL ABIs accepted'
 'Windows HTTPS layout/validation/environment regression passed'
 """)
       let executed=runPowerShellFixture(pwsh,testScript,@[
@@ -673,7 +701,28 @@ $runtime = [pscustomobject]@{
     OpenSslExecutable = $OpenSsl
     Certificates = $cert
     SslVersion = '3-x64'
+    SslMajor = 3
 }
+# The published Nim suffix must describe the OpenSSL major that the shipped
+# executable reports; a stale or foreign ABI name must fail closed.
+$shippedVersion = @(& $OpenSsl version)[0]
+AssertEqual ((@($shippedVersion -split ' '))[0]) ('OpenSSL') ("Unparsable OpenSSL version: $shippedVersion")
+$shippedMajor = [int](@((@($shippedVersion -split ' '))[1].Split('.'))[0])
+AssertEqual ((Assert-LeafGitHttpsOpenSslVersion -Runtime ([pscustomobject]@{
+    OpenSslExecutable = $OpenSsl; SslMajor = $shippedMajor }))) ($shippedVersion) 'Matching OpenSSL major rejected'
+foreach ($wrongMajor in @(($shippedMajor + 1), 1) | Select-Object -Unique) {
+    if ($wrongMajor -eq $shippedMajor) { continue }
+    $versionRejected = $false
+    try {
+        Assert-LeafGitHttpsOpenSslVersion -Runtime ([pscustomobject]@{
+            OpenSslExecutable = $OpenSsl; SslMajor = $wrongMajor }) | Out-Null
+    } catch {
+        $versionRejected = $true
+        Assert ($_.Exception.Message -like '*OpenSSL*') "Missing OpenSSL version diagnostic: $_"
+    }
+    Assert $versionRejected ("OpenSSL major [$wrongMajor] accepted for [$shippedVersion]")
+}
+'Matching OpenSSL major accepted; foreign majors rejected'
 $pathFile = Join-Path $FixtureRoot 'github_path'
 $envFile = Join-Path $FixtureRoot 'github_env'
 $previousPath = $env:PATH
