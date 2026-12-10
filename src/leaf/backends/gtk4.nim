@@ -1269,6 +1269,7 @@ proc applyTheme(win: pointer, theme: NativeTheme) =
   let css = """window.S { background-color: CANVAS; color: INK; }
 .S .leaf-scrim { background: rgba(0,0,0,0.42); }
 window.S.leaf-modal-window { background: SURFACE; }
+.S.leaf-modal-window { background-color: SURFACE; }
 .S .leaf-panel { background-color: PANEL; }
 .S .leaf-surface { background-color: SURFACE; }
 .S .leaf-selected { background-color: SOFT; }
