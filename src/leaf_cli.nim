@@ -16,19 +16,22 @@ const HelpText = """Leaf Nim developer tools
                                    Add a resource with CRUD pages, routes and migrations
   leaf g migration NAME [--dry-run] Create a Nim migration in the current project
   leaf generate ...                Alias for leaf g ...
-  leaf build [--output EXE] [--target TARGET] [--backend native]
-                                   Compile the current project
-  leaf run [--target TARGET] [--backend native] [--device SERIAL]
-                                   Compile and open the current project
+  leaf build [--headless] [--output EXE] [--target TARGET] [--backend native]
+                                   Compile only; desktop --headless writes app-headless
+  leaf run [--target DESKTOP] [--backend native] [DIAGNOSTICS]
+           [--headless | --check] [EVENTS] [--stats]
+                                   Compile and open a window or run without a display
+  leaf run --target android [--backend native] [--device SERIAL]
   leaf run --target web [--no-open]  Build an offline page and request the default browser
   leaf pack --target TARGET [--binary EXE] [--output DIR] [--backend native]
-  leaf doctor [--json] [--target TARGET] [--backend native]
-                                   Show the local build environment
+  leaf doctor [--headless] [--json] [--target TARGET] [--backend native]
+                                   Inspect build prerequisites; --headless skips GUI checks
   leaf --version                   Show SDK version and channel
-  leaf --check [DIAGNOSTICS]       Compile and validate the current application
+  leaf --check [EVENTS] [DIAGNOSTICS] [--stats]
+                                   Validate without printing the final tree
   leaf --headless [EVENTS] [DIAGNOSTICS] [--stats]
                                    Compile and run ordered events
-  leaf                             Compile and open the native window on Windows or macOS
+  leaf                             Compile and open the native desktop window
   leaf --watch [DIAGNOSTICS]       Rebuild and replace the ready Windows x64 native window
   leaf --watch --target web [--no-open]
                                    Rebuild offline pages; request the browser only once
@@ -39,6 +42,10 @@ const HelpText = """Leaf Nim developer tools
   leaf db up VERSION [--dry-run] [--json]
   leaf db down VERSION [--dry-run] [--json]
   leaf db status [--json]
+  DESKTOP: local linux, macos or windows. --headless and --check are desktop only.
+  EVENTS and --stats require --headless or --check. Events run in order:
+    --click KEY, --change KEY VALUE, --submit KEY VALUE, --toggle KEY true|false,
+    --list KEY FIRST FINISH
   DIAGNOSTICS: --trace, --log-file FILE, --dump-tree FILE
 
 Project commands operate on the nearest project containing leaf.json; run them from the
@@ -66,12 +73,11 @@ proc execute(exe: string, args: seq[string], workingDir: string): int =
     sleep(10)
   process.code
 
-proc launch(project: Project, runArgs: seq[string], target = "", backend = "", device = ""): int =
-  let options = parseDeveloperOptions(runArgs, project.root)
-  let headless = "--headless" in options.remaining or "--check" in options.remaining
+proc launch(project: Project, command: CliCommand): int =
+  let options = parseDeveloperOptions(command.runArgs, project.root)
   let binary = build(project, selection = some(resolveBuild(project.backend,
-    target, backend, headlessOnly = headless)))
-  if target == "android":return runAndroid(project,binary,device)
+    command.target, command.backend, command.headlessOnly)))
+  if command.target == "android": return runAndroid(project, binary, command.device)
   result = execute(binary, options.launchArgs(), project.root)
 
 proc main*(args: seq[string]): int =
@@ -107,7 +113,7 @@ proc main*(args: seq[string]): int =
     of ccBuild:
       let project = requireCurrentProject()
       stdout.writeLine(build(project, command.output,
-        some(resolveBuild(project.backend, command.target, command.backend))))
+        some(resolveBuild(project.backend, command.target, command.backend, command.headlessOnly))))
       return 0
     of ccPack:
       let project = requireCurrentProject()
@@ -118,7 +124,7 @@ proc main*(args: seq[string]): int =
       return 0
     of ccDoctor:
       stdout.writeLine(doctorReport(some(resolveBuild(backendNative,
-        command.target, command.backend))).pretty())
+        command.target, command.backend, command.headlessOnly))).pretty())
       return 0
     of ccDatabase:
       let project = requireCurrentProject()
@@ -144,8 +150,8 @@ proc main*(args: seq[string]): int =
         if found.isNone:
           stdout.write(HelpText)
           return 0
-        return launch(found.get(), command.runArgs, command.target, command.backend, command.device)
-      return launch(requireCurrentProject(), command.runArgs, command.target, command.backend, command.device)
+        return launch(found.get(), command)
+      return launch(requireCurrentProject(), command)
   except ProcessInterruptedError:
     result = 130
   except CatchableError as error:

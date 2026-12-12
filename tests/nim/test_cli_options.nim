@@ -1,5 +1,5 @@
 ## Pure CLI parser contract: no project resolution, no filesystem IO.
-import std/[options, unittest]
+import std/[options, strutils, unittest]
 import leaf/[cli_options, core, migrations]
 
 suite "CLI option parsing":
@@ -16,6 +16,54 @@ suite "CLI option parsing":
         @["build", "--target", "unknown"], @["doctor", "--backend"],
         @["build", "--backend", "native", "--backend", "gpui"],
         @["run", "--output", "out"]]:
+      expect UiError: discard parseCli(args)
+
+  test "desktop doctor and build accept headless alongside their own options":
+    let doctor = parseCli(@["doctor", "--headless", "--json", "--target", "linux"])
+    check doctor.kind == ccDoctor and doctor.headlessOnly and doctor.jsonOutput and doctor.target == "linux"
+    let build = parseCli(@["build", "--output", "my app", "--target", "macos", "--headless"])
+    check build.kind == ccBuild and build.headlessOnly and build.output == "my app" and build.target == "macos"
+    check not parseCli(@["doctor"]).headlessOnly
+    check not parseCli(@["build"]).headlessOnly
+
+  test "desktop run keeps ordered event operands separate from selectors":
+    let command = parseCli(@["run", "--change", "query", "--target", "--target", "windows",
+      "--headless", "--click", "--device", "--backend", "native", "--change", "query", "--backend",
+      "--submit", "--target", "--no-open", "--toggle", "--device", "true",
+      "--list", "--target", "0", "2", "--stats", "--dump-tree", "tree.json"])
+    check command.kind == ccRun and command.target == "windows" and command.backend == "native"
+    check command.device == "" and not command.noOpen
+    check command.runArgs == @["--change", "query", "--target", "--headless", "--click", "--device",
+      "--change", "query", "--backend", "--submit", "--target", "--no-open",
+      "--toggle", "--device", "true", "--list", "--target", "0", "2", "--stats", "--dump-tree", "tree.json"]
+    check parseCli(@["run", "--trace", "--log-file", "--target", "--dump-tree", "tree"]).runArgs ==
+      @["--trace", "--log-file", "--target", "--dump-tree", "tree"]
+    check parseCli(@["run", "--check", "--stats"]).runArgs == @["--check", "--stats"]
+
+  test "only explicit run rejects mixing headless and check modes":
+    for (mode, other) in [("--headless", "--check"), ("--check", "--headless")]:
+      var message = ""
+      try: discard parseCli(@["run", mode, other])
+      except UiError as error: message = error.msg
+      check "--headless" in message and "--check" in message
+      expect UiError: discard parseCli(@["run", mode, mode])
+      check parseCli(@[mode, other]).runArgs == @[mode, other]
+      let event = @[mode, "--change", "search", other]
+      check parseCli(@["run"] & event).runArgs == event
+
+  test "desktop options reject incompatible targets, invalid arguments and duplicates":
+    for target in ["android", "web", "ios"]:
+      for verb in ["doctor", "build", "run"]:
+        expect UiError: discard parseCli(@[verb, "--headless", "--target", target])
+      for flags in [@["--check"], @["--trace"], @["--log-file", "log"], @["--dump-tree", "tree"]]:
+        expect UiError: discard parseCli(@["run", "--target", target] & flags)
+    for args in [@["doctor", "--headless", "--headless"], @["build", "--check"],
+        @["build", "--headless", "--headless"], @["pack", "--target", "linux", "--headless"],
+        @["run", "--stats"], @["run", "--click", "add"], @["run", "--headless", "--change", "key"],
+        @["run", "--check", "--toggle", "key", "yes"], @["run", "--headless", "--list", "key", "x", "1"],
+        @["run", "--trace", "--target", "linux", "--trace"], @["run", "--log-file", ""],
+        @["run", "--target", "linux", "--check", "--target", "linux"],
+        @["run", "--headless", "--device", "x"], @["--headless", "--target", "linux"]]:
       expect UiError: discard parseCli(args)
 
   test "current project commands reject selectors but preserve event values":

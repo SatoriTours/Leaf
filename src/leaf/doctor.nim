@@ -40,9 +40,9 @@ proc supportedNimBanner(output: string): bool =
   (numbers[0], numbers[1], numbers[2]) >= (2, 2, 6) # leaf.nimble minimum, not an SDK pin
 
 proc doctorReport*(selection: Option[BuildSelection] = none(BuildSelection)): JsonNode =
-  var nim: string
+  var nim, nimError: string
   try: nim = compiler()
-  except CatchableError: discard
+  except CatchableError as error: nimError = error.msg
   let selected = selection.get(resolveBuild(backendNative))
   if selected.target == "web":
     result = %*{"implementation": "nim", "platform": hostTarget(), "architecture": hostCPU,
@@ -60,37 +60,45 @@ proc doctorReport*(selection: Option[BuildSelection] = none(BuildSelection)): Js
     result["host_available"] = %(reason.len == 0)
     if reason.len > 0: result["host_error"] = %reason
     return
+
+  var nimRan: bool
+  let nimVersion = version(nim, @["--version"], nimRan)
+  var sources, libraryError: string
+  try: sources = libraryPath()
+  except CatchableError as error: libraryError = error.msg
+
   if selected.target == "android":
     result = androidDoctorReport()
     result["nim"] = %nim
-    result["nim_version"] = version(nim, @["--version"])
-    if nim.len == 0: result["host_available"] = %false
-    return
-  let bundled = sdkGcc()
-  let gcc = if bundled.len > 0: bundled else: findExe("gcc")
-  let windres = findWindres(gcc)
-  var nimRan: bool
-  let nimVersion = version(nim, @["--version"], nimRan)
-  result = %*{"implementation": "nim", "nim": nim, "cc": gcc,
-    "platform": hostTarget(), "target": selected.target, "architecture": hostCPU,
-    "desktop_backend": (if selected.headlessOnly: "headless" else: "native"),
-    "tools": {"nim": nimVersion, "cc": version(gcc, @["--version"]),
-      "windres": version(windres, @["--version"])}}
-  try: result["library"] = %libraryPath()
-  except CatchableError as error: result["library_error"] = %error.msg
-  try:
-    selected.validateHost()
-    if selected.target == "linux" and (not nimRan or not supportedNimBanner(nimVersion.getStr)):
+    result["nim_version"] = nimVersion
+    if not result["host_available"].getBool: return
+  else:
+    let bundled = sdkGcc()
+    let gcc = if bundled.len > 0: bundled else: findExe("gcc")
+    let windres = findWindres(gcc)
+    result = %*{"implementation": "nim", "nim": nim, "cc": gcc,
+      "platform": hostTarget(), "target": selected.target, "architecture": hostCPU,
+      "desktop_backend": (if selected.headlessOnly: "headless" else: "native"),
+      "tools": {"nim": nimVersion, "cc": version(gcc, @["--version"]),
+        "windres": version(windres, @["--version"])}}
+    if libraryError.len > 0: result["library_error"] = %libraryError
+    else: result["library"] = %sources
+    try:
+      selected.validateHost()
+      if selected.target == "linux" and not selected.headlessOnly:
+        result["tools"]["gtk4"] = version(findExe("pkg-config"), @["--modversion", "gtk4"])
+        if gcc.len == 0:
+          result["host_available"] = %false
+          result["host_error"] = %"Linux GTK4 build requires GCC"
+          return
+    except CatchableError as error:
       result["host_available"] = %false
-      result["host_error"] = %"Nim compiler --version failed or did not report a compatible version (requires Nim >= 2.2.6)"
+      result["host_error"] = %error.msg
       return
-    if selected.target == "linux" and not selected.headlessOnly:
-      result["tools"]["gtk4"] = version(findExe("pkg-config"), @["--modversion", "gtk4"])
-      if gcc.len == 0 or result.hasKey("library_error"):
-        result["host_available"] = %false
-        result["host_error"] = %"Linux GTK4 build requires Nim, GCC and Leaf sources"
-        return
-    result["host_available"] = %true
-  except CatchableError as error:
-    result["host_available"] = %false
-    result["host_error"] = %error.msg
+
+  let reason = if nimError.len > 0: nimError
+    elif not nimRan or not supportedNimBanner(nimVersion.getStr):
+      "Nim compiler --version failed or did not report a compatible version (requires Nim >= 2.2.6); check NIM"
+    else: libraryError
+  result["host_available"] = %(reason.len == 0)
+  if reason.len > 0: result["host_error"] = %reason

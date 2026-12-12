@@ -12,7 +12,19 @@
 | Linux x86_64 / GTK | `leaf doctor --target linux --json` 查看 `host_available`，再用 `leaf run --target linux` 编译并打开书架窗口。 | 开发需 Nim、GCC、pkg-config 和 GTK 4.14 或更高的 GTK 4 开发文件。运行需兼容的 glibc、对应 GTK 4 运行库及图形会话。实际测试为 Ubuntu 24.04 系、GTK 4.14.5、X11。 |
 | Android / Views | `leaf build --target android` 生成 **debug APK**：`target/android/bookshelf.apk`，不会打开设备。只有获准安装时才用 `leaf run --target android --device SERIAL`，把 SERIAL 换成已授权 adb 设备的序列号。 | 构建需匹配的 Leaf/Nim、SDK Platform 36、Build Tools 36.0.0、NDK、JDK 21、Gradle 9.1.0 及离线依赖。调试运行另需 adb、API 26+ 和匹配 ABI（arm64-v8a 或 x86_64）的设备或模拟器。参见 [Android 入口与配置](../../docs/nim-api.md#android-入口)。 |
 
-**打开后的预期**：四本书 → 输入“设计”，只剩《设计心理学》和《写给大家看的设计书》 → 清空，恢复四本。桌面缩窄窗口可检查滚动。只检查共享逻辑时在同一目录执行 `leaf --check`；这是桌面 headless 路径，不打开窗口，不需要 GTK，也不会在 Android 上运行。
+**打开后的预期**：四本书 → 输入“设计”，只剩《设计心理学》和《写给大家看的设计书》 → 清空，恢复四本。桌面缩窄窗口可检查滚动。
+
+## 不打开窗口调试搜索
+
+在书架项目目录使用[桌面无窗口调试](../../docs/development.md#桌面无窗口调试)，无需 GTK，不会启动 Android 设备：
+
+```sh
+leaf doctor --headless --json
+leaf build --headless
+leaf run --headless --change search 设计 --list books 0 2 --stats --dump-tree target/books.json
+```
+
+搜索后列表计数为 2。`--list books 0 2` 让虚拟列表生成这两行，终端和 `target/books.json` 可看到《设计心理学》和《写给大家看的设计书》以及 `performance` 统计。只检查初始界面可运行 `leaf --check`。
 
 ## 哪些结果可以沿用
 

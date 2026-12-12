@@ -33,7 +33,19 @@ leaf --headless --click add
 leaf pack --target windows
 ```
 
-`NIM` 指定 Nim 编译器；`LEAF_LIBRARY` 指向包含 `leaf.nim` 的源码目录。安装 SDK 时默认使用随包编译器和源码。`--backend native` 可省略；其他后端被拒绝。Linux 原生 GUI 走 GTK；没有 GTK 时仍可用 `leaf --check` 或 `leaf --headless` 跑共享逻辑，不代表窗口通过。书架以外的三端应用入口见 [Notes 的 main.nim](../examples/native_notes/main.nim)，组件范围见[逐项台账](ui/component-gallery/README.md)；macOS 的最小 AppKit 范围和待验证项目见[原生验收](native-macos-validation.md)。
+`leaf doctor --json`（Android 加 `--target android`）退出 0 只表示已生成报告。原生目标除平台工具链外，还要求 `nim --version` 成功且首行报告 Nim 2.2.6 或更高版本，并能找到 Leaf 源码。若 `host_available` 为 `false`，按 `host_error` 排查；`NIM` 指定编译器，`LEAF_LIBRARY` 指向包含 `leaf.nim` 的源码目录。安装 SDK 时默认使用随包编译器和源码。
+
+`--backend native` 可省略；其他后端被拒绝。Linux 原生 GUI 走 GTK；没有 GTK 时仍可用 `leaf --check` 或 `leaf --headless` 跑共享逻辑，不代表窗口通过。书架以外的三端应用入口见 [Notes 的 main.nim](../examples/native_notes/main.nim)，组件范围见[逐项台账](ui/component-gallery/README.md)；macOS 的最小 AppKit 范围和待验证项目见[原生验收](native-macos-validation.md)。
+
+## 桌面无窗口调试
+
+在 Windows、Linux 或 macOS 本机执行，默认选择当前系统；可加 `--target windows`、`--target linux` 或 `--target macos` 明确本机目标，不支持桌面交叉编译。
+
+- `leaf doctor --headless --json` 可在项目外运行。它报告 `desktop_backend: "headless"`，跳过图形环境检查；可用不代表已编译成功或能打开窗口。
+- `leaf build --headless` 只编译，默认写入 `target/nim/app-headless`（Windows 加 `.exe`），不覆盖窗口版 `app`。也可用 `--output PATH` 指定输出。直接运行该程序时传 `--check` 或 `--headless`。
+- `leaf run --check` 编译并检查，不打印最终树；`leaf run --headless` 按顺序执行事件并输出 JSON。显式使用 `run` 时，`--check` 和 `--headless` 不能同时指定。两者都可加事件和 `--stats`，也可省略 `run` 使用原快捷方式（此时不带目标选项）。不指定这两个模式时，桌面 `leaf run` 仍启动窗口。
+
+`run` 支持[诊断选项](#诊断)，相对输出路径按执行命令时所在目录解析。事件参数按位置读取，例如 `--change search --target` 会把 `--target` 当成搜索文本。参见[书架调试示例](../examples/bookshelf/README.md#不打开窗口调试搜索)。
 
 ## Windows 开发监听
 

@@ -54,7 +54,8 @@ proc startBuild*(project: Project, output = "", cacheDirectory = "", isolatedCon
     return BuildJob(binary:mobile.binary,android:mobile)
   let directory = if cacheDirectory.len == 0: project.root / "target" / "nim" else: absolutePath(cacheDirectory)
   createDir(directory)
-  result = BuildJob(binary: if output.len == 0: directory / "app".addFileExt(ExeExt)
+  let name = if selected.headlessOnly: "app-headless" else: "app"
+  result = BuildJob(binary: if output.len == 0: directory / name.addFileExt(ExeExt)
     else: absolutePath(output.addFileExt(ExeExt)))
   var executable = compiler()
   var sources = libraryPath()

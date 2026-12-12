@@ -1,9 +1,14 @@
-import std/[unittest, os, tempfiles, json, strutils]
-import leaf/doctor
+import std/[unittest, os, tempfiles, json, strutils, options]
+import leaf/[android_tools, doctor, targets]
 
 # Real subprocesses expose which fixture tool doctor selected; no compiler is
 # needed to exercise version discovery. Copies keep this portable to Windows.
+let fixture = getAppFilename().splitFile.name
+if fixture in ["java", "pkg-config"]: quit(0)
 if commandLineParams() == @["--version"]:
+  if fixture == "nim":
+    echo getEnv("DOCTOR_NIM_BANNER")
+    quit(parseInt(getEnv("DOCTOR_NIM_EXIT")))
   echo "tool fixture: " & getAppFilename().parentDir.extractFilename
   quit(0)
 
@@ -16,13 +21,14 @@ proc tool(directory, name: string) =
 
 proc withTools(body: proc(root: string)) =
   let root = createTempDir("leaf doctor 中文 $ ", "")
-  let oldPath = getEnv("PATH")
-  let oldNim = getEnv("NIM")
-  let hadNim = existsEnv("NIM")
+  var saved: seq[(string, string, bool)]
+  for key in ["PATH", "NIM", "LEAF_LIBRARY", "DOCTOR_NIM_BANNER", "DOCTOR_NIM_EXIT",
+              "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_NDK_HOME", "JAVA_HOME", "GRADLE_HOME"]:
+    saved.add((key, getEnv(key), existsEnv(key)))
   defer:
-    putEnv("PATH", oldPath)
-    if hadNim: putEnv("NIM", oldNim)
-    else: delEnv("NIM")
+    for (key, value, present) in saved:
+      if present: putEnv(key, value)
+      else: delEnv(key)
     removeDir(root)
   tool(root / "compiler", "gcc")
   putEnv("NIM", getAppFilename())
@@ -73,22 +79,77 @@ when defined(linux):
           check "Nim" in report{"host_error"}.getStr
       )
 
-    test "only a successful first-line compatible Nim version identifies a usable compiler":
-      withTools(proc(root: string) =
-        let pc = root / "compiler/pkg-config"
-        writeFile(pc, "#!/bin/sh\nexit 0\n")
-        setFilePermissions(pc, {fpUserRead, fpUserExec})
-        let nim = root / "compiler/nim"
-        putEnv("NIM", nim)
-        for (suffix, code, expected) in [
-            ("2.2.6 [Linux: amd64]\nCompiled at 2025-10-31", 0, true),
-            ("2.10.0 [Linux: amd64]", 0, true),
-            ("unavailable", 0, false), ("", 0, false), ("\n2.2.6", 0, false),
-            ("2.2", 0, false), ("2.2.6x", 0, false), ("2.2.6.1", 0, false),
-            ("2.2.5 [Linux: amd64]", 0, false), ("2.2.6 [Linux: amd64]", 7, false)]:
-          writeFile(nim, "#!/bin/sh\nprintf '%s\\n' " & quoteShell("Nim Compiler Version " & suffix) &
-            "\nexit " & $code & "\n")
-          setFilePermissions(nim, {fpUserRead, fpUserWrite, fpUserExec})
-          checkpoint "version field=" & suffix & "; exit=" & $code
-          check doctorReport()["host_available"].getBool == expected
-      )
+template checkNativeTools(root: string, selection: BuildSelection) =
+  let nim = root / "compiler" / "nim".addFileExt(ExeExt)
+  tool(root / "compiler", "nim")
+  putEnv("NIM", nim)
+  putEnv("LEAF_LIBRARY", root)
+  writeFile(root / "leaf.nim", "")
+  for (suffix, code, expected) in [
+      ("2.2.6 [Linux: amd64]\nCompiled at 2025-10-31", 0, true),
+      ("2.10.0 [Linux: amd64]", 0, true),
+      ("fake\nNim Compiler Version 2.2.6", 0, false),
+      ("unavailable", 0, false), ("", 0, false), ("\n2.2.6", 0, false),
+      ("2.2", 0, false), ("2.2.6x", 0, false), ("2.2.6.1", 0, false),
+      ("2.2.5 [Linux: amd64]", 0, false), ("2.2.6 [Linux: amd64]", 7, false)]:
+    putEnv("DOCTOR_NIM_BANNER", "Nim Compiler Version " & suffix)
+    putEnv("DOCTOR_NIM_EXIT", $code)
+    checkpoint "version field=" & suffix & "; exit=" & $code
+    let report = doctorReport(some(selection))
+    check report["host_available"].getBool == expected
+    if not expected: check "Nim" in report{"host_error"}.getStr
+    let version = if selection.target == "android": report["nim_version"]
+                  else: report["tools"]["nim"]
+    check version.getStr.startsWith("Nim Compiler Version ")
+
+  putEnv("NIM", root / "missing")
+  let missing = doctorReport(some(selection))
+  check not missing["host_available"].getBool
+  check "NIM" in missing{"host_error"}.getStr
+  putEnv("NIM", nim)
+  putEnv("DOCTOR_NIM_BANNER", "Nim Compiler Version 2.2.6")
+  putEnv("DOCTOR_NIM_EXIT", "0")
+  removeFile(root / "leaf.nim")
+  let noSources = doctorReport(some(selection))
+  check not noSources["host_available"].getBool
+  check "LEAF_LIBRARY" in noSources{"host_error"}.getStr
+
+suite "native build prerequisites":
+  test "desktop requires a compatible Nim and Leaf sources":
+    withTools(proc(root: string) =
+      when defined(linux): tool(root / "compiler", "pkg-config")
+      checkNativeTools(root, resolveBuild(backendNative))
+    )
+
+  test "headless requires a compatible Nim and Leaf sources without GTK":
+    withTools(proc(root: string) =
+      checkNativeTools(root, resolveBuild(backendNative, headlessOnly = true))
+    )
+
+  test "unsupported desktop host takes precedence over an invalid Nim":
+    withTools(proc(root: string) =
+      let other = if hostTarget() == "windows": "linux" else: "windows"
+      let report = doctorReport(some(resolveBuild(backendNative, other)))
+      check not report["host_available"].getBool
+      check "cross compilation" in report["host_error"].getStr
+    )
+
+  test "Android requires a compatible Nim and Leaf sources but prioritizes toolchain errors":
+    withTools(proc(root: string) =
+      let android = resolveBuild(backendNative, "android")
+      for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_NDK_HOME", "JAVA_HOME", "GRADLE_HOME"]:
+        putEnv(key, root)
+      let bin = root / "toolchains/llvm/prebuilt" / androidNdkHost() / "bin"
+      tool(bin, "clang")
+      tool(root / "bin", "java")
+      let unavailable = doctorReport(some(android))
+      check not unavailable["host_available"].getBool
+      check "NDK readelf" in unavailable["host_error"].getStr
+      for path in [bin / "llvm-readelf".addFileExt(ExeExt), root / "bin/jar".addFileExt(ExeExt),
+          root / "platforms/android-36/android.jar", root / "build-tools/36.0.0/aapt2".addFileExt(ExeExt),
+          root / "build-tools/36.0.0/zipalign".addFileExt(ExeExt), root / "build-tools/36.0.0/lib/apksigner.jar",
+          root / "lib/gradle-gradle-cli-main-9.1.0.jar"]:
+        createDir(path.parentDir)
+        writeFile(path, "")
+      checkNativeTools(root, android)
+    )

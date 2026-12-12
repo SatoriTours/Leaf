@@ -23,7 +23,7 @@ type
     runArgs*, sdkArgs*: seq[string]
     ## `db init` is not a migration direction, so it is tracked separately.
     databaseInit*: bool
-    watching*, noOpen*: bool
+    watching*, noOpen*, headlessOnly*: bool
 
 proc parseDecimal(raw, option: string): int64 =
   if raw.len == 0: fail("missing value for " & option)
@@ -40,40 +40,53 @@ proc parseSteps(raw: string): int =
   if value <= 0 or value > int64(high(int)): fail("--steps must be a positive integer")
   int(value)
 
-proc parseRunArgs(args: seq[string], forWatch = false): seq[string] =
+proc parseBuildCommand(args: seq[string]): CliCommand
+
+proc parseRunArgs(args: seq[string]): CliCommand =
   ## Validate event arity before interpreting flags, so event text that happens
   ## to look like an option is preserved in order instead of being parsed.
+  let explicitRun = args[0] == "run"
+  let forWatch = args[0] == "--watch"
+  var selectors = @["run"]
+  var runArgs: seq[string]
   var events = 0
   var headless = false
   var stats = false
   var seen: seq[string]
-  var i = 0
+  var i = if explicitRun or forWatch: 1 else: 0
   while i < args.len:
     let flag = args[i]
     case flag
+    of "--target", "--backend", "--device", "--no-open":
+      if not explicitRun: fail("unknown option: " & flag)
+      selectors.add(flag)
+      if flag != "--no-open" and i + 1 < args.len:
+        inc i
+        selectors.add(args[i])
     of "--headless", "--check":
       if forWatch: fail("--watch cannot be combined with headless or event commands")
       if flag in seen: fail("duplicated option: " & flag)
+      if explicitRun and headless: fail("run cannot combine --headless and --check")
       seen.add(flag)
       headless = true
-      result.add(flag)
+      runArgs.add(flag)
     of "--stats":
       if forWatch: fail("--stats requires --headless or --check")
       if flag in seen: fail("duplicated option: " & flag)
       seen.add(flag)
       stats = true
-      result.add(flag)
+      runArgs.add(flag)
     of "--trace":
       if flag in seen: fail("duplicated option: " & flag)
       seen.add(flag)
-      result.add(flag)
+      runArgs.add(flag)
     of "--log-file", "--dump-tree":
       if flag in seen: fail("duplicated option: " & flag)
       if i + 1 >= args.len: fail("missing argument for " & flag)
       if args[i + 1].len == 0: fail("empty argument for " & flag)
       seen.add(flag)
-      result.add(flag)
-      result.add(args[i + 1])
+      runArgs.add(flag)
+      runArgs.add(args[i + 1])
       inc i
     of "--click", "--change", "--submit", "--toggle", "--list":
       if forWatch: fail("--watch cannot be combined with headless or event commands")
@@ -82,8 +95,8 @@ proc parseRunArgs(args: seq[string], forWatch = false): seq[string] =
         of "--change", "--submit", "--toggle": 2
         else: 3
       if i + count >= args.len: fail("missing argument for " & flag)
-      result.add(flag)
-      for offset in 1 .. count: result.add(args[i + offset])
+      runArgs.add(flag)
+      for offset in 1 .. count: runArgs.add(args[i + offset])
       case flag
       of "--toggle":
         # KEY is arbitrary text; only the BOOL argument is typed.
@@ -104,6 +117,15 @@ proc parseRunArgs(args: seq[string], forWatch = false): seq[string] =
     fail("event commands require --headless or --check")
   if stats and not headless:
     fail("--stats requires --headless or --check")
+  if explicitRun:
+    result = parseBuildCommand(selectors)
+    if result.target in ["android", "web"] and runArgs.len > 0:
+      fail("application options require a desktop target")
+  else:
+    result.kind = if forWatch: ccDeveloper else: ccRun
+    result.watching = forWatch
+  result.runArgs = runArgs
+  result.headlessOnly = headless
 
 proc parsePack(args: seq[string]): CliCommand =
   result.kind = ccPack
@@ -151,6 +173,10 @@ proc parseBuildCommand(args: seq[string]): CliCommand =
       result.noOpen = true
       inc i
       continue
+    if flag == "--headless" and command in ["build", "doctor"]:
+      result.headlessOnly = true
+      inc i
+      continue
     if flag == "--json" and command == "doctor":
       result.jsonOutput = true
       inc i
@@ -174,6 +200,8 @@ proc parseBuildCommand(args: seq[string]): CliCommand =
     of "--device":result.device = args[i + 1]
     else: result.output = args[i + 1]
     i += 2
+  if result.headlessOnly and result.target in ["android", "web", "ios"]:
+    fail("--headless requires a desktop target")
   if result.target == "ios" and (result.backend.len > 0 or result.output.len > 0):
     fail("iOS Simulator builds own their backend and output; omit --backend and --output")
   if result.noOpen and result.target != "web": fail("--no-open requires --target web")
@@ -300,8 +328,10 @@ proc parseCli*(args: seq[string]): CliCommand =
       result.migrationName = args[2]
       result.dryRun = args.len == 4
     else: fail("usage: leaf g scaffold|migration ...")
-  of "build", "run", "doctor":
+  of "build", "doctor":
     result = parseBuildCommand(args)
+  of "run":
+    result = parseRunArgs(args)
   of "pack":
     result = parsePack(args)
   of "db":
@@ -310,11 +340,8 @@ proc parseCli*(args: seq[string]): CliCommand =
     if args.len > 1 and args[1] in ["--target", "--no-open"]:
       result = parseBuildCommand(args)
     else:
-      result.kind = ccDeveloper
-      result.watching = true
-      result.runArgs = parseRunArgs(args[1 .. ^1], forWatch = true)
+      result = parseRunArgs(args)
   else:
     if not args[0].startsWith("--"):
       fail("unknown command: " & args[0] & "; commands operate on the current directory")
-    result.kind = ccRun
-    result.runArgs = parseRunArgs(args)
+    result = parseRunArgs(args)

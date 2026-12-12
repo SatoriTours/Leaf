@@ -169,7 +169,7 @@ proc smokeSdk*(sdkPath: string, headlessOnly = false) =
   discard run("--check")
   require(fileExists(root / "application.sqlite3"), "SQLite application database was not created")
   discard run("--check")
-  let binary = project / (when defined(windows): "target/nim/app.exe" else: "target/nim/app")
+  let binary = project / "target/nim" / "app-headless".addFileExt(ExeExt)
   require(fileExists(binary), "Application binary was not created")
   let taskText = "SDK 中文持久化"
   discard run("--headless", "--change", "task_draft", taskText, "--click", "task_add")

@@ -12,8 +12,20 @@ suite "explicit backend and headless toolchain selection":
     writeFile(root / "main.nim", "import leaf\nlet Root = defineComponent[int, int](\"NativeCliRoot\",\n  proc(ctx: MountContext, p: int): int = p,\n  proc(ctx: ComponentContext, p, m: int): UiDescription = host(text(\"CLI native headless\")))\nquit run(componentApplication(component(Root, 0), \"native\", 320, 200))\n")
     writeFile(root / "leaf.json", $(%*{"name":"NativeCli", "identifier":"org.leaf.nativecli",
       "version":"0.1.0", "entry":"main.nim", "include":["main.nim"], "backend":"native"}))
+    let desktop = root / "target/nim" / "app".addFileExt(ExeExt)
+    let headless = root / "target/nim" / "app-headless".addFileExt(ExeExt)
+    createDir(desktop.parentDir)
+    writeFile(desktop, "desktop")
     setCurrentDir(root)
+    check cli.main(@["build", "--headless"]) == 0
+    check fileExists(headless)
     check cli.main(@["--check"]) == 0
+    check cli.main(@["run", "--check", "--dump-tree", "main.nim"]) == 1
+    check cli.main(@["run", "--headless", "--target", hostTarget(), "--stats",
+      "--dump-tree", "tree.json"]) == 0
+    check parseFile(root / "tree.json").hasKey("performance")
+    let untouched = readFile(desktop) == "desktop"
+    check untouched
     when defined(windows) and defined(amd64):
       check cli.main(@["--watch", "--headless"]) == 1
     else:
@@ -153,7 +165,7 @@ suite "explicit backend and headless toolchain selection":
       for forbidden in ["leaf_gpui", "vulkan", "libgtk", "user32", "gdi32", "comctl32"]:
         check forbidden notin libraries.output.toLowerAscii
         check forbidden notin symbols.output.toLowerAscii
-      let instructions = parseFile(binary.parentDir / "cache" / "app.json")
+      let instructions = parseFile(binary.parentDir / "cache" / binary.extractFilename.changeFileExt("json"))
       let link = instructions["linkcmd"].getStr.toLowerAscii
       check "leaf_gpui" notin link and "vulkan" notin link
       var generated = ""

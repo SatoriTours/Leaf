@@ -23,7 +23,7 @@ suite "Nim project and headless tooling":
     let source = directory / "main.nim"
     writeFile(source, "echo \"native executable ready\"\n")
     let binary = build(readProject(source), selection=some(resolveBuild(backendNative, headlessOnly=not defined(windows))))
-    check binary.extractFilename == (when defined(windows): "app.exe" else: "app")
+    check binary.extractFilename == (when defined(windows): "app.exe" else: "app-headless")
     checkBuiltExecutable(binary)
 
   test "extensionless build output returns the executable actually produced by Nim":
