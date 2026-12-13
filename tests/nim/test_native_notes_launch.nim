@@ -18,7 +18,7 @@ suite "Leaf Notes launch options":
   test "default launch resolves the user notebook without creating it":
     let normal = parseLaunchOptions(@[])
     check normal.theme.isDarkTheme
-    check palette(normal.theme).canvas == 0x202020
+    check normal.theme == resolveNativeTheme(pinePaperTheme(ThemeMode.dark))
     check not normal.demo
     check not normal.help
     check normal.remaining.len == 0
@@ -62,13 +62,13 @@ suite "Leaf Notes launch options":
     let options = parseLaunchOptions(@["--demo", "--theme", "dark",
       "--headless", "--click", "save"])
     check options.demo
-    check options.theme == workbenchDark
+    check options.theme == leafDark
     check options.remaining == @["--headless", "--click", "save"]
 
   test "help and theme names":
     check parseLaunchOptions(@["--help"]).help
     check parseLaunchOptions(@["--theme", "system"]).theme == systemTheme
-    check parseLaunchOptions(@["--theme", "light"]).theme == workbenchLight
+    check parseLaunchOptions(@["--theme", "light"]).theme == leafLight
 
   test "invalid values and combinations are rejected":
     expect LaunchOptionError:

@@ -5,7 +5,7 @@ import ./[component_description,component_view]
 export component_description except component,ownsState,pageOutlet,outletSpec,PageOutletSpec,
   accountOwnedDescriptionBytes,ownedDescriptionBytes,sealMountContext,lifecycleRegistrationInternal,
   managedStateInternal,componentInstanceInternal,animationBindingsInternal,registerAnimationInternal,
-  ownsAnimationStateInternal,reducedMotionInternal,keyedNodeListInternal
+  ownsAnimationStateInternal,reducedMotionInternal,keyedNodeListInternal,renderContextInternal
 import ./component_lifecycle
 export component_lifecycle
 export component_view

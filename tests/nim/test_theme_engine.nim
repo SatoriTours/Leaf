@@ -1,5 +1,5 @@
 ## Stage 1 theme engine: one semantic source for every modern family.
-import std/[options, tables, unittest]
+import std/[math, options, tables, unittest]
 import leaf/[core, styles, backend, host_protocol, native_theme, overlay_protocol,
   select_protocol, popover_protocol, scroll_area_protocol]
 import leaf/backends/win32/capabilities
@@ -35,14 +35,51 @@ proc mounted(h, parent: uint64, node: Node): MountedEntity =
 proc tree(items: varargs[MountedEntity]): Table[NodeHandle, MountedEntity] =
   for item in items: result[item.handle] = item
 
+proc contrast(a, b: uint32): float64 =
+  proc luminance(rgb: uint32): float64 =
+    proc channel(shift: int): float64 =
+      let c = float64((rgb shr shift) and 255) / 255
+      if c <= 0.04045: c / 12.92 else: pow((c + 0.055) / 1.055, 2.4)
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+  let x = luminance(a)
+  let y = luminance(b)
+  (max(x, y) + 0.05) / (min(x, y) + 0.05)
+
 suite "unified preset palettes":
+  test "Pine Paper keeps controls, focus and small copy readable on each plane":
+    for theme in [leafLight, leafDark]:
+      let p = theme.palette
+      check p.controlLine == theme.themeToken(UiColorToken.input)
+      check contrast(p.controlLine, p.surface) >= 3
+      for plane in [p.canvas, p.panel, p.surface, p.accentSoft]:
+        check contrast(p.ink, plane) >= 7
+        check contrast(p.muted, plane) >= 4.5
+        check contrast(p.accent, plane) >= 3
+      for variant in UiVariant:
+        let surface = hexSrgb(p.surface)
+        let idle = buttonAppearance(theme, variant, surface)
+        let hover = buttonAppearance(theme, variant, surface, hot=true)
+        let down = buttonAppearance(theme, variant, surface, hot=true, disabled=false, pressed=true)
+        let off = buttonAppearance(theme, variant, surface, disabled=true)
+        check idle != hover
+        check down != hover
+        check off == buttonAppearance(theme, variant, surface, hot=true, disabled=true, pressed=true)
+        check contrast(idle.ring, p.surface) >= 3
+        for face in [idle, hover, down, off]:
+          check contrast(face.text, face.fill) >= 4.5
+      let danger = badgeAppearance(theme, UiVariant.destructive, hexSrgb(p.surface))
+      check contrast(danger.text, danger.fill) >= 4.5
+      check contrast(p.danger, p.surface) >= 4.5
+      check contrast(p.ink, theme.semanticStatus.inputBackground) >= 7
+      check not themeEnabled(theme, true)
+
   test "leaf preset resolves its warm paper and pine values in both modes":
     let light = themeToken(leafLight, UiColorToken.background)
     check light == 0xF2F1EE'u32
     check themeToken(leafLight, UiColorToken.card) == 0xFFFFFF'u32
     check themeToken(leafLight, UiColorToken.primary) == 0x24634E'u32
-    check themeToken(leafLight, UiColorToken.destructive) == 0xC23B3B'u32
-    check themeToken(leafDark, UiColorToken.background) == 0x171918'u32
+    check themeToken(leafLight, UiColorToken.destructive) == 0xAD3939'u32
+    check themeToken(leafDark, UiColorToken.background) == 0x18191A'u32
     check themeToken(leafDark, UiColorToken.primary) == 0x6BC2A0'u32
     check themeToken(leafDark, UiColorToken.primaryForeground) == 0x10241B'u32
 
@@ -67,8 +104,8 @@ suite "unified preset palettes":
     check palette(leafLight).accentHover == 0x1B4F3D'u32
     check palette(leafLight).accentSoft == 0xE4EFE9'u32
     check palette(leafLight).onAccent == 0xFFFFFF'u32
-    check palette(leafLight).danger == 0xC23B3B'u32
-    check palette(leafDark).canvas == 0x171918'u32
+    check palette(leafLight).danger == 0xAD3939'u32
+    check palette(leafDark).canvas == 0x18191A'u32
     check palette(leafDark).accent == 0x6BC2A0'u32
     check palette(leafDark).accentHover == 0x8AD7B8'u32
     check palette(cobaltLight).accentHover == 0x1D4ED8'u32
@@ -82,13 +119,13 @@ suite "unified preset palettes":
     check light.success == 0x1E7A56'u32
     check light.successSoft == 0xE5F4EC'u32
     check light.warning == 0xA86414'u32
-    check light.danger == 0xC23B3B'u32
-    check light.borderStrong == 0xBCB8AE'u32
-    check light.focusRingAlpha == 0.22
+    check light.danger == 0xAD3939'u32
+    check light.borderStrong == 0x68756E'u32
+    check light.focusRingAlpha == 0.75
     let dark = semanticStatus(leafDark)
     check dark.accentHover == 0x8AD7B8'u32
     check dark.dangerSoft == 0x3A2223'u32
-    check dark.focusRingAlpha == 0.26
+    check dark.focusRingAlpha == 0.75
     check semanticStatus(cobaltDark).accentHover == 0x74A6FF'u32
     check semanticStatus(inkLight).danger == 0xBA3B37'u32
     check semanticStatus(neutralLight).success == 0x16794F'u32
@@ -206,6 +243,31 @@ suite "theme family and color mode":
     check ord(cobaltDark) == 16
 
 suite "unified appearance resolution":
+  test "checked Toggle keeps selection through hover and press, disabled wins":
+    for theme in [leafLight, leafDark, galleryLight, workbenchDark]:
+      let p = theme.palette
+      let surface = hexSrgb(p.surface)
+      let idle = toggleAppearance(theme, surface, selected=true)
+      let hover = toggleAppearance(theme, surface, selected=true, hot=true)
+      let down = toggleAppearance(theme, surface, selected=true, pressed=true)
+      check idle.fill == p.accentSoft
+      for face in [idle, hover, down]:
+        check face.border == p.accent
+        check face.text == theme.themeToken(UiColorToken.accentForeground)
+      if theme in {leafLight, leafDark}:
+        check hover.fill != idle.fill
+        check down.fill notin [idle.fill, hover.fill]
+        check down == toggleAppearance(theme, surface, selected=true, hot=true, pressed=true)
+        for face in [idle, hover, down]:
+          check contrast(face.text, face.fill) >= 4.5
+      else:
+        check idle == hover
+        check idle == down
+      check toggleAppearance(theme, surface, selected=false, hot=true) ==
+        buttonAppearance(theme, UiVariant.outline, surface, hot=true)
+      check toggleAppearance(theme, surface, selected=true, hot=true, disabled=true, pressed=true) ==
+        buttonAppearance(theme, UiVariant.outline, surface, hot=true, disabled=true, pressed=true)
+
   test "primary, hover, outline and ghost read the theme's own palette":
     let white = srgb(1, 1, 1)
     check buttonAppearance(leafLight, UiVariant.default, white).fill == 0x24634E'u32
@@ -215,16 +277,16 @@ suite "unified appearance resolution":
     check buttonAppearance(neutralDark, UiVariant.default, white).fill == 0xF2F2F5'u32
     let outline = buttonAppearance(leafLight, UiVariant.outline, white)
     check outline.fill == 0xFFFFFF'u32
-    check outline.border == 0xCECBC2'u32
+    check outline.border == 0x818C86'u32
     check buttonAppearance(leafLight, UiVariant.outline, white, hot = true).fill ==
-      0xE4EFE9'u32
+      buttonColors(leafLight, hot=true).fill
     let ghost = buttonAppearance(leafLight, UiVariant.ghost, white)
     check ghost.fill == 0xFFFFFF'u32
     check buttonAppearance(leafLight, UiVariant.ghost, white, hot = true).fill ==
-      0xE4EFE9'u32
+      ghostButtonColors(leafLight, 0xFFFFFF, hot=true).fill
     check buttonAppearance(leafLight, UiVariant.secondary, white).fill == 0xEAE8E2'u32
     check buttonAppearance(leafLight, UiVariant.destructive, white).fill ==
-      0xC23B3B'u32
+      0xAD3939'u32
     # Different families never collapse onto one look-alike control.
     check buttonAppearance(inkLight, UiVariant.default, white).fill !=
       buttonAppearance(leafLight, UiVariant.default, white).fill
@@ -248,7 +310,7 @@ suite "unified appearance resolution":
     check box.mark == 0xFFFFFF'u32
     check box.text == 0x1F2421'u32
     let radio = checkAppearance(leafLight, UiRole.radioGroupItem, white)
-    check radio.border == 0xCECBC2'u32
+    check radio.border == 0x818C86'u32
     check radio.mark == 0x24634E'u32
     let checkedRadio = checkAppearance(leafLight, UiRole.radioGroupItem, white,
       checked = true)
@@ -258,7 +320,7 @@ suite "unified appearance resolution":
       checked = true).fill
     let invalid = checkAppearance(leafLight, UiRole.checkbox, white,
       invalid = true)
-    check invalid.border == 0xC23B3B'u32
+    check invalid.border == 0xAD3939'u32
     check checkAppearance(cobaltLight, UiRole.checkbox, white,
       checked = true).fill == 0x2563EB'u32
     expect ValueError:
@@ -271,7 +333,7 @@ suite "unified appearance resolution":
     check badgeAppearance(leafLight, UiVariant.default, white).fill == 0x24634E'u32
     check badgeAppearance(leafLight, UiVariant.default, white).text == 0xFFFFFF'u32
     check badgeAppearance(leafLight, UiVariant.secondary, white).fill == 0xEAE8E2'u32
-    check badgeAppearance(leafLight, UiVariant.destructive, white).fill == 0xC23B3B'u32
+    check badgeAppearance(leafLight, UiVariant.destructive, white).fill == 0xAD3939'u32
     check badgeAppearance(leafLight, UiVariant.link, white).text == 0x24634E'u32
     let outline = badgeAppearance(leafLight, UiVariant.outline, white)
     check outline.fill == 0xFFFFFF'u32

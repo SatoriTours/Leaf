@@ -66,7 +66,7 @@ type
     eye, bell, calendar, clock, home, menu, moreHorizontal,
     chevronUp, chevronLeft, arrowLeft, arrowRight,
     alertTriangle, checkCircle, xCircle, helpCircle,
-    tag, bookmark, sidebar, externalLink
+    tag, bookmark, sidebar, externalLink, leaf
 
   ReadingRole* {.pure.} = enum
     none, title, heading, paragraph, listItem, quote, messageBody, messageCaption

@@ -217,6 +217,9 @@ proc runtimeDriver*(runtime:Runtime):RuntimeDriver=runtime.driver
 proc withCanvasRenderer*(app: Application, renderer: CanvasRenderer): Application =
   result = app
   result.canvasRenderer = renderer
+proc applicationTheme*(runtime: Runtime): NativeTheme =
+  ## The resolved startup theme of this Runtime, including Application overrides.
+  runtime.app.nativeTheme
 proc applicationConfig*(runtime:Runtime):tuple[title:string,width,height:int]=
   (runtime.app.title,runtime.app.width,runtime.app.height)
 proc newDriverApplication*(title:string,width,height:int,

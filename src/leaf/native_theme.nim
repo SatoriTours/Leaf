@@ -52,6 +52,7 @@ proc themeEnabled*(theme: NativeTheme, highContrast: bool): bool =
   theme != systemTheme and not highContrast
 
 proc isShadcn*(theme: NativeTheme): bool = theme in {shadcnLight, shadcnDark}
+proc isPinePaper*(theme: NativeTheme): bool = theme in {leafLight, leafDark}
 proc isWorkbench*(theme: NativeTheme): bool = theme in {workbenchLight, workbenchDark}
 proc isGallery*(theme: NativeTheme): bool = theme in {galleryLight, galleryDark}
 proc isUnifiedTheme*(theme: NativeTheme): bool =
@@ -187,7 +188,8 @@ proc uiPalette*(theme: NativeTheme): UiPalette =
   of shadcnLight, shadcnDark: neutralPalette(theme.uiMode)
   of workbenchLight, workbenchDark: workbenchUiPalette(theme.uiMode)
   of galleryLight, galleryDark: galleryPalette(theme.uiMode)
-  of leafLight, leafDark: leafPalette(theme.uiMode)
+  of leafLight: static(leafPalette(UiColorMode.light))
+  of leafDark: static(leafPalette(UiColorMode.dark))
   of inkLight, inkDark: inkPalette(theme.uiMode)
   of neutralLight, neutralDark: refinedNeutralPalette(theme.uiMode)
   of cobaltLight, cobaltDark: cobaltPalette(theme.uiMode)
@@ -239,6 +241,22 @@ proc semanticStatus*(theme: NativeTheme): UiSemanticStatus =
   of matsuLight..workbenchDark, galleryLight..galleryDark:
     derivedStatus(theme.uiPalette, theme.uiMode)
 
+proc presetPalette(theme: NativeTheme): NativePalette =
+  # Preset-driven families: one source (uiPalette plus semanticStatus) for
+  # both the compact native palette and the standard-component painter.
+  let p = theme.uiPalette
+  let surface = p[UiColorToken.card]
+  let status = theme.semanticStatus
+  NativePalette(canvas: rgb24(p[UiColorToken.background]), surface: rgb24(surface),
+    panel: rgb24(p[UiColorToken.muted]), ink: rgb24(p[UiColorToken.foreground]),
+    muted: rgb24(p[UiColorToken.mutedForeground]),
+    line: rgb24(composite(p[UiColorToken.border], surface)),
+    controlLine: rgb24(composite(p[UiColorToken.input], surface)),
+    accent: rgb24(p[UiColorToken.primary]), accentHover: status.accentHover,
+    accentSoft: rgb24(p[UiColorToken.accent]),
+    onAccent: rgb24(p[UiColorToken.primaryForeground]),
+    danger: rgb24(p[UiColorToken.destructive]))
+
 proc palette*(theme: NativeTheme): NativePalette =
   case theme
   of systemTheme:
@@ -277,32 +295,11 @@ proc palette*(theme: NativeTheme): NativePalette =
       accentSoft: rgb24(p[UiColorToken.accent]),
       onAccent: rgb24(p[UiColorToken.primaryForeground]),
       danger: rgb24(p[UiColorToken.destructive]))
-  of leafLight..cobaltDark:
-    # Preset-driven families: one source (uiPalette plus semanticStatus) for
-    # both the compact native palette and the standard-component painter.
-    let p = theme.uiPalette
-    let surface = p[UiColorToken.card]
-    let status = theme.semanticStatus
-    NativePalette(canvas: rgb24(p[UiColorToken.background]), surface: rgb24(surface),
-      panel: rgb24(p[UiColorToken.muted]), ink: rgb24(p[UiColorToken.foreground]),
-      muted: rgb24(p[UiColorToken.mutedForeground]),
-      line: rgb24(composite(p[UiColorToken.border], surface)),
-      controlLine: rgb24(composite(p[UiColorToken.input], surface)),
-      accent: rgb24(p[UiColorToken.primary]), accentHover: status.accentHover,
-      accentSoft: rgb24(p[UiColorToken.accent]),
-      onAccent: rgb24(p[UiColorToken.primaryForeground]),
-      danger: rgb24(p[UiColorToken.destructive]))
-
-proc buttonColors*(theme: NativeTheme, primary=false, hot=false,
-                   pressed=false, disabled=false): NativeButtonColors =
-  let p = palette(theme)
-  if disabled:
-    return NativeButtonColors(fill: p.panel, border: p.line, text: p.muted)
-  if primary:
-    let fill = if hot or pressed: p.accentHover else: p.accent
-    return NativeButtonColors(fill: fill, border: fill, text: p.onAccent)
-  NativeButtonColors(fill: (if hot or pressed: p.accentSoft else: p.surface),
-    border: (if hot or pressed: p.accent else: p.controlLine), text: p.ink)
+  # Notes repaints many native children per resize. Resolve Pine's immutable
+  # tokens at compile time, not once per WM_CTLCOLOR / WM_ERASEBKGND.
+  of leafLight: static(presetPalette(leafLight))
+  of leafDark: static(presetPalette(leafDark))
+  of inkLight..cobaltDark: presetPalette(theme)
 
 proc blendRgb(base, ink, strength: uint32): uint32 =
   for shift in [0, 8, 16]:
@@ -310,9 +307,34 @@ proc blendRgb(base, ink, strength: uint32): uint32 =
     let foreground = (ink shr shift) and 0xff
     result = result or (((background * (100 - strength) + foreground * strength) div 100) shl shift)
 
+proc buttonColors*(theme: NativeTheme, primary=false, hot=false,
+                   pressed=false, disabled=false): NativeButtonColors =
+  let p = palette(theme)
+  if disabled:
+    return NativeButtonColors(fill: p.panel, border: p.line, text: p.muted)
+  if primary:
+    let fill = if pressed and theme.isPinePaper:
+        blendRgb(p.accentHover, (if theme.isDarkTheme: 0xFFFFFF'u32 else: 0'u32), 16)
+      elif hot or pressed: p.accentHover
+      else: p.accent
+    return NativeButtonColors(fill: fill, border: fill, text: p.onAccent)
+  if theme.isPinePaper and (hot or pressed):
+    let fill = blendRgb(p.surface, p.ink, if pressed: 13 else: 6)
+    return NativeButtonColors(fill: fill, border: theme.semanticStatus.borderStrong, text: p.ink)
+  NativeButtonColors(fill: (if hot or pressed: p.accentSoft else: p.surface),
+    border: (if hot or pressed: p.accent else: p.controlLine), text: p.ink)
+
 proc ghostButtonColors*(theme: NativeTheme, surface: uint32,
                         hot = false, disabled = false, pressed = false): NativeButtonColors =
   let p = palette(theme)
+  if theme.isPinePaper:
+    let selected = surface == p.accentSoft
+    let fill = if disabled or not (hot or pressed): surface
+      else: blendRgb(surface, p.ink, if pressed: 12 else: 6)
+    let text = if disabled: p.muted
+      elif selected: rgb24(theme.uiPalette[UiColorToken.accentForeground])
+      else: p.ink
+    return NativeButtonColors(fill: fill, border: fill, text: text)
   let fill = if theme.isWorkbench or theme.isUnifiedTheme:
       if disabled: surface
       elif pressed: blendRgb(p.accentSoft, p.ink, 14)

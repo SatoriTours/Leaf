@@ -18,8 +18,8 @@ proc main(): int =
     try:
       echo "SQLite: ", absolutePath(path)
       const theme = when defined(leafSystemTheme): systemTheme
-                    elif defined(leafDarkTheme): matsuDark
-                    else: matsuLight
+                    elif defined(leafDarkTheme): leafDark
+                    else: leafLight
       result = run(nativeListApp(storage).withNativeTheme(theme), args)
     finally:
       storage.close()

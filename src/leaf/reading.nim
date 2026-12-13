@@ -74,7 +74,7 @@ proc readingView*(title, source: string, key: string, metadata = ""): Node =
     if hasMetadata and i == 1:
       return column(@[text(metadata, key="reading-metadata", variant="secondary",
         styles=style({"width":"full", "height":"18"}), singleLine=true)],
-        styles=style({"width":"full", "padding":"2"}))
+        styles=style({"width":"full", "px":"5", "py":"2"}))
     let item = blocks[i - ord(hasMetadata and i > 1)]
     column(@[readingText(item.text, item.role, key="reading-text-" & $i)],
       styles=style({"width":"full", "padding":

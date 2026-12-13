@@ -1,6 +1,9 @@
 import ./cleanup_support
 import std/[unittest, os, tempfiles, tables, strutils, options]
-import leaf/[core, components, backend, native_layout, styles, host_protocol]
+import leaf/[core, components, backend, native_layout, native_theme, styles, host_protocol]
+import leaf/backend_session
+import leaf/backends/headless
+import leaf/backends/win32/capabilities
 import ../../examples/native_notes/[store, application]
 
 let base = createTempDir("leaf-notes-app-", "")
@@ -116,6 +119,90 @@ suite "Leaf Notes real application":
     check boxes["navigationHeader"].rect.y == boxes["listHeader"].rect.y
     check boxes["listHeader"].rect.y == boxes["editorToolbar"].rect.y
     check boxes["navigationHeader"].rect.height == boxes["editorToolbar"].rect.height
+
+  test "Pine Paper navigation and list keep selection and metadata in both modes":
+    let store = openNotesStore(base / "paper.sqlite3")
+    defer: store.close()
+    check notesApp(store).nativeTheme == leafDark
+    let first = $store.notes()[0].id
+    let second = $store.notes()[1].id
+    for theme in [leafLight, leafDark]:
+      let rt = newRuntime(notesApp(store, theme))
+      defer: rt.closeRuntime()
+      discard rt.materialize("notes", 0, 2)
+      check normalizeProps(rt.find("nav-all-surface").node).control.variant == some(variantSelected)
+      check normalizeProps(rt.find("card-" & first).node).control.variant == some(variantSelected)
+      check normalizeProps(rt.find("card-" & second).node).control.variant == some(variantSecondary)
+      for width in [520.0, 600.0, 1184.0]:
+        let boxes = notebookBoxes(rt.find("notebook"), width)
+        check boxes["search"].rect.height >= 36
+        check boxes["space"].rect.width >= 48
+        check boxes["listHeading"].rect.width >= 64
+        check boxes["nav-all"].rect.width >= 88
+        check boxes["editorPath"].rect.width >= 24
+        check boxes["editor"].rect.x + boxes["editor"].rect.width <= width + 0.01
+        check boxes["resultCount"].rect.width >= 48
+        if width == 1184:
+          check boxes["edit"].rect.width == 96
+          check boxes["resultCount"].rect.width >= 60
+      let details = notebookBoxes(rt.find("details-" & first), 110)
+      let meta = details["meta-" & first].rect
+      let date = details["date-" & first].rect
+      check date.width >= 36
+      check date.y == meta.y
+      check date.x >= meta.x + meta.width + 4
+      check details["excerpt-" & first].rect.x == meta.x
+      let mark = normalizeHostProps(rt.find("leafMark").node, hostCompatible)
+      check mark.normalized.control.buttonIcon == ButtonIcon.leaf
+      discard rt.materialize("reading", 0, 3)
+      let blocks = rt.find("reading").children
+      require blocks.len >= 3
+      let title = notebookBoxes(blocks[0], 250)["reading-text-0"].rect
+      let metadata = notebookBoxes(blocks[1], 250)["reading-metadata"].rect
+      let paragraph = notebookBoxes(blocks[2], 250)["reading-text-2"].rect
+      check title.x == metadata.x
+      check paragraph.x == metadata.x
+      discard rt.dispatch("note-" & second, Event(kind: click))
+      discard rt.materialize("notes", 0, 2)
+      check normalizeProps(rt.find("card-" & second).node).control.variant == some(variantSelected)
+      rt.enterEdit()
+      discard rt.dispatch("title", Event(kind: change, value: "  "))
+      discard rt.dispatch("save", Event(kind: click))
+      check normalizeProps(rt.find("title").node).control.variant == some(variantDanger)
+      check normalizeProps(rt.find("body").node).control.multiline == some(true)
+      discard rt.dispatch("title", Event(kind: change, value: "修正标题"))
+      check normalizeProps(rt.find("title").node).control.variant == some(variantPrimary)
+
+  test "Notes follows the final application theme in both override directions":
+    let store = openNotesStore(base / "theme-overrides.sqlite3")
+    defer: store.close()
+    let first = $store.notes()[0].id
+    let paper = notesApp(store)
+    let classic = notesApp(store, systemTheme)
+    for app in [paper, classic, notesApp(store, workbenchDark),
+        paper.withNativeTheme(workbenchDark), paper.withTheme(graphiteTheme()),
+        classic.withNativeTheme(leafLight), classic.withTheme(pinePaperTheme(ThemeMode.dark)),
+        paper.withNativeTheme(systemTheme)]:
+      let theme = app.nativeTheme
+      checkpoint $theme
+      let rt = newRuntime(app)
+      defer: rt.closeRuntime()
+      let sink = newRecordingBackend(win32Capabilities(theme))
+      let session = attachBackend(rt, sink.backend,
+        HostContext(sessionId: 1, mountGeneration: 1, contentWidth: 520,
+          contentHeight: 560, scale: 1), compatible)
+      defer: session.dispose()
+      let branded = theme in {leafLight, leafDark}
+      let selected = if branded or theme.isWorkbench: variantSelected else: variantPrimary
+      check rt.find("navigationHeader").children.len == (if branded: 2 else: 1)
+      check rt.find("space").node.text == "笔记库"
+      check normalizeProps(rt.find("nav-all-surface").node).control.variant == some(selected)
+      discard rt.materialize("notes", 0, 1)
+      check normalizeProps(rt.find("card-" & first).node).control.variant == some(selected)
+      check normalizeProps(rt.find("note-" & first).node).decoration.weight.isSome == branded
+      rt.enterEdit()
+      check rt.find("navigationHeader").children.len == (if branded: 2 else: 1)
+      check normalizeProps(rt.find("body").node).control.multiline == some(true)
 
   test "real workbench navigation preserves icon, name and selection through host normalization":
     let store = openNotesStore(base / "native-appearance.sqlite3")

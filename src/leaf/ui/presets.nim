@@ -57,38 +57,38 @@ proc leafPalette*(mode: UiColorMode): UiPalette =
   ## A1: Warm Paper + Pine (default modern Leaf aesthetic).
   if mode == UiColorMode.dark:
     buildPalette(
-      bg = 0x171918'u32, fg = 0xECEFEA'u32, card = 0x232725'u32,
-      muted = 0x1D201E'u32, mutedFg = 0xA6B0A9'u32, secondary = 0x272C29'u32,
-      accent = 0x22372E'u32, accentFg = 0x8AD7B8'u32,
+      bg = 0x18191A'u32, fg = 0xF0F0EE'u32, card = 0x27282A'u32,
+      muted = 0x202123'u32, mutedFg = 0xB2B5B4'u32, secondary = 0x323436'u32,
+      accent = 0x263E36'u32, accentFg = 0x8AD7B8'u32,
       primary = 0x6BC2A0'u32, primaryFg = 0x10241B'u32,
-      destructive = 0xEF7B7B'u32, border = 0x2F3532'u32, input = 0x434C47'u32,
-      ring = 0x6BC2A0'u32, sidebar = 0x171918'u32)
+      destructive = 0xEF7B7B'u32, border = 0x393B3D'u32, input = 0x77817E'u32,
+      ring = 0x6BC2A0'u32, sidebar = 0x18191A'u32)
   else:
     buildPalette(
       bg = 0xF2F1EE'u32, fg = 0x1F2421'u32, card = 0xFFFFFF'u32,
       muted = 0xF7F6F3'u32, mutedFg = 0x5E6660'u32, secondary = 0xEAE8E2'u32,
       accent = 0xE4EFE9'u32, accentFg = 0x1B4F3D'u32,
       primary = 0x24634E'u32, primaryFg = 0xFFFFFF'u32,
-      destructive = 0xC23B3B'u32, border = 0xE4E2DC'u32, input = 0xCECBC2'u32,
+      destructive = 0xAD3939'u32, border = 0xE4E2DC'u32, input = 0x818C86'u32,
       ring = 0x24634E'u32, sidebar = 0xF2F1EE'u32)
 
 proc leafStatus*(mode: UiColorMode): UiSemanticStatus =
   if mode == UiColorMode.dark:
     UiSemanticStatus(
-      accentHover: 0x8AD7B8'u32, borderStrong: 0x4F5954'u32,
-      textMuted: 0x758078'u32, inputBackground: 0x1A1D1B'u32,
+      accentHover: 0x8AD7B8'u32, borderStrong: 0x969D99'u32,
+      textMuted: 0xA6AAA8'u32, inputBackground: 0x1B1C1D'u32,
       success: 0x6BC2A0'u32, successSoft: 0x1D332A'u32,
       warning: 0xE5B15E'u32, warningSoft: 0x352B1B'u32,
       danger: 0xEF7B7B'u32, dangerSoft: 0x3A2223'u32,
-      focusRingAlpha: 0.26)
+      focusRingAlpha: 0.75)
   else:
     UiSemanticStatus(
-      accentHover: 0x1B4F3D'u32, borderStrong: 0xBCB8AE'u32,
-      textMuted: 0x8B938D'u32, inputBackground: 0xFFFFFF'u32,
+      accentHover: 0x1B4F3D'u32, borderStrong: 0x68756E'u32,
+      textMuted: 0x626B66'u32, inputBackground: 0xFFFFFF'u32,
       success: 0x1E7A56'u32, successSoft: 0xE5F4EC'u32,
       warning: 0xA86414'u32, warningSoft: 0xFBF1E1'u32,
-      danger: 0xC23B3B'u32, dangerSoft: 0xFBEAEA'u32,
-      focusRingAlpha: 0.22)
+      danger: 0xAD3939'u32, dangerSoft: 0xFBEAEA'u32,
+      focusRingAlpha: 0.75)
 
 proc inkPalette*(mode: UiColorMode): UiPalette =
   ## A2: Warm Paper + Ink Monochrome.

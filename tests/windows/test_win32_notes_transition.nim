@@ -387,7 +387,7 @@ proc run() =
       if line.startsWith("## "):
         layoutMarker=line[3..^1]
         break
-    let app=notesApp(db,workbenchLight)
+    let app=notesApp(db,leafLight)
     doAssert (app.width,app.height)==(startWidth,startHeight)
     runWindow(app,layout)
     doAssert db.notes()==baseline
@@ -395,14 +395,14 @@ proc run() =
     witness=openDatabaseReadOnly(path)
     try:
       beforeEdit=dataVersion() # same independent connection across read/cancel/save
-      runWindow(notesApp(db,workbenchLight),editNote)
+      runWindow(notesApp(db),editNote)
     finally: witness.close()
   finally: db.close()
   db=openNotesStore(path)
   try:
     let record=db.loadNote(original.id)
     doAssert not db.seeded and record.title==savedTitle and record.body==savedBody
-    runWindow(notesApp(db,workbenchLight),reopenNote)
+    runWindow(notesApp(db,leafLight),reopenNote)
   finally: db.close()
   echo "NOTES.TASK.PASS read draft, cancel, save, reopen SQLite and HWND"
   runWindow(bookshelfApp(),filterShelf)

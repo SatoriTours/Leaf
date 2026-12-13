@@ -19,9 +19,9 @@ let settings = standard.card(@[
     standard.button("取消", variant=UiVariant.outline)])])
 ```
 
-应用必须显式选择 `.withNativeTheme(shadcnLight)` 或 `shadcnDark`；原有默认系统／松石主题不变。未声明标准角色能力的后端会拒绝，而不是降级为旧样式。标准入口暂限 Windows 原生后端。
+Win32 下需显式选择非系统主题。上例可用 `.withNativeTheme(shadcnLight)` 或 `shadcnDark` 保持 Neutral 外观，也可用[松石 Pine Paper](../nim-api.md#松石主题)。未声明标准角色能力的后端会拒绝，而不是降级为旧样式。
 
-Button 支持 default／destructive／outline／secondary／ghost／link、normal／xs／sm／lg 及 icon 尺寸。icon 尺寸只约束方形布局，不附带图标资产；link 仍是按钮，不承诺浏览器链接语义。loading 禁止激活，不自动增加动画。Input 继续使用系统 EDIT，支持 controlled onChange、invalid、resetToken；不是自绘输入实现。Textarea 明确使用 multiline EDIT、默认最小64 DIP，`height=96` 可指定本页高度；不是自动内容高度／可拖拽 CSS textarea。它保留原生换行、撤销及选区。Label／Field 提供垂直分组、邻接原生标签及字段消息；受限的原生文字可访问性见下文，不包含完整 orientation／fieldset／ARIA 关系。
+Button 支持 default／destructive／outline／secondary／ghost／link、normal／xs／sm／lg 及 icon 尺寸。icon 尺寸只约束方形布局。独立矢量标记可用 `leaf/ui/icons` 的 `icon(ButtonIcon.leaf, "叶")`，文字提供可访问名称；link 仍是按钮，不承诺浏览器链接语义。loading 禁止激活，不自动增加动画。Input 继续使用系统 EDIT，支持 controlled onChange、invalid、resetToken；不是自绘输入实现。Textarea 明确使用 multiline EDIT、默认最小64 DIP，`height=96` 可指定本页高度；不是自动内容高度／可拖拽 CSS textarea。它保留原生换行、撤销及选区。Label／Field 提供垂直分组、邻接原生标签及字段消息；受限的原生文字可访问性见下文，不包含完整 orientation／fieldset／ARIA 关系。
 
 ## 实际入口
 

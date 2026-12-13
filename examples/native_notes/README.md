@@ -2,7 +2,9 @@
 
 [示例目录](../README.md) · [入口](main.nim) · [启动参数](launch_options.nim) · [界面组件](application.nim) · [SQLite 存储](store.nim)
 
-一个用 **Nim 组件状态、Win32 系统控件与 SQLite** 写的三栏笔记应用：中性深色（默认）／浅色外观，左栏搜索、中栏虚拟列表、右栏默认阅读、按需打开真实编辑器。标题与正文草稿只在点“保存”时写库；新建、收藏、归档是独立的即时操作。不是 WebView，也不是 HTML 设计稿。
+一个用 **Nim 组件状态、Win32 系统控件与 SQLite** 写的三栏笔记应用：松石 Pine Paper 深色（默认）／浅色外观，左栏搜索、中栏虚拟列表、右栏默认阅读、按需打开真实编辑器。标题与正文草稿只在点“保存”时写库；新建、收藏、归档是独立的即时操作。不是 WebView，也不是 HTML 设计稿。
+
+以下为 2026-11-22 旧版工作台实窗，供对照布局和交互，不是新版松石主题截图。
 
 [浅色主窗](../../docs/screenshots/leaf-notes-theme-20261122/notes-light.png) · [深色主窗](../../docs/screenshots/leaf-notes-theme-20261122/notes-dark.png) · [原图来源和验收范围](../../docs/screenshots/leaf-notes-theme-20261122/README.md)
 
@@ -26,21 +28,21 @@
 
 ## 复用默认控件与主题
 
-Notes 用 `leaf/widgets` 的原生 `button`、`input`、`text`、`separator` 组合布局；搜索框和编辑态的标题、正文都是原生 EDIT 控件。下面为另一应用选择相同的中性工作台主题，不需要复制 Notes 样式：
+Notes 用 `leaf/widgets` 的原生 `button`、`input`、`text`、`separator` 组合布局；搜索框和编辑态的标题、正文都是原生 EDIT 控件。桌面版在导航与摘要中使用同一个选中面板，叶片标记不占用键盘焦点。其他应用可以直接使用[共享主题与控件](../../docs/nim-api.md#松石主题)：
 
 ```nim
 import leaf/[core, widgets, native_theme]
 
 # app 是已有的 Application。
-let darkApp = app.withNativeTheme(workbenchDark)
+let darkApp = app.withTheme(pinePaperTheme(ThemeMode.dark))
 let navigation = button("新建", variant = "ghost")
 let search = input("", placeholder = "搜索笔记")
 let save = button("保存", variant = "primary")
 ```
 
-[浅色共享组件原图](../../docs/screenshots/leaf-notes-theme-20261122/components-light.png) · [深色共享组件原图](../../docs/screenshots/leaf-notes-theme-20261122/components-dark.png)
+旧版工作台：[浅色共享组件原图](../../docs/screenshots/leaf-notes-theme-20261122/components-light.png) · [深色共享组件原图](../../docs/screenshots/leaf-notes-theme-20261122/components-dark.png)
 
-`workbenchLight`、`workbenchDark` 是可选的库主题。未显式调用 `withNativeTheme` 的应用仍使用系统外观；`system` 以及高对比模式不强制绘制工作台配色。系统负责窗框。阅读态用 `leaf/reading` 的共享原生文本和变高滚动列表，可复用 `readingView(title, source, key="reader")`；编辑态仍是纯文本、原生 EDIT，没有富文本编辑器或 WebView。
+阅读态用 `leaf/reading` 的共享原生文本和变高滚动列表，可复用 `readingView(title, source, key="reader")`；编辑态仍是纯文本、原生 EDIT，没有富文本编辑器或 WebView。
 
 ## 从干净 checkout 构建并运行（Windows x64）
 
@@ -76,7 +78,7 @@ Seed: created
 | （默认） | 用户库 `%APPDATA%\leaf-notes\notes.sqlite3` |
 | `--demo` | 每次启动在 `%TEMP%\leaf-notes-demo\demo-<UTC>-<pid>\` 新建一个数据集，并打印路径与 `Reopen:` 命令；不删除、不复用旧数据集 |
 | `--database PATH` | 打开指定数据库（含上面打印的演示库路径），用于重开同一个数据集 |
-| `--theme light\|dark\|system` | 启动主题：默认 `dark`，`light` 是暖白版本，`system` 用 Windows 控件外观；运行中不切换 |
+| `--theme light\|dark\|system` | 启动主题：默认 `dark` 为石墨深色，`light` 为暖白，`system` 用 Windows 控件外观；运行中不切换 |
 | `--help` | 打印用法 |
 
 - `--demo` 与 `--database` 互斥（任何顺序、后面跟 `--headless` 也一样），冲突在打开数据库前就报错退出，不创建、不改动任何文件。
@@ -152,6 +154,6 @@ nim c -r --out:target/nim/test_runner scripts/test.nim   # 全量共享套件
 
 ## 边界与验证状态
 
-- [2026-11-22 Windows 11 实窗批次](../../docs/screenshots/leaf-notes-theme-20261122/README.md)已在 96 DPI 独立验收，包含浅深阅读、600 DIP 读写与键盘滚动，以及保存、关闭重开、筛选保存和整理操作。
+- [2026-11-22 Windows 11 实窗批次](../../docs/screenshots/leaf-notes-theme-20261122/README.md)为旧版 96 DPI 验收记录；新版松石仍需实窗复验。旧版覆盖浅深阅读、600 DIP 读写与键盘滚动，以及保存、关闭重开、筛选保存和整理操作。
 - 未验证中文 IME、非 96 DPI 或混合缩放、高对比、读屏器、触摸或跨平台。阅读区可用真实 Tab 和 End 操作，但 Windows 内建 UI Automation 未报告该阅读区可键盘聚焦。
 - 未保存的草稿不跨进程保留。旧示例库不会重新播种或因进入阅读态而改写。

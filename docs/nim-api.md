@@ -91,7 +91,13 @@ Web DOM 的普通容器和控件支持 `min_width`、`max_width`、`min_height`�
 
 可信 input 经宿主队列投递。组合期间保留浏览器草稿，确认时最多投递一次 Change；没有实际改值的取消不产生 Change。单行非组合 Enter 提交，多行 Enter 由浏览器处理。部分 Chromium 输入路径的最后一个可信 input 仍标记为 composing，随后只有不可信的 compositionend；此时等待后续可信的结束信号（例如非组合确认键释放或焦点离开），不把脚本事件、超时或未确认的草稿当作提交。
 
-选择松石主题后，`column`／`row` 的 `variant="primary"` 使用内容表面、`"secondary"` 使用面板底色，默认继承父容器；`button(..., variant="ghost")` 是安静的文字操作。`input(..., variant="primary")` 用于标题，`"ghost"` 用于无常驻边框的正文，聚焦仍有提示。完整应用见 [Leaf Notes](../examples/native_notes/README.md)，不代表支持任意 decoration 或 Android 多行输入。
+### 松石主题
+
+用 `app.withTheme(pinePaperTheme())` 选择暖白浅色，传入 `ThemeMode.dark` 选择石墨深色；对应的原生枚举是 `leafLight`、`leafDark`。未选择主题的应用仍用系统外观，旧的 `matsuLight`／`matsuDark` 和 `workbenchLight`／`workbenchDark` 仍可显式选择。Win32 高对比模式使用系统绘制。
+
+组件渲染时可用 `ctx.applicationTheme` 读取当前应用最终配置的启动主题（与 `runtime.applicationTheme` 相同）。它反映创建 Runtime 前的 `withNativeTheme` 或 `withTheme` 覆盖，不跟踪窗口内的运行期明暗切换。
+
+Win32 下，`column`／`row` 默认继承父容器，`variant="primary"` 为内容表面，`"secondary"` 为面板，`"selected"` 标出选中行。把 `button(..., variant="ghost", leading=true)` 直接放在选中行内，左侧会显示细标记。按钮默认是主操作，次操作用 `"secondary"`。输入框的 `"primary"` 和 `"ghost"` 分别适合标题和正文，聚焦时显示边框；`"danger"` 用于校验错误，应同时提供错误说明。见 [Leaf Notes](../examples/native_notes/README.md)。
 
 <details>
 <summary>DSL、样式与容器组合规则</summary>

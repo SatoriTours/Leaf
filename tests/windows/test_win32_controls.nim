@@ -1419,6 +1419,44 @@ suite "incremental native layout work":
     for i in 0..<10:
       check findText(f.h.windowHandle, "new " & $i) != nil
 
+  test "single-line STATIC repaints once after the new width and clip are installed":
+    const caption = "松石笔记摘要 — a long single line"
+    var label, ordinary: HWND
+    var events: seq[string]
+    var c = systemWin32Calls()
+    let position = c.windowPos
+    let region = c.setRegion
+    let invalidate = c.invalidate
+    c.windowPos = proc(w, after: HWND, x,y,width,height: int32, flags: UINT): BOOL =
+      result = position(w,after,x,y,width,height,flags)
+      if w == label: events.add("position")
+    c.setRegion = proc(w: HWND, r: HRGN, redraw: BOOL): int32 =
+      result = region(w,r,redraw)
+      if w == label: events.add("clip")
+    c.invalidate = proc(w: HWND, rect: pointer, erase: BOOL): BOOL =
+      if w == label: events.add(if rect == nil and erase != 0: "repaint" else: "partial")
+      if w == ordinary: events.add("ordinary")
+      invalidate(w,rect,erase)
+    let f = mounted(proc(): Node =
+      column(@[text(caption, key="excerpt", singleLine=true,
+          styles=style({"width":"full", "height":"18"})),
+        text("ordinary", key="other", styles=style({"width":"full", "height":"18"}))]), c, leafLight)
+    defer: f.h.destroyHost()
+    label = findText(f.h.windowHandle, caption)
+    ordinary = findText(f.h.windowHandle, "ordinary")
+    require label != nil and ordinary != nil
+    check (GetWindowLongW(label, GWL_STYLE) and 0x4000) != 0 # SS_ENDELLIPSIS
+    let ctx = f.h.context
+    for width in [120.0, ctx.contentWidth]:
+      let size = DipSize(width: width, height: ctx.contentHeight)
+      events.setLen(0)
+      f.win.relayout(size, int(ctx.scale * 96))
+      check events == @["position", "clip", "repaint"]
+      check IsWindow(label) != 0
+      events.setLen(0)
+      f.win.relayout(size, int(ctx.scale * 96))
+      check events.len == 0
+
   test "identical geometry submits no position region visibility or order calls":
     var positions, regions, shows: int
     var c = systemWin32Calls()

@@ -10,20 +10,20 @@
 
 ## 松石主题（开发中）
 
-示例已默认选择浅色松石；框架其他应用默认仍保留系统外观。启动配置可显式选择：
+示例默认使用[松石 Pine Paper](../../docs/nim-api.md#松石主题) 浅色。可用 `-d:leafDarkTheme` 或 `-d:leafSystemTheme` 编译深色或系统外观，也可在应用中显式选择：
 
 ```nim
-let themedApp = app.withNativeTheme(matsuDark) # 或 matsuLight / systemTheme
+let themedApp = app.withNativeTheme(leafDark) # 或 leafLight / systemTheme
 quit run(themedApp)
 ```
 
 已实现真实 EDIT 的圆角外框／文字居中、字体层级、主次按钮、通知开关与确定进度主题。保存／重置均为 96×32 DIP；EDIT 仍由系统处理输入与选区。空名称就地报错且不增加提交次数；保存记录姓名／通知快照，修改后显示未保存，恢复原值后重新显示已记录。**保存不写数据库。**
 
-深色占位提示与可选 DWM 深色标题栏已接入，最新三主题真实表单回归及正常退出均通过；列表／生成模板的焦点修复也已在恢复后的 Windows 环境完成开发复测。不是完整 V3 工作台：原生下拉、完整现场 IME／DPI／高对比及独立验收仍未完成。语义样式可通过 `text(..., variant="primary" | "secondary" | "danger")` 和 `input(..., variant="danger")` 选择；任意 decoration 仍未开放。
+深色占位提示与可选 DWM 深色标题栏已接入。下列图片和验证记录来自旧版松石，不代表 Pine Paper 已通过实窗验收。不是完整 V3 工作台：原生下拉、完整现场 IME／DPI／高对比及独立验收仍未完成。语义样式可通过 `text(..., variant="primary" | "secondary" | "danger")` 和 `input(..., variant="danger")` 选择；任意 decoration 仍未开放。
 
 [真实浅色实拍](../../docs/design/previews/native-win32/forms-light-v2.png) · [深色实拍](../../docs/design/previews/native-win32/forms-dark-v2.png) · [错误态](../../docs/design/previews/native-win32/forms-error-dark-v2.png) · [实现与验证边界](../../docs/design/native-skin-status.md)
 
-新图为 96 DPI、656×759 原始开发截图，未代替根 README 的最终高清采集。
+旧图为 96 DPI、656×759 原始开发截图，未代替根 README 的最终高清采集。
 
 ## 运行
 

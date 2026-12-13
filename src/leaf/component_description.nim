@@ -1,7 +1,7 @@
 ## Immutable host/component descriptions. Erased models remain in Nim; neither
 ## component definitions nor callbacks are part of the host wire protocol.
 import std/[options,tables,sets,macros,unicode]
-import ./[core,component_state,task_service,animation_binding]
+import ./[core,component_state,task_service,animation_binding,native_theme]
 export component_state.State,component_state.StateWriteResult,
   component_state.StateEqual,component_state.StateSnapshot
 
@@ -23,6 +23,7 @@ type
     animations:seq[AnimationBinding]
     reducedMotion:bool
   ComponentContext* = ref object
+    theme: NativeTheme
     store:StateStore
     attempt:StateAttempt
     owner:uint64
@@ -147,6 +148,13 @@ proc lifecycleRegistrationInternal*(ctx:MountContext):OwnerRegistration=
 proc newComponentContext*(store:StateStore,attempt:StateAttempt,owner:uint64,
     invalidateOwner:proc(owner:uint64) {.closure.}=nil):ComponentContext=
   ComponentContext(store:store,attempt:attempt,owner:owner,invalidateOwner:invalidateOwner)
+proc renderContextInternal*(store: StateStore, attempt: StateAttempt, owner: uint64,
+    theme: NativeTheme, invalidateOwner: proc(owner: uint64) {.closure.}): ComponentContext =
+  result = newComponentContext(store, attempt, owner, invalidateOwner)
+  result.theme = theme
+proc applicationTheme*(ctx: ComponentContext): NativeTheme =
+  ## Application configuration, not a nested UI provider or an OS setting.
+  ctx.theme
 proc accountOwnedDescriptionBytes*(ctx: MountContext, bytes: int) =
   ## Initialization-only charge for configuration/description bytes owned by the
   ## component being mounted. Subtraction keeps the check overflow-free. A

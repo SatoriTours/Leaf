@@ -187,18 +187,26 @@ proc semanticRing(theme: NativeTheme, surface: SrgbColor, invalid: bool): uint32
   let p = theme.uiPalette
   let base = opaque(p[if invalid: UiColorToken.destructive else: UiColorToken.ring])
   let alpha = theme.semanticStatus.focusRingAlpha +
-    (if invalid: 0.12 else: 0.0)
+    (if invalid and not theme.isPinePaper: 0.12 else: 0.0)
   rgb24(composite(srgb(base.r, base.g, base.b, alpha), surface))
 
 proc buttonAppearance*(theme: NativeTheme, variant: UiVariant,
-    surface: SrgbColor, hot = false, disabled = false): UiPaintColors =
+    surface: SrgbColor, hot, disabled, pressed: bool): UiPaintColors =
   ## Theme-driven paint colours. shadcn and gallery keep their exact former
   ## maths; every other modern family resolves from its own two sources.
+  let active = hot or pressed
+  if theme.isPinePaper and variant in {UiVariant.default, UiVariant.outline, UiVariant.ghost}:
+    let face = if variant == UiVariant.ghost:
+        ghostButtonColors(theme, rgb24(surface), hot=hot, disabled=disabled, pressed=pressed)
+      else:
+        buttonColors(theme, primary=variant == UiVariant.default, hot=hot, pressed=pressed, disabled=disabled)
+    return UiPaintColors(fill: face.fill, border: face.border, text: face.text,
+      ring: semanticRing(theme, surface, invalid = false))
   if theme.isShadcn:
-    return buttonAppearance(theme.uiMode, variant, surface, hot, disabled,
+    return buttonAppearance(theme.uiMode, variant, surface, active, disabled,
       gallery = false)
   if theme.isGallery:
-    return buttonAppearance(theme.uiMode, variant, surface, hot, disabled,
+    return buttonAppearance(theme.uiMode, variant, surface, active, disabled,
       gallery = true)
   if not theme.hasRuntimeUiTheme:
     raise newException(ValueError, "system theme has no button appearance")
@@ -209,30 +217,38 @@ proc buttonAppearance*(theme: NativeTheme, variant: UiVariant,
   case variant
   of UiVariant.default:
     # The semantic hover token is the accepted primary hover face.
-    if hot: fill = hexSrgb(theme.semanticStatus.accentHover)
+    if active: fill = hexSrgb(theme.semanticStatus.accentHover)
     border = fill
   of UiVariant.destructive:
     fill = p[UiColorToken.destructive]
     text = srgb(1, 1, 1)
-    if hot: fill = composite(withAlpha(fill, 0.9), surface)
+    if theme.isPinePaper:
+      text = p[UiColorToken.primaryForeground]
+      if active:
+        fill = blendTo(fill, opaque(p[UiColorToken.foreground]), if pressed: 0.25 else: 0.12)
+    elif active: fill = composite(withAlpha(fill, 0.9), surface)
     border = fill
   of UiVariant.outline:
-    fill = (if hot: p[UiColorToken.accent] else: p[UiColorToken.card])
+    fill = (if active: p[UiColorToken.accent] else: p[UiColorToken.card])
     border = opaque(p[UiColorToken.input])
     text = p[UiColorToken.foreground]
   of UiVariant.secondary:
     fill = p[UiColorToken.secondary]
-    if hot: fill = blendTo(fill, opaque(p[UiColorToken.foreground]), 0.08)
+    if active:
+      fill = blendTo(fill, opaque(p[UiColorToken.foreground]),
+        if pressed and theme.isPinePaper: 0.15 else: 0.08)
     border = fill
     text = p[UiColorToken.secondaryForeground]
   of UiVariant.ghost:
-    fill = (if hot: p[UiColorToken.accent] else: surface)
+    fill = (if active: p[UiColorToken.accent] else: surface)
     border = fill
     text = p[UiColorToken.foreground]
   of UiVariant.link:
     fill = surface
     border = surface
     text = p[UiColorToken.primary]
+    if theme.isPinePaper and active:
+      text = hexSrgb(buttonColors(theme, primary=true, hot=hot, pressed=pressed).fill)
   if disabled:
     # Clear, low-contrast, never blurred: a muted face with readable ink.
     let soft = p[UiColorToken.muted]
@@ -243,6 +259,22 @@ proc buttonAppearance*(theme: NativeTheme, variant: UiVariant,
     text = composite(p[UiColorToken.mutedForeground], soft)
   UiPaintColors(fill: rgb24(fill), border: rgb24(border), text: rgb24(text),
     ring: semanticRing(theme, surface, invalid = false))
+
+proc buttonAppearance*(theme: NativeTheme, variant: UiVariant,
+    surface: SrgbColor, hot = false, disabled = false): UiPaintColors =
+  buttonAppearance(theme, variant, surface, hot, disabled, pressed = false)
+
+proc toggleAppearance*(theme: NativeTheme, surface: SrgbColor, selected: bool,
+    hot = false, disabled = false, pressed = false): UiPaintColors =
+  result = buttonAppearance(theme, UiVariant.outline, surface, hot, disabled, pressed)
+  if selected and not disabled:
+    let p = theme.uiPalette
+    let selectedSurface = rgb24(p[UiColorToken.accent])
+    result.fill = if theme.isPinePaper:
+        ghostButtonColors(theme, selectedSurface, hot=hot, pressed=pressed).fill
+      else: selectedSurface
+    result.border = rgb24(p[UiColorToken.primary])
+    result.text = rgb24(p[UiColorToken.accentForeground])
 
 proc checkAppearance*(theme: NativeTheme, role: UiRole, surface: SrgbColor,
     checked = false, disabled = false, invalid = false): UiCheckColors =
@@ -311,7 +343,7 @@ proc badgeAppearance*(theme: NativeTheme, variant: UiVariant,
     ink = p[UiColorToken.secondaryForeground]
   of UiVariant.destructive:
     fill = p[UiColorToken.destructive]
-    ink = srgb(1, 1, 1)
+    ink = if theme.isPinePaper: p[UiColorToken.primaryForeground] else: srgb(1, 1, 1)
   of UiVariant.link:
     ink = p[UiColorToken.primary]
   else: discard

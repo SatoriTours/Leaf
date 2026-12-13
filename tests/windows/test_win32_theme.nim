@@ -5,6 +5,7 @@ import leaf/[core,ui_thread,native_layout,native_theme,styles,backend_session,re
 import leaf/backend as protocol
 import leaf/backends/win32/[api,calls,host,backend,skin]
 import leaf/ui as standard
+from leaf/ui/gallery import toggle
 
 proc GetBkColor(dc:HDC):DWORD {.stdcall,dynlib:"gdi32.dll",importc,raises:[].}
 proc SetForegroundWindow(w:HWND):BOOL {.stdcall,dynlib:"user32.dll",importc,raises:[].}
@@ -577,6 +578,72 @@ suite "opaque native text and edit colors":
     if not highContrastActive():
       check ctlColors(find(f.h.windowHandle,"restore ink"),0x0133).bg==colorRef(0x112233)
 
+suite "Pine Paper native presentation":
+  test "checked gallery Toggle paints three faces without changing BM_GETCHECK":
+    require not highContrastActive()
+    for theme in [leafLight, leafDark, galleryDark]:
+      let f = mounted(proc(): Node =
+        column(@[gallery.toggle("Pinned", true), gallery.toggle("Disabled", true, disabled=true)],
+          styles=style({"width":"full","height":"full","align":"stretch"})), theme)
+      try:
+        let pinned = find(f.h.windowHandle, "Pinned")
+        let disabled = find(f.h.windowHandle, "Disabled")
+        require pinned != nil and disabled != nil
+        let idle = pixels(pinned).face
+        let hover = pixels(pinned, 0x40).face
+        let down = pixels(pinned, 0x41).face
+        check idle == colorRef(theme.palette.accentSoft)
+        if theme == galleryDark:
+          check hover == idle
+          check down == idle
+        else:
+          check hover != idle
+          check down notin [idle, hover]
+          check pixels(pinned, 1).face == down
+          check pixels(disabled, 0x41).face == colorRef(theme.palette.panel)
+        check SendMessageW(pinned, BM_GETCHECK, 0, 0) == 1
+      finally: f.close()
+
+  test "selected leading buttons, action faces and stock EDIT use the accepted palette":
+    require not highContrastActive()
+    for theme in [leafLight, leafDark]:
+      let size = style({"width":"160","height":"32"})
+      let f = mounted(proc(): Node =
+        column(@[
+          column(@[button("Selected", variant="ghost", leading=true, styles=size)],
+            variant="selected", styles=size),
+          button("Save", styles=size),
+          standard.button("Standard"),
+          input("Search", styles=size),
+          input("Body", variant="ghost", multiline=true,
+            styles=style({"width":"240","height":"100"}))],
+          variant="primary", styles=style({"width":"full","height":"full"})), theme)
+      try:
+        let root = f.h.windowHandle
+        let p = theme.palette
+        let selected = find(root, "Selected")
+        let search = find(root, "Search")
+        let body = find(root, "Body")
+        require selected != nil and search != nil and body != nil
+        let scale = float64(GetDpiForWindow(selected))/96
+        withButtonDraw(selected, 0, proc(dc:HDC,r:RECT) =
+          check GetPixel(dc,int32(round(2*scale)),r.bottom div 2) == colorRef(p.accent)
+          check GetPixel(dc,r.right-10,r.bottom div 2) == colorRef(p.accentSoft))
+        for caption in ["Save", "Standard"]:
+          let action = find(root, caption)
+          require action != nil
+          check pixels(action).face == colorRef(p.accent)
+          check pixels(action, 0x40).face == colorRef(p.accentHover)
+          check pixels(action, 0x41).face == colorRef(buttonColors(theme, primary=true, pressed=true).fill)
+          discard EnableWindow(action, 0)
+          check pixels(action, 0x41).face == colorRef(p.panel)
+        check ctlColors(search, 0x0133).bg == colorRef(theme.semanticStatus.inputBackground)
+        check ctlColors(body, 0x0133).bg == colorRef(p.surface)
+        discard SetFocus(body)
+        discard SendMessageW(body, EM_SETSEL, 1, 3)
+        check selection(body) == (1'u32, 3'u32)
+      finally: f.close()
+
 suite "workbench native presentation":
   test "the real selected surface, text-only name, and divider use workbench semantics":
     require not highContrastActive()
@@ -704,6 +771,71 @@ suite "workbench native presentation":
     finally: f.close()
 
 suite "shared native reading":
+  test "reading rows repaint at the final width after wrapping and scrollbar changes":
+    const title = "给读书摘记做一次减法和整理"
+    let paragraph = repeat("旧书摊前，沿着河岸慢慢走过一个街区。", 20)
+    var targets: array[2, HWND]
+    var invalidatedWidth: array[2, int32]
+    var calls = systemWin32Calls()
+    let invalidate = calls.invalidate
+    let region = calls.setRegion
+    calls.setRegion = proc(w: HWND, r: HRGN, redraw: BOOL): int32 =
+      result = region(w, r, redraw)
+      for i, target in targets:
+        if w == target: invalidatedWidth[i] = 0 # An earlier invalidation used the old clip.
+    calls.invalidate = proc(w: HWND, rect: pointer, erase: BOOL): BOOL =
+      result = invalidate(w, rect, erase)
+      for i, target in targets:
+        if w == target and rect == nil and erase != 0 and result != 0:
+          var client: RECT
+          if GetClientRect(w, addr client) != 0: invalidatedWidth[i] = client.right
+    let f = mounted(proc(): Node =
+      column(@[readingView(title, paragraph, "reader")],
+        styles=style({"width":"full", "height":"full"})), leafLight, calls)
+    defer: f.close()
+    let root = f.h.windowHandle
+    proc settle() =
+      # Allow the variable list to correct its client width after SetScrollInfo.
+      for turn in 1..3: f.win.safeListTurn()
+    proc client(w: HWND): RECT =
+      require GetClientRect(w, addr result) != 0
+    settle()
+    targets = [find(root, title), find(root, paragraph)]
+    require targets[0] != nil and targets[1] != nil
+    let viewport = GetParent(GetParent(targets[0]))
+    require viewport != nil
+    let wide = client(root).right
+    let original = client(targets[0])
+    let narrow = int32(round(210 * f.h.context.scale))
+    for width in [narrow, wide]:
+      var outer: RECT
+      require GetWindowRect(root, addr outer) != 0
+      invalidatedWidth = [0'i32, 0'i32]
+      let outerWidth = outer.right - outer.left + width - client(root).right
+      require SetWindowPos(root, nil, outer.left, outer.top, outerWidth, outer.bottom - outer.top,
+        SWP_NOZORDER or SWP_NOACTIVATE) != 0
+      settle()
+      check ((uint32(GetWindowLongW(viewport, GWL_STYLE)) and WS_VSCROLL) != 0) == (width == narrow)
+      check (client(targets[0]).bottom > original.bottom) == (width == narrow)
+      for i, target in targets:
+        check invalidatedWidth[i] == client(target).right
+        check invalidatedWidth[i] > 0
+      invalidatedWidth = [0'i32, 0'i32]
+      if width == narrow:
+        var before, after: RECT
+        require GetWindowRect(targets[0], addr before) != 0
+        discard SendMessageW(viewport, WM_VSCROLL, SB_LINEDOWN, 0)
+        settle()
+        require GetWindowRect(targets[0], addr after) != 0
+        check after.top < before.top
+        check invalidatedWidth == [0'i32, 0'i32]
+        discard SendMessageW(viewport, WM_VSCROLL, SB_TOP, 0)
+        settle()
+      f.win.relayout(DipSize(width: f.h.context.contentWidth, height: f.h.context.contentHeight),
+        int(GetDpiForWindow(root)))
+      check invalidatedWidth == [0'i32, 0'i32]
+    check client(targets[0]).right == original.right
+
   test "a wrapped quote remains a real text caption with allocated lines":
     let quote = "原样保留 & <字面文字>。从地铁口经过梧桐街，再往前走一个街区。"
     let f=mounted(proc():Node =

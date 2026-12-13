@@ -46,14 +46,14 @@ cd examples/bookshelf
 
 - [预约](examples/booking/README.md)：绑定姓名和日期，用可复用的步进器限制人数。
 - [读书清单](examples/reading_list.nim)：把列表和编辑器拆成可复用组件；编辑草稿，点保存才更新内存中的清单。
-- [Leaf Notes](examples/native_notes/README.md)：用默认深色工作台在左栏搜索、中栏浏览摘要和日期、右栏默认阅读，点“编辑”进入原生输入框；点保存才把正文和标题写入 SQLite。
+- [Leaf Notes](examples/native_notes/README.md)：默认使用松石深色主题。左栏搜索、中栏浏览摘要和日期、右栏默认阅读，点“编辑”进入原生输入框；点保存才把正文和标题写入 SQLite。
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/leaf-notes-theme-20261122/notes-dark.png">
     <img src="docs/screenshots/leaf-notes-theme-20261122/notes-light.png" alt="Leaf Notes 原生三栏工作台：左栏搜索和标签，中栏七篇示例笔记，右栏阅读中文笔记，顶部可收藏、归档或进入编辑。">
   </picture>
-  <br><sub>Leaf Notes · Windows 11 实窗（96 DPI） · <a href="docs/screenshots/leaf-notes-theme-20261122/notes-light.png">浅色原图</a> / <a href="docs/screenshots/leaf-notes-theme-20261122/notes-dark.png">深色原图</a> / <a href="docs/screenshots/leaf-notes-theme-20261122/README.md">截图来源</a></sub>
+  <br><sub>Leaf Notes · 旧版工作台实窗（2026-11-22，Windows 11，96 DPI） · <a href="docs/screenshots/leaf-notes-theme-20261122/notes-light.png">浅色原图</a> / <a href="docs/screenshots/leaf-notes-theme-20261122/notes-dark.png">深色原图</a> / <a href="docs/screenshots/leaf-notes-theme-20261122/README.md">截图来源</a></sub>
 </p>
 
 ## 能力与平台边界

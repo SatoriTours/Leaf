@@ -1,5 +1,5 @@
 import std/[unittest,options]
-import leaf/[core,widgets,components,component_description,component_state]
+import leaf/[core,widgets,components,component_description,component_state,native_theme]
 import fixtures/component_first as first
 import fixtures/component_second as second
 static:doAssert typeof(column(@[])) is Node
@@ -27,11 +27,30 @@ suite "explicit managed component descriptions":
     let description=component(Counter,3,key="counter")
     let model=description.erased.instantiate(newMountContext(store,1))
     store.setPhase(StatePhase.rendering)
-    let output=description.erased.render(newComponentContext(store,attempt,1),model)
+    let makeContext = newComponentContext
+    let ctx = makeContext(store, attempt, 1, nil)
+    check ctx.applicationTheme == systemTheme
+    let output=description.erased.render(ctx,model)
     check output.hostNode.text=="3"
     store.setPhase(StatePhase.idle)
     store.accept(attempt)
     check initialized==1 and rendered==1
+  test "component renders see each runtime's resolved startup theme":
+    let themed = defineComponent[int, int]("ThemeProbe",
+      proc(ctx: MountContext, props: int): int = 0,
+      proc(ctx: ComponentContext, props, model: int): UiDescription =
+        host(text($ctx.applicationTheme, key="theme")))
+    let app = componentApplication(component(themed, 0), "Theme probe")
+    let dark = newRuntime(app.withTheme(pinePaperTheme(ThemeMode.system), systemDark=true))
+    defer: dark.closeRuntime()
+    let light = newRuntime(app.withNativeTheme(inkLight))
+    defer: light.closeRuntime()
+    check dark.applicationTheme == leafDark
+    check light.applicationTheme == inkLight
+    discard dark.refresh()
+    check dark.find("theme").node.text == "leafDark"
+    check light.find("theme").node.text == "inkLight"
+
   test "memo preserves type identity and explicit props versions":
     let memoized=memo(Counter,proc(a,b:int):bool=a==b)
     check memoized.typeId==Counter.typeId

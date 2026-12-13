@@ -3,11 +3,12 @@
 ## Store is borrowed until run() returns unless ownStorage=true (Android).
 import std/[options, strutils, unicode]
 import leaf/[core, widgets, components, native_theme, reading]
+from leaf/ui/icons import icon
 import ./store
 
 type NotesConfig = object
   storage: NotesStore
-  theme: NativeTheme
+  mobileTheme: NativeTheme
   mobile: bool
   persistDrafts: bool
   ownStorage: bool
@@ -199,15 +200,16 @@ proc tagAction(filter: string, state: State[Notebook]): Callback =
 
 let
   navigationControl = style({"width":"full", "height":"32"})
-  editorCommand = style({"width":"84", "height":"32"})
+  paneTitle = style({"width":"full", "min_width":"64", "height":"32", "font_size":"16", "weight":"semibold"})
+  editorCommand = style({"width":"76", "max_width":"96", "flex_grow":"1", "height":"32"})
   # At 1184 DIP the spare width restores the 212/288 reference proportions.
   # Smaller windows first give up spare width, not the native command sizes.
-  editorPane = style({"width":"280", "flex_grow":"0.607", "height":"full"})
+  editorPane = style({"width":"278", "flex_grow":"0.607", "height":"full"})
   panelContent = style({"width":"full", "height":"full", "padding":"12", "gap":"4"})
 
 proc strip(items: seq[Node], key: string): Node =
   row(items, key=key, styles=style({"width":"full", "height":"48",
-    "padding":"8", "gap":"4", "align":"center"}))
+    "px":"6", "py":"8", "gap":"4", "align":"center"}))
 
 proc mobileToolbar(items: seq[Node], key: string): Node =
   row(items, key=key, styles=style({"width":"full", "height":"52",
@@ -219,7 +221,7 @@ proc divider(key: string): Node =
 proc navigationItem(label, key: string, selected: bool, action: Callback,
                     theme: NativeTheme, icon: ButtonIcon): Node =
   let variant = if not selected: "default"
-    elif theme.isWorkbench: "selected"
+    elif theme.isWorkbench or theme.isPinePaper: "selected"
     else: "primary"
   column(@[button(label, key=key, variant="ghost", styles=navigationControl,
     onClick=action, icon=icon, leading=true)], key=key & "-surface", variant=variant, styles=navigationControl)
@@ -229,9 +231,12 @@ proc noteCard(note: Note, selected: bool, isDirty: bool, theme: NativeTheme,
   let id = note.id
   let previewDate = if note.updated.len >= 10: note.updated[5 .. 9].replace("-", "/")
     else: note.updated
+  let titleStyle = if theme.isPinePaper:
+      style({"width":"full", "height":"32", "font_size":"14",
+        "weight":(if selected: "semibold" else: "medium")})
+    else: navigationControl
   let card = column(@[
-    button(note.title, key="note-" & $id, variant="ghost",
-      styles=style({"width":"full", "height":"28"}), leading=true,
+    button(note.title, key="note-" & $id, variant="ghost", styles=titleStyle, leading=true,
       onClick=onSelect),
     column(@[
       text(note.body.excerpt, key="excerpt-" & $id, variant="secondary", singleLine=true,
@@ -243,22 +248,24 @@ proc noteCard(note: Note, selected: bool, isDirty: bool, theme: NativeTheme,
           styles=style({"width":"full", "height":"18"})),
         text(previewDate, key="date-" & $id, variant="secondary", singleLine=true,
           styles=style({"width":"40", "height":"18"}))],
-        styles=style({"width":"full", "height":"18"}))],
-      key="details-" & $id, styles=style({"width":"full", "padding":"8"}))],
+        styles=style({"width":"full", "height":"18", "gap":"4"}))],
+      key="details-" & $id, styles=style({"width":"full", "px":"8", "py":"4", "gap":"4"}))],
     key="card-" & $id, variant=(if not selected: "secondary"
-    elif theme.isWorkbench: "selected" else: "primary"),
+    elif theme.isWorkbench or theme.isPinePaper: "selected" else: "primary"),
     styles=style({"width":"full", "height":"80"}))
   column(@[card], key="row-" & $id, variant="secondary",
     styles=style({"width":"full", "height":"86", "padding":"3"}))
 
 proc buildEditFields(note: Note, metadata: string, editorVersion: uint64,
                      state: State[Notebook], storage: NotesStore,
-                     persistDrafts: bool): Node =
+                     persistDrafts: bool, desktop = false): Node =
   let noteId = note.id
+  let invalidTitle = desktop and strutils.strip(note.title).len == 0
   column(@[
     input(note.title, key="title", placeholder="给这份笔记起个名字",
-      resetToken=editorVersion, variant="primary",
-      styles=style({"width":"full", "height":"44"}),
+      resetToken=editorVersion, variant=(if invalidTitle: "danger" else: "primary"),
+      styles=(if desktop: style({"width":"full", "height":"44", "font_size":"22", "weight":"semibold"})
+              else: style({"width":"full", "height":"44"})),
       onChange=proc(e: Event) =
         discard state.update(proc(value: Notebook): Notebook =
           result = value
@@ -268,8 +275,9 @@ proc buildEditFields(note: Note, metadata: string, editorVersion: uint64,
             result.status = syncPersistedDraft(storage, result.drafts[i], result.dirty(result.drafts[i]), persistDrafts)
           else:
             result.status = "")),
-    text(metadata, key="noteTag", variant="secondary",
-      styles=style({"width":"full", "height":"24"})),
+    row(@[text(metadata, key="noteTag", variant="secondary", singleLine=true,
+      styles=style({"width":"full", "height":"18"}))],
+      styles=style({"width":"full", "height":"24", "px":"10", "align":"center"})),
     input(note.body, key="body", multiline=true, resetToken=editorVersion, variant="ghost",
       styles=style({"width":"full", "height":"full", "flex_grow":"1"}),
       onChange=proc(e: Event) =
@@ -290,11 +298,13 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
     ctx.state(loadInitialNotebook(cfg.storage, cfg.persistDrafts), snapshot=snapshot),
   proc(ctx: ComponentContext, cfg: NotesConfig, state: State[Notebook]): UiDescription =
     let storage = cfg.storage
+    let theme = ctx.applicationTheme
     let model = ctx.value(state)
     let shown = model.visible()
     let currentIndex = model.indexOf(model.selected)
     var navigation = @[
-      input(model.query, key="search", placeholder="搜索笔记", styles=navigationControl,
+      input(model.query, key="search", placeholder="搜索笔记",
+        styles=style({"width":"full", "height":"36"}),
         onChange=proc(e: Event) =
           discard state.update(proc(value: Notebook): Notebook =
             result = value; result.query = e.value; result.status = ""
@@ -310,7 +320,7 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
         of notesFavorites: ButtonIcon.star
         of notesArchive: ButtonIcon.archive
       views.add(navigationItem(view.viewLabel, key,
-        model.view == view and model.tag.len == 0, navAction(view, state), cfg.theme, icon))
+        model.view == view and model.tag.len == 0, navAction(view, state), theme, icon))
     views.add(button("新建笔记", key="new", variant="ghost", styles=navigationControl,
       icon=ButtonIcon.plus, leading=true,
       onClick=proc(e: Event) =
@@ -333,7 +343,7 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
     var tags: seq[Node]
     for label in ["项目", "日常", "阅读", "灵感"]:
       tags.add(navigationItem(label, "tag-" & label, model.tag == label,
-        tagAction(label, state), cfg.theme, ButtonIcon.dot))
+        tagAction(label, state), theme, ButtonIcon.dot))
     navigation.add(column(tags, key="tags", styles=style({"width":"full", "gap":"2"})))
     navigation.add(column(@[], key="navSpace", styles=style({"height":"full"})))
     navigation.add(text("仅存于本机", key="local", variant="secondary",
@@ -345,7 +355,7 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
       proc(index: int): Node =
         let note = shown[index]
         let id = note.id
-        noteCard(note, id == model.selected, model.dirty(note), cfg.theme,
+        noteCard(note, id == model.selected, model.dirty(note), theme,
           proc(e: Event) =
             discard state.update(proc(value: Notebook): Notebook =
               result = value
@@ -358,9 +368,10 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
       styles=style({"width":"full", "height":"full", "flex_grow":"1"}))
     let listHeader = strip(@[
       text((if model.tag.len > 0: model.tag else: model.view.viewLabel),
-        key="listHeading", variant="primary", styles=navigationControl, singleLine=true),
+        key="listHeading", variant="primary", styles=paneTitle, singleLine=true),
       text($shown.len & " 份笔记", key="resultCount", variant="secondary",
-        styles=style({"width":"56", "height":"18"}), singleLine=true)], "listHeader")
+        styles=style({"width":"48", "flex_grow":"0.25", "max_width":"72", "height":"18"}),
+        singleLine=true)], "listHeader")
     var listChildren = @[listHeader, divider("listDivider")]
     if shown.len == 0:
       listChildren.add(text("没有找到笔记\n试试其他关键词，或新建一份。", key="emptyNotes",
@@ -386,7 +397,7 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
         else: "所有更改已保存"
       let metadata = note.tag & "  ·  更新于 " & note.updated
       var commands = @[text("笔记", key="editorPath", variant="secondary",
-        styles=navigationControl, singleLine=true)]
+        styles=style({"width":"full", "min_width":"24", "height":"18"}), singleLine=true)]
       var content: Node
       if model.editing:
         commands.add(button("取消", key="cancel", variant="ghost", styles=editorCommand,
@@ -396,10 +407,11 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
           onClick=proc(e: Event) =
             discard state.update(proc(value: Notebook): Notebook =
               result = value; result.editing = false; result.status = "")))
-        commands.add(button("保存", key="save", styles=editorCommand,
+        commands.add(button("保存", key="save", icon=ButtonIcon.save, styles=editorCommand,
           onClick=proc(e: Event) =
             discard state.set(state.read().persist(storage, persistDrafts=cfg.persistDrafts))))
-        content = buildEditFields(note, metadata, model.editorVersion, state, storage, cfg.persistDrafts)
+        content = buildEditFields(note, metadata, model.editorVersion, state, storage,
+          cfg.persistDrafts, desktop=true)
       else:
         commands.add(button((if note.favorite: "取消收藏" else: "收藏"), key="favorite",
           variant="ghost", icon=ButtonIcon.star, styles=editorCommand,
@@ -410,7 +422,7 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
           styles=editorCommand,
           onClick=proc(e: Event) =
             discard state.set(state.read().persist(storage, archive=true, persistDrafts=cfg.persistDrafts))))
-        commands.add(button("编辑", key="edit", styles=editorCommand,
+        commands.add(button("编辑", key="edit", icon=ButtonIcon.edit, styles=editorCommand,
           onClick=proc(e: Event) =
             discard state.update(proc(value: Notebook): Notebook =
               result = value; result.editing = true; result.status = "")))
@@ -418,16 +430,20 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
         content = column(@[readingView(title, note.body, "reading", metadata)],
           # Key the parent by document so a new note never inherits scroll offset.
           key="read-document-" & $note.id,
-          styles=style({"width":"full", "height":"full", "padding":"20", "align":"center"}))
+          styles=style({"width":"full", "height":"full", "px":"17", "py":"20", "align":"center"}))
       editor = column(@[strip(commands, "editorToolbar"), divider("editorDivider"), content,
         divider("statusDivider"),
         row(@[text(status, key="saveStatus", variant=(if model.status.len > 0: "danger" else: "secondary"),
           singleLine=true, styles=style({"width":"full", "height":"18"}))],
           styles=style({"width":"full", "height":"32", "padding":"6"}))],
         key="editor", variant="primary", styles=editorPane)
+    var heading: seq[Node]
+    if theme.isPinePaper:
+      heading.add(icon(ButtonIcon.leaf, "叶", key="leafMark"))
+    heading.add(text("笔记库", key="space", variant="primary", styles=paneTitle, singleLine=true))
     host(row(@[
       column(@[
-        strip(@[text("笔记库", key="space", variant="primary", styles=navigationControl, singleLine=true)], "navigationHeader"),
+        strip(heading, "navigationHeader"),
         divider("navigationDivider"),
         column(navigation, styles=panelContent)],
         key="navigation",
@@ -540,7 +556,7 @@ proc buildMobileListPage(cfg: NotesConfig, holder: MobileNotebookModel): UiDescr
       proc(index: int): Node =
         let note = shown[index]
         let id = note.id
-        noteCard(note, id == model.selected, model.dirty(note), cfg.theme,
+        noteCard(note, id == model.selected, model.dirty(note), cfg.mobileTheme,
           proc(e: Event) =
             discard state.update(proc(value: Notebook): Notebook =
               result = value
@@ -700,10 +716,10 @@ let MobileNotebookView = defineComponent[NotesConfig, MobileNotebookModel]("Leaf
     holder.renderModel = ctx.value(holder.state)
     renderNavigation(ctx, holder.router, key = "navigation"))
 
-proc notesApp*(storage: NotesStore, theme = workbenchDark,
+proc notesApp*(storage: NotesStore, theme = leafDark,
                mobile = defined(android), persistDrafts = mobile,
                ownStorage = false): Application =
-  let cfg = NotesConfig(storage: storage, theme: theme, mobile: mobile,
+  let cfg = NotesConfig(storage: storage, mobileTheme: theme, mobile: mobile,
     persistDrafts: persistDrafts, ownStorage: ownStorage)
   if mobile:
     componentApplication(component(MobileNotebookView, cfg), "Leaf Notes", 412, 800)

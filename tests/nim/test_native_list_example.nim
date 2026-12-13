@@ -62,7 +62,7 @@ suite "native list example managed application":
     let storage = openListStore(base / "theme.sqlite3")
     defer: storage.close()
     let app = nativeListApp(storage)
-    check app.nativeTheme == matsuLight
+    check app.nativeTheme == leafLight
     let runtime = newRuntime(app)
     defer: runtime.closeRuntime()
     discard runtime.materialize("items", 0, 2)

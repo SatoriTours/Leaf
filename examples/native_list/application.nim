@@ -68,4 +68,4 @@ proc nativeListApp*(storage: ListStore): Application =
       host(text("10k 原生复合行 · SQLite 保存与重开", key = "heading", variant = "primary")),
       host(text("未保存草稿仅在行 State 中保留；行被淘汰或关闭后会丢弃。",
         key = "help", variant = "secondary")), rows])
-  componentApplication(root, "Leaf Native List", 1000, 620).withNativeTheme(matsuLight)
+  componentApplication(root, "Leaf Native List", 1000, 620).withNativeTheme(leafLight)

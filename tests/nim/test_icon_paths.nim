@@ -39,8 +39,8 @@ suite "platform-neutral icon geometry":
     check ord(ButtonIcon.chevronRight) == 12
     # Appended desktop glyphs extend the enum without renumbering anything.
     check ord(ButtonIcon.search) == 13
-    check ord(ButtonIcon.externalLink) == ord(ButtonIcon.high)
-    check ord(ButtonIcon.high) - ord(ButtonIcon.none) == 50
+    check ord(ButtonIcon.externalLink) == 50
+    check ord(ButtonIcon.leaf) == 51
 
   test "none is empty and every other glyph has valid in-viewbox geometry":
     check iconPrimitives(ButtonIcon.none).len == 0
@@ -78,11 +78,11 @@ suite "platform-neutral icon geometry":
         for point in primitive.points:
           check finite(point.x) and finite(point.y)
           check insideViewbox(point.x) and insideViewbox(point.y)
-    check described == 50
+    check described == ord(ButtonIcon.high)
 
   test "desktop glyphs satisfy the strict native capability contract":
     for glyph in [ButtonIcon.search, ButtonIcon.settings, ButtonIcon.sun,
-        ButtonIcon.moon, ButtonIcon.checkCircle, ButtonIcon.sidebar]:
+        ButtonIcon.moon, ButtonIcon.checkCircle, ButtonIcon.sidebar, ButtonIcon.leaf]:
       let glyphNode = icon(glyph, "图标")
       let glyphProps = normalizeProps(glyphNode)
       check glyphProps.standardUi.isSome
@@ -126,7 +126,7 @@ suite "platform-neutral icon geometry":
         compatible)
 
   test "the classic system theme still refuses a required vector glyph":
-    for glyph in [ButtonIcon.search, ButtonIcon.checkCircle, ButtonIcon.sidebar]:
+    for glyph in [ButtonIcon.search, ButtonIcon.checkCircle, ButtonIcon.sidebar, ButtonIcon.leaf]:
       let node = icon(glyph, "图标")
       expect UiError:
         discard checkTypedCapabilities(node.key, node.kind, normalizeProps(node),

@@ -301,7 +301,7 @@ proc reconcile(d:ManagedDriver,desc:UiDescription,oldId,parent,owner:uint64,
     var output:UiDescription
     try:
       let data=d.data
-      output=desc.erased.render(newComponentContext(data.states,d.attempt,id,
+      output=desc.erased.render(renderContextInternal(data.states,d.attempt,id,data.owner.applicationTheme,
         proc(owner:uint64)=data.invalid.incl(owner)),item.model)
     finally:d.data.states.setPhase(StatePhase.idle)
     let previous=if old==nil or old.children.len==0:0'u64 else:old.children[0]

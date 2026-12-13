@@ -13,8 +13,8 @@ proc modeLabel(mode: EditMode): string =
 let compactAction = style({"width": "96", "height": "32"})
 let auxiliaryAction = style({"height": "32"})
 const formTheme = when defined(leafSystemTheme): systemTheme
-                  elif defined(leafDarkTheme): matsuDark
-                  else: matsuLight
+                  elif defined(leafDarkTheme): leafDark
+                  else: leafLight
 
 let NativeForms = defineComponent[int, State[FormModel]]("ExampleNativeForms",
   proc(ctx: MountContext, p: int): State[FormModel] =

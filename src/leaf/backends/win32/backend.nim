@@ -114,6 +114,7 @@ type
     mediaSize: tuple[width,height:int]
     mediaPixels: Option[GalleryImagePixels]
     appliedPosition: Option[tuple[x, y, width, height: int]]
+    pendingTextPaint: bool
     appliedContainer: ContainerFrame
     uncertainBars: set[bool] ## A write may have succeeded even when its readback failed.
     appliedClip: Option[PixelBox]
@@ -508,9 +509,11 @@ proc fontRole(win: Win32Backend, entity: MountedEntity): NativeFontRole =
   of ReadingRole.messageCaption: return captionFont
   of ReadingRole.paragraph, ReadingRole.listItem, ReadingRole.quote: return readingFont
   of ReadingRole.none: discard
+  if (win.theme.isPinePaper or win.theme.isWorkbench) and entity.kind == NodeKind.input and
+      entity.props.control.multiline.get(false):
+    return readingFont
   if win.theme.isWorkbench:
     if entity.kind == NodeKind.button: return defaultFont
-    if entity.kind == NodeKind.input and entity.props.control.multiline.get(false): return readingFont
     if entity.kind == NodeKind.text and entity.props.control.variant.get(variantDefault) == variantPrimary:
       return cardTitleFont
   if win.theme != systemTheme and entity.kind == NodeKind.button: return captionFont
@@ -1217,7 +1220,8 @@ proc selectTurn(win: Win32Backend) =
     if entity.handle == NoHandle or entity.select.isNone: stale.add(root)
   for root in stale: win.dropSelectHost(root)
   var roots: seq[NodeHandle]
-  for handle, entity in win.current:
+  # Borrow only during discovery: copying every MountedEntity per paint is costly.
+  for handle, entity in win.current.mpairs:
     if entity.select.isSome: roots.add(handle)
   roots.sort(proc(a, b: NodeHandle): int = cmp(uint64(a), uint64(b)))
   var index = 0
@@ -1778,7 +1782,8 @@ proc popoverTurn(win: Win32Backend) =
     if entity.handle == NoHandle or entity.popover.isNone: stale.add(root)
   for root in stale: win.dropPopoverHost(root)
   var roots: seq[NodeHandle]
-  for handle, entity in win.current:
+  # Borrow only during discovery: copying every MountedEntity per paint is costly.
+  for handle, entity in win.current.mpairs:
     if entity.popover.isSome: roots.add(handle)
   roots.sort(proc(a, b: NodeHandle): int = cmp(uint64(a), uint64(b)))
   for root in roots:
@@ -6292,7 +6297,9 @@ proc measureControl*(win: Win32Backend, entity: MountedEntity, available: DipSiz
       # Measure the same native font, then reserve the painter's insets/border.
       result = win.measurement.measureText(label, role=fontKey.role, font=font)
       result.width += 2 * NativeButtonInset + 2
-      if hasIcon: result.width += NativeButtonIconSize + NativeButtonIconGap
+      if hasIcon:
+        result.width += (if win.theme.isPinePaper: GalleryButtonIconSize + GalleryButtonIconGap
+          else: NativeButtonIconSize + NativeButtonIconGap)
       result.height = max(NativeButtonHeight, result.height + 8)
   else:
     result = win.measurement.measureText(if label.len == 0: "Mg" else: label,
@@ -6429,6 +6436,8 @@ proc placeControl(win: Win32Backend, control: NativeControl,
   # leaves unapplied work due; rollback can compare against what actually ran.
   let positionOperation = if rowSubtree: "SetWindowPos row subtree" else: "SetWindowPos control"
   let regionSuffix = if rowSubtree: " row subtree" else: ""
+  let reading = control.entity.kind == NodeKind.text and
+    control.entity.props.control.readingRole != ReadingRole.none
   if control.appliedPosition != some(position):
     if win.calls.windowPos(control.window, nil, int32(position.x), int32(position.y),
         int32(position.width), int32(position.height),
@@ -6443,6 +6452,9 @@ proc placeControl(win: Win32Backend, control: NativeControl,
          control.appliedPosition.get.height!=position.height):
       if win.calls.invalidate(control.window,nil,1)==0:
         nativeError("InvalidateRect resized standard Card")
+    if (reading or (control.entity.kind == NodeKind.text and control.entity.props.control.singleLine)) and
+        control.appliedPosition.isSome and control.appliedPosition.get.width != position.width:
+      control.pendingTextPaint = true
     control.appliedPosition = some(position)
   control.refreshMedia(position.width,position.height)
   if control.appliedClip != some(clip) or control.appliedParts != extra:
@@ -6463,6 +6475,12 @@ proc placeControl(win: Win32Backend, control: NativeControl,
           if win.calls.unionRegion(region, scratch) == 0: nativeError("CombineRgn overflow")
       if win.calls.setRegion(control.window, region, 1) == 0: nativeError("SetWindowRgn" & regionSuffix)
       win.pendingRegions[owner] = nil # Only the union transfers, never the scratch.
+      # Scrollbar correction can expose a strip without another width change.
+      # A vertical scroll alone does not change line breaks.
+      if reading and control.appliedClip.isSome:
+        let old = control.appliedClip.get
+        if old.left != clip.left or old.right != clip.right:
+          control.pendingTextPaint = true
       control.appliedClip = some(clip)
       control.appliedParts = extra
     except CatchableError as error: primary = error
@@ -6471,6 +6489,13 @@ proc placeControl(win: Win32Backend, control: NativeControl,
       if primary != nil: primary.msg.add("; region cleanup secondary: " & secondary.msg)
       else: raise secondary
     if primary != nil: raise primary
+  # SetWindowPos can preserve pixels from the old line breaks. Repaint
+  # SS_ENDELLIPSIS and wrapped reading text against the final region.
+  # Keep the request due if installing the region or invalidating fails.
+  if control.pendingTextPaint:
+    if win.calls.invalidate(control.window, nil, 1) == 0:
+      nativeError("InvalidateRect reflowed text")
+    control.pendingTextPaint = false
   win.showControl(control, true)
 
 proc flushMessageInput(scroll:Win32ScrollArea) =
@@ -8537,7 +8562,8 @@ proc maintainFocus(win: Win32Backend, afterInput=false) =
   else:
     let group=if role.get==UiRole.input:inputGroupOf(target) else:nil
     showFocusRing(win.focusAdornment,win.host.windowHandle,(if group!=nil:group else:target),
-      standardFocusColor(win.theme,target),win.calls,alpha=ringAlpha)
+      standardFocusColor(win.theme,target),win.calls,
+      radiusDip=win.theme.standardControlRadius,alpha=ringAlpha)
 
 proc maintainLive(win: Win32Backend) =
   if win.liveContext == nil: return

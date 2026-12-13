@@ -73,6 +73,23 @@ suite "native theme tokens and compatibility":
     check ghostButtonColors(matsuDark, legacySelected, hot=true).fill == legacySelected
     check ghostButtonColors(matsuDark, legacySelected, pressed=true).fill == legacySelected
 
+  test "Pine Paper distinguishes pressing from hover without overriding disabled":
+    for theme in [leafLight, leafDark]:
+      let p = theme.palette
+      for primary in [false, true]:
+        let idle = buttonColors(theme, primary)
+        let hover = buttonColors(theme, primary, hot=true)
+        let down = buttonColors(theme, primary, pressed=true)
+        check idle.fill != hover.fill
+        check down.fill notin [idle.fill, hover.fill]
+        check buttonColors(theme, primary, hot=true, pressed=true) == down
+        check buttonColors(theme, primary, hot=true, pressed=true, disabled=true) ==
+          buttonColors(theme, primary, disabled=true)
+      let selected = ghostButtonColors(theme, p.accentSoft)
+      check selected.text != ghostButtonColors(theme, p.panel).text
+      check ghostButtonColors(theme, p.panel, hot=true).fill != selected.fill
+      check ghostButtonColors(theme, p.accentSoft, disabled=true).text == p.muted
+
   test "approved compact dimensions stay in DIP":
     check NativeButtonWidth == 96.0
     check NativeButtonHeight == 32.0
