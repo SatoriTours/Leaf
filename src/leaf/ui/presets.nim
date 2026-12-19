@@ -59,15 +59,15 @@ proc leafPalette*(mode: UiColorMode): UiPalette =
     buildPalette(
       bg = 0x18191A'u32, fg = 0xF0F0EE'u32, card = 0x27282A'u32,
       muted = 0x202123'u32, mutedFg = 0xB2B5B4'u32, secondary = 0x323436'u32,
-      accent = 0x263E36'u32, accentFg = 0x8AD7B8'u32,
+      accent = 0x253C34'u32, accentFg = 0x8AD7B8'u32,
       primary = 0x6BC2A0'u32, primaryFg = 0x10241B'u32,
-      destructive = 0xEF7B7B'u32, border = 0x393B3D'u32, input = 0x77817E'u32,
+      destructive = 0xEF7B7B'u32, border = 0x393B3D'u32, input = 0x6D7773'u32,
       ring = 0x6BC2A0'u32, sidebar = 0x18191A'u32)
   else:
     buildPalette(
       bg = 0xF2F1EE'u32, fg = 0x1F2421'u32, card = 0xFFFFFF'u32,
       muted = 0xF7F6F3'u32, mutedFg = 0x5E6660'u32, secondary = 0xEAE8E2'u32,
-      accent = 0xE4EFE9'u32, accentFg = 0x1B4F3D'u32,
+      accent = 0xD7E9DF'u32, accentFg = 0x1B4F3D'u32,
       primary = 0x24634E'u32, primaryFg = 0xFFFFFF'u32,
       destructive = 0xAD3939'u32, border = 0xE4E2DC'u32, input = 0x818C86'u32,
       ring = 0x24634E'u32, sidebar = 0xF2F1EE'u32)

@@ -380,6 +380,11 @@ proc outerSurface(theme: NativeTheme, window: HWND): uint32 =
     if fill.isSome: return fill.get
   surfaceColor(theme,parent)
 
+proc roundedSelection(theme: NativeTheme, window: HWND): bool =
+  theme.isPinePaper and
+    cast[uint](GetPropW(window, unsafeAddr SurfaceName[0])) == SelectedSurface and
+    standardRole(window).isNone and staticFill(window).isNone
+
 proc surfaceRgb(theme: NativeTheme, window: HWND): SrgbColor =
   let rgb = surfaceColor(theme, window)
   srgb(float64((rgb shr 16) and 255)/255,
@@ -474,7 +479,7 @@ proc drawToggle(theme: NativeTheme, draw: ptr CustomDraw): bool =
   true
 
 proc standardControlRadius*(theme: NativeTheme): float64 =
-  if theme.isPinePaper: NativeButtonRadius
+  if theme.isPinePaper: 6.0
   elif theme.isGallery or theme.isUnifiedTheme: GalleryControlRadius
   else: UiControlRadius
 
@@ -564,13 +569,16 @@ proc drawStandardButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   let trigger = role in [some(UiRole.selectTrigger), some(UiRole.popoverTrigger)]
   let keyboard = GetFocus()==window and (SendMessageW(window,0x0129,0,0) and 1)==0
   let hot = (draw.uItemState and 0x40) != 0 or
-    ((theme.isGallery or theme.isUnifiedTheme) and variant==UiVariant.ghost and keyboard)
+    ((theme.isGallery or theme.isUnifiedTheme) and not theme.isPinePaper and
+      variant==UiVariant.ghost and keyboard)
   let surface = surfaceRgb(theme,GetParent(window))
   let disabled = IsWindowEnabled(window)==0
   let pressed = (draw.uItemState and 1)!=0
-  let colors = if toggle:
+  var colors = if toggle:
       toggleAppearance(theme, surface, selected, hot, disabled, pressed)
     else: buttonAppearance(theme, variant, surface, hot, disabled, pressed)
+  if theme.isPinePaper and role == some(UiRole.selectTrigger) and not disabled:
+    colors.border = if hot or pressed: theme.semanticStatus.borderStrong else: theme.palette.controlLine
   discard SetDCBrushColor(dc,colorRef(surfaceColor(theme,GetParent(window))))
   discard FillRect(dc,addr draw.rc,cast[HBRUSH](brush))
   let uiState = SendMessageW(window,0x0129,0,0)
@@ -1197,7 +1205,16 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
       ghostButtonColors(theme, outside, hot=hot, pressed=pressed, disabled=disabled)
     else:
       buttonColors(theme, primary=primaryButton(window), hot=hot, pressed=pressed, disabled=disabled)
-  discard SetDCBrushColor(dc, colorRef(outside))
+  # A full-size ghost covers the selected container, including its corners.
+  # A nested action, by contrast, sits entirely on the selected face.
+  var backdrop = outside
+  let parent = GetParent(window)
+  if ghost and theme.roundedSelection(parent):
+    var panel: RECT
+    if GetClientRect(parent, addr panel) != 0 and
+        panel.right == draw.rc.right and panel.bottom == draw.rc.bottom:
+      backdrop = outerSurface(theme, parent)
+  discard SetDCBrushColor(dc, colorRef(backdrop))
   if FillRect(dc, addr draw.rc, cast[HBRUSH](brush)) == 0: return false
   discard SetDCBrushColor(dc, colorRef(colors.fill))
   discard SetDCPenColor(dc, colorRef(colors.border))
@@ -1213,14 +1230,16 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
       RoundRect(dc, draw.rc.left, draw.rc.top, draw.rc.right, draw.rc.bottom,
       diameter, diameter) == 0: return false
   let uiState = SendMessageW(window, 0x0129, 0, 0) # WM_QUERYUISTATE
-  if (draw.uItemState and 0x10) != 0 and (uiState and 1) == 0:
-    let inset = max(2'i32, int32(round(3 * scale)))
+  if (draw.uItemState and 0x10) != 0 and (uiState and 1) == 0 and
+      not (theme.isPinePaper and disabled):
+    let inset = max(2'i32, int32(round((if theme.isPinePaper: 2 else: 3) * scale)))
     discard SelectObject(dc, GetStockObject(5)) # NULL_BRUSH
     let focus = if theme.isPinePaper and not primaryButton(window): theme.palette.accent else: colors.text
     discard SetDCPenColor(dc, colorRef(focus))
     if not aaRoundRect(dc, draw.rc.left+inset, draw.rc.top+inset,
-        draw.rc.right-inset, draw.rc.bottom-inset, float32(radius),
-        argb(0'u32, 0'u8), argb(focus), 1.0'f32, fill = false,
+        draw.rc.right-inset, draw.rc.bottom-inset,
+        float32(if theme.isPinePaper: radius - float64(inset) else: radius),
+        argb(0'u32, 0'u8), argb(focus), (if theme.isPinePaper: float32(1.5 * scale) else: 1.0'f32), fill = false,
         stroke = true):
       discard RoundRect(dc, draw.rc.left+inset, draw.rc.top+inset,
         draw.rc.right-inset, draw.rc.bottom-inset, diameter, diameter)
@@ -1239,17 +1258,6 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   let leading = if theme.isWorkbench or theme.isUnifiedTheme: (presentation and 0x100) != 0
     else: semanticVariant(window) == variantGhost
   let icon = if theme.isWorkbench or theme.isUnifiedTheme: ButtonIcon(presentation and 0xff) else: ButtonIcon.none
-  # A leading action names the selected row. Keep the rule inside its own
-  # button so it survives child clipping without changing the native hit area.
-  if theme.isPinePaper and leading and ghost and not disabled and
-      cast[uint](GetPropW(GetParent(window), unsafeAddr SurfaceName[0])) == SelectedSurface:
-    let width = max(2'i32, int32(round(2 * scale)))
-    let x = bounds.left + max(1'i32, int32(round(scale)))
-    let y = (bounds.top + bounds.bottom) div 2
-    let half = min((bounds.bottom-bounds.top) div 3, int32(round(8 * scale)))
-    var rule = RECT(left: x, top: y-half, right: x+width, bottom: y+half)
-    discard SetDCBrushColor(dc, colorRef(theme.palette.accent))
-    discard FillRect(dc, addr rule, cast[HBRUSH](brush))
   let compactIcon = icon != ButtonIcon.none and not leading
   let inset = max((if compactIcon: 2'i32 else: 4'i32),
     int32(round((if compactIcon: NativeButtonInset / 2 else: NativeButtonInset) * scale)))
@@ -1260,13 +1268,13 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   let iconSide = int32(round(iconSize * scale))
   let iconSlot = int32(round((iconSize + iconGap) * scale))
   var showIcon = icon != ButtonIcon.none and bounds.right - bounds.left > iconSlot
-  if showIcon and not leading:
+  if showIcon and (not leading or theme.isPinePaper):
     var extent: SIZE
     if GetTextExtentPoint32W(dc, addr caption[0], count, addr extent) != 0:
       let spare = bounds.right - bounds.left - extent.cx - iconSlot
       # Prefer the full command over its decorative glyph at fractional DPI.
       if theme.isPinePaper and spare < 0: showIcon = false
-      else: bounds.left += max(0'i32, spare div 2)
+      elif not leading: bounds.left += max(0'i32, spare div 2)
   if showIcon:
     discard SelectObject(dc, pen)
     discard SetDCPenColor(dc, colorRef(colors.text))
@@ -1371,7 +1379,7 @@ proc drawEditFrame(theme: NativeTheme, window: HWND): bool =
     elif semanticVariant(window) in {variantPrimary, variantGhost}: p.surface
     else: p.controlLine
   discard SetDCPenColor(dc, colorRef(border))
-  let radius = if standard: theme.standardControlRadius else: NativeButtonRadius
+  let radius = if standard or theme.isPinePaper: theme.standardControlRadius else: NativeButtonRadius
   let scale = float64(GetDpiForWindow(window))/96
   let diameter = max(2'i32, int32(round(2*radius*scale)))
   let stroke = if theme.isPinePaper and GetFocus() == window and not standard:
@@ -1764,6 +1772,22 @@ proc skinMessage*(theme: NativeTheme, window: HWND, message: UINT,
       editSkinMessage(theme, window, message, wp, lp, reply): return true
   if not themeEnabled(theme, highContrastActive()): return false
   let visualRole=standardRole(window)
+  if message in [SkinEraseBackground, 0x000f'u32, 0x0318'u32] and theme.roundedSelection(window):
+    if message == SkinEraseBackground: reply = 1; return true
+    withGalleryPaintDc(window, message, wp, dc):
+      withGallerySavedDc(window, dc, "selected surface"):
+        var bounds = galleryPaintBounds(window)
+        let brush = GetStockObject(18)
+        discard SelectObject(dc, brush)
+        discard SelectObject(dc, GetStockObject(19))
+        discard SetDCBrushColor(dc, colorRef(outerSurface(theme, window)))
+        discard FillRect(dc, addr bounds, cast[HBRUSH](brush))
+        let radius = theme.standardControlRadius * float64(GetDpiForWindow(window)) / 96
+        aaFillRoundRect(dc, 0, 0, bounds.right, bounds.bottom, float32(radius), theme.palette.accentSoft):
+          let diameter = int32(round(2 * radius))
+          discard RoundRect(dc, 0, 0, bounds.right, bounds.bottom, diameter, diameter)
+    reply = 0
+    return true
   if theme.hasRuntimeUiTheme and message in [SkinEraseBackground,0x000f'u32,0x0318'u32] and
       isRatingGroup(window,visualRole):
     if message==SkinEraseBackground:reply=1;return true

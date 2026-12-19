@@ -58,7 +58,7 @@ managed 每次 render/visited/normalized/indexEdits/ops 均 1，Snapshot 导出 
 
 第一优先是去除按最大规模一次性分配的固定开销，采用内部平坦 `CommitMap`、prepare 几何级数增长、owned patch 和 move/swap 发布，而不是分段哈希/arena。无增长只准备 Δ；仅阈值增长允许 O(N) 重建及短暂双桶峰值。空表不分配，初次最小8桶；容量覆盖先删除再新增时的 `max(L, L-D+A)`，按 `nextPowerOfTwo(max(8,P+P div 2+4))` 保守增长，所有加法/乘法检查溢出。初期不加入自动缩容/缓存清理新机制，关闭/卸载释放语义保持；只有实测滞留需要时才在非发布阶段补有滞回的缩容。
 
-发布接口必须由 prepare 产生且验证 owner/generation/revision/editEpoch 的 sealed patch；可用 `preparePatch`、`validatePrepared`、`publishPrepared`、`finishPublished`、`discardPrepared` 分责。prepare 拥有新字符串/序列及预备退役槽，publish 不调用标准 `Table[string,...][]=` 引发键复制，不把旧值中途析构；整体 Runtime/State/host/revision 全部接受后，仍在重入保护内清理退役对象。viewport 扩展候选后必须使旧 patch 失效并重备；普通提交和安装延迟 confirm 使用同一规则。
+发布接口必须由 prepare 产生且验证 owner/generation/revision/editEpoch 的 sealed patch；可用 `preparePatch`、`validatePrepared`、`publishValidated`、`finishPublished`、`discardPrepared` 分责。校验和发布由调用方按顺序执行，不再提供公开的组合包装器。prepare 拥有新字符串/序列及预备退役槽，publish 不调用标准 `Table[string,...][]=` 引发键复制，不把旧值中途析构；整体 Runtime/State/host/revision 全部接受后，仍在重入保护内清理退役对象。viewport 扩展候选后必须使旧 patch 失效并重备；普通提交和安装延迟 confirm 使用同一规则。
 
 `ManagedStore.keys` 改为 `KeySummary { count, xorId }`：prepare 对旧/新活动宿主精确扣减/增加，0 删除、1 的 xorId 是唯一实例、超过1保持歧义查询拒绝。该摘要只替换原先仅用于唯一性判定的集合，不用于需要枚举全部成员的结构。rows/retained 等仍需要枚举的映射按所属实例准备 patch，避免每次复制全注册表。
 

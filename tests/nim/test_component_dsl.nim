@@ -146,6 +146,35 @@ proc app(): Application = componentApplication(component(Counter, ()), "counter"
 proc label(runtime: Runtime): string = runtime.find("count").node.text
 
 suite "simple component DSL":
+  test "app accepts a composed root with the same defaults and execution scope":
+    let root = componentView:
+      column:
+        text "host"
+        component(WithProps, CounterProps(initial: 3))
+    let defaults = app(root)
+    check (defaults.title, defaults.width, defaults.height) == ("Leaf", 640, 480)
+    var entered = false
+    let scope: ExecutionScope = proc(body: proc() {.closure.}) =
+      entered = true
+      body()
+    let composed = app(root, "Composed", 420, 360, executionScope = scope)
+    check (composed.title, composed.width, composed.height) == ("Composed", 420, 360)
+    let rt = newRuntime(composed)
+    defer: rt.closeRuntime()
+    check entered
+    check rt.dispatch("props-add", Event(kind: click))
+    check rt.find("props-count").node.text == "4"
+    check app(Plain).title == defaults.title
+    check app(WithProps, CounterProps(initial: 1)).title == defaults.title
+    check not compiles(app(text("wrap a bare node in host")))
+
+  when not defined(js) and not defined(android):
+    test "both run shortcuts keep renderer and motion options":
+      check compiles(run(Plain, canvasRenderer = CanvasRenderer.software,
+        motionPolicy = MotionPolicy.reduced))
+      check compiles(run(WithProps, CounterProps(initial: 2),
+        canvasRenderer = CanvasRenderer.software, motionPolicy = MotionPolicy.reduced))
+
   test "real component state initializes once and text accepts numbers":
     let before = initializations
     let runtime = newRuntime(app())

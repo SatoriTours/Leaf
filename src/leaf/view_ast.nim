@@ -44,6 +44,13 @@ proc layoutStyleEntry*(statement: NimNode): NimNode =
     value = newLit("full")
   newTree(nnkExprColonExpr, newLit(propName), newCall(bindSym"$", value))
 
+proc addLayoutStyle*(styles, statement: NimNode) =
+  let entry = layoutStyleEntry(statement)
+  let name = entry[0].strVal
+  for existing in styles:
+    if existing[0].strVal == name: error("duplicate property: " & name, statement)
+  styles.add(entry)
+
 proc hasStylesArg*(call: NimNode): bool =
   for arg in call:
     if arg.kind == nnkExprEqExpr and arg[0].eqIdent("styles"):
@@ -98,3 +105,87 @@ proc collectChildren*(body, children, append: NimNode, expand: proc(node:NimNode
         error("properties must be directly inside a component", statement)
       result.add(newCall(append, children, expand(statement)))
 
+
+type ViewCall* = object
+  call: NimNode
+  content*: NimNode
+  slots*: seq[int]
+  container*, nested*: bool
+
+proc viewRoot*(body: NimNode, name: string): NimNode =
+  body.expectKind(nnkStmtList)
+  for node in body:
+    if node.kind == nnkCommentStmt: continue
+    if result != nil: error(name & " needs exactly one root component", body)
+    result = node
+  if result == nil: error(name & " needs exactly one root component", body)
+  if property(result): error(name & " needs a component, not a property", result)
+
+proc isViewBlock*(node: NimNode): bool =
+  node.kind in {nnkCall, nnkCommand} and node.len >= 2 and
+    node[^1].kind == nnkStmtList and not node[0].eqIdent("canvas")
+
+proc parseViewCall*(node: NimNode): ViewCall =
+  ## Defer slot expansion until we know whether the constructor takes Nodes
+  ## or descriptions. Positional arguments and event bodies stay ordinary Nim.
+  result.call = newCall(node[0])
+  result.call.copyLineInfo(node)
+  for i in 1..<node.len - 1: result.call.add(node[i])
+  result.container = node[0].kind == nnkIdent and
+    (node[0].eqIdent("column") or node[0].eqIdent("row"))
+  result.content = newStmtList()
+  var explicitChildren = false
+  let layout = newTree(nnkTableConstr)
+  for statement in node[^1]:
+    if statement.kind == nnkCommentStmt: continue
+    if not property(statement):
+      result.content.add(statement)
+      continue
+    if result.container and statement.len == 2 and isContainerLayoutProperty(statement[0]):
+      layout.addLayoutStyle(statement)
+      continue
+    let arg = argument(statement)
+    for existing in result.call:
+      if existing.kind == nnkExprEqExpr and existing[0].eqIdent(arg[0]):
+        error("duplicate property: " & arg[0].strVal, statement)
+    if statement.len == 2 and isSlotProperty(arg[0]) and isViewBlock(arg[1]):
+      result.slots.add(result.call.len)
+    result.call.add(arg)
+    if arg[0].eqIdent("children"): explicitChildren = true
+  if layout.len > 0:
+    if hasStylesArg(result.call):
+      error("use layout properties or styles, not both on the same node", node)
+    result.call.add(newTree(nnkExprEqExpr, ident"styles", newCall(bindSym"style", layout)))
+  if explicitChildren and result.content.len > 0:
+    error("use either children: or nested components", node)
+  result.nested = result.content.len > 0 or (result.container and not explicitChildren)
+
+proc withSlots*(view: ViewCall, expand: proc(node: NimNode): NimNode): NimNode =
+  result = view.call.copyNimTree()
+  for i in view.slots: result[i][1] = expand(result[i][1])
+
+template appendNode(children: var seq[Node], content: untyped) =
+  when typeof(content) is void: content
+  else: children.add(content)
+
+proc expandNode*(node: NimNode): NimNode
+
+proc nodeChildren*(content: NimNode, call: NimNode = nil): NimNode =
+  let children = genSym(nskVar, "children")
+  let body = newStmtList()
+  body.add quote do:
+    var `children`: seq[Node] = @[]
+  body.add(collectChildren(content, children, bindSym"appendNode", expandNode))
+  if call == nil:
+    body.add(children)
+  else:
+    call.add(newTree(nnkExprEqExpr, ident"children", children))
+    body.add(call)
+  newBlockStmt(body)
+
+proc nodeCall*(view: ViewCall): NimNode =
+  let call = view.withSlots(expandNode)
+  if view.nested: nodeChildren(view.content, call) else: call
+
+proc expandNode*(node: NimNode): NimNode =
+  if isViewBlock(node): nodeCall(parseViewCall(node)) else: node

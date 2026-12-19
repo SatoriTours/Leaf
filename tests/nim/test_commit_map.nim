@@ -46,6 +46,11 @@ proc snapshot[K, V](map: CommitMap[K, V]): seq[(K, V)] =
   for key, value in map.pairs: result.add((key, value))
   result.sort(proc(a, b: (K, V)): int = cmp($a[0], $b[0]))
 
+proc publishChecked[K, V](map: var CommitMap[K, V],
+    patch: PreparedMapPatch[K, V]) =
+  map.validatePrepared(patch)
+  map.publishValidated(patch)
+
 suite "commit map geometry":
   test "empty map owns no buckets and rejects nothing":
     var map = initCommitMap[string, int](11)
@@ -63,7 +68,7 @@ suite "commit map geometry":
     let patch = map.preparePatch(@[], @[("alpha", 1)], 64)
     check map.capacity == 8
     check map.len == 0
-    map.publishPrepared(patch)
+    map.publishChecked(patch)
     check map.len == 1
     check map.getOrDefault("alpha", -1) == 1
     finishPublished(patch)
@@ -72,13 +77,13 @@ suite "commit map geometry":
   test "capacity grows only through prepare at the documented threshold":
     var map = initCommitMap[uint64, int](1)
     # P=3 -> nextPowerOfTwo(max(8, 3+1+4)) == 8.
-    map.publishPrepared(map.preparePatch(@[], @[(1'u64, 1), (2'u64, 2), (3'u64, 3)], 128))
+    map.publishChecked(map.preparePatch(@[], @[(1'u64, 1), (2'u64, 2), (3'u64, 3)], 128))
     check map.capacity == 8
     # P=4 -> nextPowerOfTwo(max(8, 4+2+4)) == 16.
     let grown = map.preparePatch(@[], @[(4'u64, 4)], 128)
     check map.capacity == 16
     check map.len == 3
-    map.publishPrepared(grown)
+    map.publishChecked(grown)
     check map.len == 4
     finishPublished(grown)
     # A replacement patch inside existing capacity must not grow.
@@ -86,7 +91,7 @@ suite "commit map geometry":
     check map.capacity == 16
     requireNoAlloc("no-growth publish"):
       proc noGrowth() =
-        map.publishPrepared(replacement)
+        map.publishChecked(replacement)
         finishPublished(replacement)
       noGrowth()
     check map.getOrDefault(2'u64, -1) == 20
@@ -95,14 +100,14 @@ suite "commit map geometry":
     var map = initCommitMap[uint64, int](1)
     var initial: seq[(uint64, int)]
     for i in 0..<4: initial.add((uint64(i), i))
-    map.publishPrepared(map.preparePatch(@[], initial, 128))
+    map.publishChecked(map.preparePatch(@[], initial, 128))
     check map.capacity == 16
     # Remove all four and add six in the same patch: peak = max(4, 6) = 6,
     # nextPowerOfTwo(max(8, 6+3+4)) == 16, so no growth is needed.
     let patch = map.preparePatch(@[0'u64, 1'u64, 2'u64, 3'u64],
       @[(10'u64, 10), (11'u64, 11), (12'u64, 12), (13'u64, 13), (14'u64, 14), (15'u64, 15)], 128)
     check map.capacity == 16
-    map.publishPrepared(patch)
+    map.publishChecked(patch)
     check map.len == 6
     finishPublished(patch)
 
@@ -110,7 +115,7 @@ suite "commit map geometry":
     var map = initCommitMap[uint64, int](1)
     var batch: seq[(uint64, int)]
     for i in 0..<20: batch.add((uint64(i), i))
-    map.publishPrepared(map.preparePatch(@[], batch, 128))
+    map.publishChecked(map.preparePatch(@[], batch, 128))
     let capacity = map.capacity
     for round in 0..<6:
       var removals: seq[uint64]
@@ -120,7 +125,7 @@ suite "commit map geometry":
         upserts.add((uint64(i), round * 100 + i))
       let patch = map.preparePatch(removals, upserts, 128)
       check map.capacity == capacity
-      map.publishPrepared(patch)
+      map.publishChecked(patch)
       finishPublished(patch)
       check map.len == 20
       check map.getOrDefault(7'u64, -1) == round * 100 + 7
@@ -143,18 +148,18 @@ suite "commit map owned keys":
     var upserts: seq[(string, int)]
     for i, key in keys: upserts.add((key, i))
     let initial = map.preparePatch(@[], upserts, 128)
-    map.publishPrepared(initial)
+    map.publishChecked(initial)
     finishPublished(initial)
     check map.len == 40
     for i, key in keys: check map.getOrDefault(key, -1) == i
     var replacements: seq[(string, int)]
     for i in 0..<40: replacements.add((keys[i], 100 + i))
     let replaced = map.preparePatch(@[], replacements, 128)
-    map.publishPrepared(replaced)
+    map.publishChecked(replaced)
     finishPublished(replaced)
     for i, key in keys: check map.getOrDefault(key, -1) == 100 + i
     let removed = map.preparePatch(keys, @[], 128)
-    map.publishPrepared(removed)
+    map.publishChecked(removed)
     finishPublished(removed)
     check map.len == 0
     for key in keys: check not map.hasKey(key)
@@ -170,17 +175,17 @@ suite "commit map owned keys":
       inc candidate
     var upserts: seq[(string, int)]
     for i, key in bucket: upserts.add((key, i))
-    map.publishPrepared(map.preparePatch(@[], upserts, 64))
+    map.publishChecked(map.preparePatch(@[], upserts, 64))
     check map.capacity == 8
     for i, key in bucket: check map.getOrDefault(key, -1) == i
     # Delete a middle link, then reinsert it: the tombstone chain must still
     # find every later member.
     let middle = bucket[1]
-    map.publishPrepared(map.preparePatch(@[middle], @[], 64))
+    map.publishChecked(map.preparePatch(@[middle], @[], 64))
     check not map.hasKey(middle)
     for i, key in bucket:
       if key != middle: check map.getOrDefault(key, -1) == i
-    map.publishPrepared(map.preparePatch(@[], @[(middle, 42)], 64))
+    map.publishChecked(map.preparePatch(@[], @[(middle, 42)], 64))
     check map.getOrDefault(middle, -1) == 42
     for i, key in bucket:
       if key != middle: check map.getOrDefault(key, -1) == i
@@ -189,17 +194,17 @@ suite "commit map owned keys":
     var map = initCommitMap[string, int](1)
     expect UiError: discard map.preparePatch(@[], @[("same", 1), ("same", 2)], 16)
     expect UiError: discard map.preparePatch(@["same", "same"], @[], 16)
-    map.publishPrepared(map.preparePatch(@[], @[("kept", 7)], 16))
+    map.publishChecked(map.preparePatch(@[], @[("kept", 7)], 16))
     expect UiError: discard map.preparePatch(@["kept"], @[("kept", 8), ("kept", 9)], 16)
     check map.getOrDefault("kept", -1) == 7
 
   test "entry limit is enforced before publication":
     var map = initCommitMap[string, int](1)
     expect UiError: discard map.preparePatch(@[], @[("a", 1), ("b", 2), ("c", 3)], 2)
-    map.publishPrepared(map.preparePatch(@[], @[("a", 1), ("b", 2)], 2))
+    map.publishChecked(map.preparePatch(@[], @[("a", 1), ("b", 2)], 2))
     expect UiError: discard map.preparePatch(@[], @[("c", 3)], 2)
     let freed = map.preparePatch(@["a"], @[("c", 3)], 2)
-    map.publishPrepared(freed)
+    map.publishChecked(freed)
     check map.len == 2
 
 suite "commit map patch identity":
@@ -208,19 +213,19 @@ suite "commit map patch identity":
     var second = initCommitMap[string, int](32)
     let patch = first.preparePatch(@[], @[("a", 1)], 16)
     expect UiError: second.validatePrepared(patch)
-    expect UiError: second.publishPrepared(patch)
-    first.publishPrepared(patch)
+    expect UiError: second.publishChecked(patch)
+    first.publishChecked(patch)
     check first.len == 1
     expect UiError: first.validatePrepared(patch)
-    expect UiError: first.publishPrepared(patch)
+    expect UiError: first.publishChecked(patch)
     var other = initCommitMap[string, int](31)
     let stale = other.preparePatch(@[], @[("b", 2)], 16)
-    other.publishPrepared(other.preparePatch(@[], @[("c", 3)], 16))
-    expect UiError: other.publishPrepared(stale)
+    other.publishChecked(other.preparePatch(@[], @[("c", 3)], 16))
+    expect UiError: other.publishChecked(stale)
 
   test "discard keeps accepted content byte-for-byte":
     var map = initCommitMap[string, int](41)
-    map.publishPrepared(map.preparePatch(@[], @[("a", 1), ("b", 2), ("c", 3)], 32))
+    map.publishChecked(map.preparePatch(@[], @[("a", 1), ("b", 2), ("c", 3)], 32))
     let before = map.snapshot()
     let capacityBefore = map.capacity
     let countBefore = map.len
@@ -239,20 +244,20 @@ suite "commit map patch identity":
     let first = map.preparePatch(@[], @[("slot", payload(1))], 16)
     # Temporary construction copies are not part of a publication window.
     destructions = 0
-    map.publishPrepared(first)
+    map.publishChecked(first)
     finishPublished(first)
     check destructions == 0
     check map.len == 1
     let replacing = map.preparePatch(@[], @[("slot", payload(2))], 16)
     destructions = 0
-    map.publishPrepared(replacing)
+    map.publishChecked(replacing)
     check destructions == 0
     check replacing.retiredLen == 1
     finishPublished(replacing)
     check destructions == 1
     let removing = map.preparePatch(@["slot"], @[], 16)
     destructions = 0
-    map.publishPrepared(removing)
+    map.publishChecked(removing)
     check map.len == 0
     check destructions == 0
     check removing.retiredLen == 1
@@ -265,7 +270,7 @@ suite "commit map patch identity":
     let initial = map.preparePatch(@[],
       @[("a", payload(1)), ("b", payload(2))], 16)
     destructions = 0
-    map.publishPrepared(initial)
+    map.publishChecked(initial)
     finishPublished(initial)
     check destructions == 0
     map.clear()
@@ -294,7 +299,7 @@ suite "r1 prepare accounting":
   test "same-key remove and upsert counts the re-added key":
     var map = initCommitMap[string, int](71)
     let initial = map.preparePatch(@[], @[("a", 1), ("b", 2), ("c", 3)], 3)
-    map.publishPrepared(initial)
+    map.publishChecked(initial)
     finishPublished(initial)
     # Removing a and re-adding a plus d leaves four live entries, so limit 3
     # must reject even though a is temporarily removed.
@@ -304,7 +309,7 @@ suite "r1 prepare accounting":
     check not map.hasKey("d")
     let allowed = map.preparePatch(@["a"], @[("a", 10), ("d", 4)], 4)
     check allowed.insertionCount == 2
-    map.publishPrepared(allowed)
+    map.publishChecked(allowed)
     finishPublished(allowed)
     check map.len == 4
     check map.getOrDefault("a", -1) == 10
@@ -315,7 +320,7 @@ suite "r1 prepare accounting":
     var map = initCommitMap[string, int](72)
     let patch = map.preparePatch(@["ghost"], @[("ghost", 9)], 1)
     check patch.insertionCount == 1
-    map.publishPrepared(patch)
+    map.publishChecked(patch)
     finishPublished(patch)
     check map.len == 1
     check map.getOrDefault("ghost", -1) == 9
@@ -323,13 +328,13 @@ suite "r1 prepare accounting":
   test "pure replacement and removal-free no-op do not grow accepted storage":
     var map = initCommitMap[string, int](73)
     let initial = map.preparePatch(@[], @[("a", 1), ("b", 2)], 8)
-    map.publishPrepared(initial)
+    map.publishChecked(initial)
     finishPublished(initial)
     let capacity = map.capacity
     let replacement = map.preparePatch(@[], @[("a", 5)], 8)
     check replacement.insertionCount == 0
     check map.capacity == capacity
-    map.publishPrepared(replacement)
+    map.publishChecked(replacement)
     finishPublished(replacement)
     check map.getOrDefault("a", -1) == 5
     let beforeNoop = map.capacity
@@ -339,10 +344,10 @@ suite "r1 prepare accounting":
   test "removal frees a slot at the exact limit":
     var map = initCommitMap[string, int](74)
     let initial = map.preparePatch(@[], @[("a", 1), ("b", 2), ("c", 3)], 3)
-    map.publishPrepared(initial)
+    map.publishChecked(initial)
     finishPublished(initial)
     let patch = map.preparePatch(@["a"], @[("d", 4)], 3)
-    map.publishPrepared(patch)
+    map.publishChecked(patch)
     finishPublished(patch)
     check map.len == 3
     check not map.hasKey("a")
@@ -352,7 +357,7 @@ suite "r1 prepare accounting":
     var map = initCommitMap[string, int](75)
     var initial: seq[(string, int)]
     for i in 0..<12: initial.add(("k" & $i, i))
-    map.publishPrepared(map.preparePatch(@[], initial, 20))
+    map.publishChecked(map.preparePatch(@[], initial, 20))
     var removals: seq[string]
     var upserts: seq[(string, int)]
     for i in 0..<6:
@@ -364,7 +369,7 @@ suite "r1 prepare accounting":
     expect UiError: discard map.preparePatch(removals, upserts, 13)
     let patch = map.preparePatch(removals, upserts, 14)
     check patch.insertionCount == 8
-    map.publishPrepared(patch)
+    map.publishChecked(patch)
     finishPublished(patch)
     check map.len == 14
     check map.getOrDefault("k0", -1) == 100
@@ -375,14 +380,14 @@ suite "r1 prepare accounting":
     let patch = map.preparePatch(@["ghost"], @[], 0)
     check map.capacity == 0
     check patch != nil
-    map.publishPrepared(patch)
+    map.publishChecked(patch)
     finishPublished(patch)
     check map.len == 0
     check map.capacity == 0
 
   test "no-op prepare enforces limit without growing":
     var map = initCommitMap[string, int](77)
-    map.publishPrepared(map.preparePatch(@[], @[("a", 1), ("b", 2)], 4))
+    map.publishChecked(map.preparePatch(@[], @[("a", 1), ("b", 2)], 4))
     check map.capacity == 8
     expect UiError: discard map.preparePatch(@[], @[], 1)
     check map.capacity == 8
@@ -394,10 +399,10 @@ suite "r1 patch identity":
     var second = initCommitMap[string, int](81)
     let patch = first.preparePatch(@[], @[("only-first", 42)], 8)
     expect UiError: second.validatePrepared(patch)
-    expect UiError: second.publishPrepared(patch)
+    expect UiError: second.publishChecked(patch)
     check first.len == 0
     check second.len == 0
-    first.publishPrepared(patch)
+    first.publishChecked(patch)
     finishPublished(patch)
     check first.len == 1
     check second.len == 0
@@ -406,16 +411,16 @@ suite "r1 patch identity":
     var first = initCommitMap[string, int]()
     var second = initCommitMap[string, int]()
     let patch = first.preparePatch(@[], @[("v", 1)], 8)
-    expect UiError: second.publishPrepared(patch)
+    expect UiError: second.publishChecked(patch)
     check second.len == 0
 
   test "outside mutation and clear invalidate sealed patches":
     var map = initCommitMap[string, int](82)
-    map.publishPrepared(map.preparePatch(@[], @[("a", 1)], 8))
+    map.publishChecked(map.preparePatch(@[], @[("a", 1)], 8))
     let afterPut = map.preparePatch(@[], @[("b", 2)], 8)
     map.putOutsideCommit("c", 3)
     expect UiError: map.validatePrepared(afterPut)
-    expect UiError: map.publishPrepared(afterPut)
+    expect UiError: map.publishChecked(afterPut)
     let afterRemove = map.preparePatch(@[], @[("d", 4)], 8)
     map.removeOutsideCommit("c")
     expect UiError: map.validatePrepared(afterRemove)
@@ -426,12 +431,12 @@ suite "r1 patch identity":
 
   test "insertion counts are part of the prepared capacity contract":
     var map = initCommitMap[string, int](83)
-    map.publishPrepared(map.preparePatch(@[], @[("a", 1), ("b", 2)], 8))
+    map.publishChecked(map.preparePatch(@[], @[("a", 1), ("b", 2)], 8))
     let replacement = map.preparePatch(@[], @[("a", 9), ("b", 8)], 8)
     check replacement.insertionCount == 0
     let overlapping = map.preparePatch(@["a"], @[("a", 7), ("c", 3)], 8)
     check overlapping.insertionCount == 2
-    map.publishPrepared(overlapping)
+    map.publishChecked(overlapping)
     finishPublished(overlapping)
     check map.len == 3
 

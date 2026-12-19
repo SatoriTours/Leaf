@@ -4,8 +4,8 @@
 ## The session is the only place that coordinates the Runtime commit gate with
 ## a backend. It never renders business state, never runs a business callback
 ## before the backend confirms a batch, and never executes platform lifecycle.
-import std/[tables, sets, math, strutils, json, options]
-import ./[core, styles, backend, reconcile,managed_runtime,host_session,native_host_adapter,
+import std/[tables, sets, math, json, options]
+import ./[core, styles, backend, managed_runtime, host_session, native_host_adapter,
   native_navigation, navigation_protocol, canvas_input]
 
 const
@@ -52,22 +52,17 @@ type
     request: RowViewportRequest
     superseded: bool
 
-  ViewportState = object
+  SnapshotViewport = object
+    handle: NodeHandle
+    nodeId: string
     keys: seq[string]
 
   BackendSession* = ref object
     runtime: Runtime
     backend: Backend
-    host: HostContext
-    mode: CapabilityMode
-    reconciler: Reconciler
-    committerToken: uint64
     preparerToken: uint64
     backendToken: uint64
-    typedHost:HostSession
-    pendingPlan: ReconcilePlan
-    pendingInstall: bool
-    pendingInitial: bool
+    host: HostSession
     sessionId: uint64
     mountGeneration: uint64
     lastQueued: uint64
@@ -76,16 +71,11 @@ type
     canvasClaimed: int
     navigation: NativeNavigation
     when compileOption("threads"): uiThreadId: int
-    entities: Table[NodeHandle, MountedEntity]
-    byNodeId: Table[string, NodeHandle]
-    viewports: Table[NodeHandle, ViewportState]
+    viewports: seq[SnapshotViewport]
     issues: seq[CapabilityIssue]
     seenIssues: HashSet[string]
-    pendingIssueBase: int
-    pendingIssueValues: seq[CapabilityIssue]
     pendingIssueKeys: seq[string]
     acceptedIssueCount: int
-    metadataPrepared: bool
     disposed: bool
     faulted: bool
     frozen: bool
@@ -118,63 +108,33 @@ proc capabilityIssues*(session: BackendSession): seq[CapabilityIssue] =
     result[index] = session.issues[index]
 
 proc prepareAcceptedIssues(session: BackendSession, issues: seq[CapabilityIssue]) =
-  ## Prepare-time diagnostic publication. New dedup keys and the reserved
-  ## issue slots are owned here; accept only copies the prepared values into
-  ## already-sized storage. A rejected prepare/apply rolls both back.
-  if session.metadataPrepared or issues.len == 0: return
-  var values: seq[CapabilityIssue]
-  var keys: seq[string]
+  # Stage directly behind the accepted prefix. Only the dedup keys are needed
+  # to undo an aborted attempt. Publication changes the visible length only.
   for issue in issues:
     let key = issue.nodeId & "\x1f" & issue.property
-    if key in session.seenIssues: continue
-    var duplicate = false
-    for existing in keys:
-      if existing == key: duplicate = true; break
-    if duplicate: continue
-    keys.add(key)
-    values.add(issue)
-  if keys.len == 0: return
-  let base = session.acceptedIssueCount
-  doAssert base == session.issues.len
-  session.issues.setLen(base + values.len)
-  for key in keys: session.seenIssues.incl(key)
-  session.pendingIssueBase = base
-  session.pendingIssueValues = move(values)
-  session.pendingIssueKeys = move(keys)
-  session.metadataPrepared = true
+    if session.seenIssues.containsOrIncl(key): continue
+    session.pendingIssueKeys.add(key)
+    session.issues.add(issue)
 
 proc publishAcceptedIssues(session: BackendSession) {.raises:[].} =
-  if not session.metadataPrepared: return
-  let count = session.pendingIssueValues.len
-  for index in 0..<count:
-    session.issues[session.pendingIssueBase + index] = move(session.pendingIssueValues[index])
-  inc session.acceptedIssueCount, count
-  session.pendingIssueValues.setLen(0)
+  session.acceptedIssueCount = session.issues.len
   session.pendingIssueKeys.setLen(0)
-  session.metadataPrepared = false
 
 proc discardAcceptedIssues(session: BackendSession) {.raises:[].} =
-  if not session.metadataPrepared: return
   session.issues.setLen(session.acceptedIssueCount)
   for key in session.pendingIssueKeys: session.seenIssues.excl(key)
-  session.pendingIssueValues.setLen(0)
   session.pendingIssueKeys.setLen(0)
-  session.metadataPrepared = false
 
 proc acceptedEntities*(session: BackendSession): Table[NodeHandle, MountedEntity] =
-  ## Explicit metadata snapshot. Managed sessions query the consumer's accepted
-  ## map; the returned Table is materialized on demand, never per commit.
-  if session.typedHost != nil: return session.typedHost.materializeAccepted()
-  session.entities
+  ## During reservation the host has not published any entities yet.
+  if session.host != nil: result = session.host.materializeAccepted()
 
 proc hasAcceptedEntity(session: BackendSession, handle: NodeHandle): bool =
-  if session.typedHost != nil: session.typedHost.hasAcceptedEntity(handle)
-  else: session.entities.hasKey(handle)
+  session.host != nil and session.host.hasAcceptedEntity(handle)
 
 proc acceptedEntity*(session: BackendSession, handle: NodeHandle): MountedEntity =
   ## Read a single published entity without materializing the accepted table.
-  if session.typedHost != nil: session.typedHost.acceptedEntity(handle)
-  else: session.entities.getOrDefault(handle)
+  if session.host != nil: result = session.host.acceptedEntity(handle)
 
 proc workspaceInputEligible*(session:BackendSession,handle:NodeHandle,
                              observedRevision=high(uint64)):bool =
@@ -201,195 +161,38 @@ proc workspaceInputEligible*(session:BackendSession,handle:NodeHandle,
   false
 
 proc handleFor*(session: BackendSession, nodeId: string): NodeHandle =
-  if session.typedHost != nil:
-    result = session.typedHost.acceptedHandle(nodeId)
+  if session.host != nil:
+    result = session.host.acceptedHandle(nodeId)
     if result != NoHandle: return
-  elif nodeId in session.byNodeId:
-    return session.byNodeId[nodeId]
   fail("session has no entity for node: " & nodeId)
 
-proc collectIssues(session: BackendSession, root: MountedNode) =
-  ## Structured decoration diagnostics are reported once per node/property for
-  ## the lifetime of a session; a new session can report them again.
-  for issue in checkCapabilities(root, session.backend.capabilities, session.mode):
-    let key = issue.nodeId & "\x1f" & issue.property
-    if key notin session.seenIssues:
-      session.seenIssues.incl(key)
-      session.issues.add(issue)
-      inc session.acceptedIssueCount
-
-proc adapterFor(session: BackendSession): PropsAdapter =
-  ## Diff capability-filtered effective properties so the accepted entity props
-  ## match what the backend actually applied. The raw three-argument
-  ## `reconcile.plan` API is unchanged.
-  let capabilities = session.backend.capabilities
-  result = proc(node: Node): NormalizedProps =
-    effectiveProps(capabilities, normalizeProps(node), some(node.kind),
-      node.text.len != 0 or node.overlayProps.isSome or node.selectProps.isSome or node.popoverProps.isSome)
-
-proc recover(session: BackendSession,
-             previous: Table[NodeHandle, MountedEntity]): string =
-  ## Apply failed after touching native state. Restore the old accepted
-  ## entities; a successful restore advances the mount generation so old
-  ## native notifications are invalidated, then re-arms the backend through
-  ## `rebind`. A failed restore or rebind faults the session and permanently
-  ## freezes business dispatch on the runtime. Returns "" on success,
-  ## otherwise the failure detail.
-  session.frozen = true
-  # Viewport facts captured against the failed/restored tree are obsolete;
-  # never let them reach the replacement mount.
-  session.pendingRows.setLen(0)
-  session.claimedRows.setLen(0)
-  try:
-    session.backend.restore(previous)
-  except CatchableError as error:
-    session.faulted = true
-    session.runtime.freezeEvents("backend restore failed: " & error.msg)
-    return error.msg
-  inc session.mountGeneration
-  session.resetNavigation()
-  session.queue.setLen(0)
-  session.lastQueued = 0
-  session.lastProcessed = 0
-  if session.backend.rebind != nil:
-    try:
-      session.backend.rebind(session.sessionId, session.mountGeneration)
-    except CatchableError as error:
-      session.faulted = true
-      session.runtime.freezeEvents("backend rebind failed: " & error.msg)
-      return error.msg
-  session.frozen = false
-  ""
-
-proc safeDiscard(session: BackendSession, cleanup: var seq[string]) =
-  ## Cleanup must never mask the primary failure. A missing or throwing
-  ## discard hook is recorded, not propagated, so apply-failure recovery still
-  ## runs.
-  if session.backend.discardPrepared == nil:
-    cleanup.add("discardPrepared missing")
-    return
-  try:
-    session.backend.discardPrepared()
-  except CatchableError as error:
-    cleanup.add("discardPrepared failed: " & error.msg)
-
-proc cleanupSuffix(cleanup: seq[string]): string =
-  if cleanup.len == 0: "" else: "; cleanup: " & cleanup.join(", ")
-
-proc migrateViewports(session: BackendSession,
-                      previous: Table[NodeHandle, MountedEntity],
-                      plan: ReconcilePlan) =
-  ## Move accepted viewport tracking to the current handle of the same list
-  ## node after an ancestor replacement, and drop tracking for lists that are
-  ## gone. Called only after a successful accept.
-  var migrated: Table[NodeHandle, ViewportState]
-  for handle, viewport in session.viewports:
-    if not previous.hasKey(handle): continue
-    let nodeId = previous[handle].nodeId
-    if nodeId notin plan.byNodeId: continue
-    let nextHandle = plan.byNodeId[nodeId]
-    if not plan.entities.hasKey(nextHandle): continue
-    if plan.entities[nextHandle].kind != virtualList: continue
-    migrated[nextHandle] = viewport
-  session.viewports = migrated
-
-proc acceptPlan(session: BackendSession, plan: ReconcilePlan) =
-  let previous = session.entities
-  session.reconciler.accept(plan)
-  session.migrateViewports(previous, plan)
-  session.entities = plan.entities
-  session.byNodeId = plan.byNodeId
-  # Pure framework metadata notification: copy the accepted map and revision.
-  # Never renders, applies native changes or runs business callbacks.
-  if session.backend.accepted != nil:
-    session.backend.accepted(session.entities, plan.revision)
-
-proc confirmInstall(session: BackendSession) =
-  ## Pure framework publication, after the installation scope has exited.
-  if not session.pendingInstall: return
-  session.acceptPlan(session.pendingPlan)
-  session.pendingInstall = false
-  session.pendingPlan = default(ReconcilePlan)
-
-proc abortInstall(session: BackendSession, scoped: bool) =
-  if not session.pendingInstall: return
-  let initial = session.pendingInitial
-  session.pendingInstall = false
-  session.pendingPlan = default(ReconcilePlan)
-  if not scoped:
-    if not initial:
-      session.frozen = true
-      session.faulted = true
-      session.runtime.freezeEvents("backend installation rollback scope refused entry")
-    return
-  var cleanup: seq[string]
-  session.safeDiscard(cleanup)
-  if not initial:
-    let restoreError = session.recover(session.entities)
-    if restoreError.len != 0: cleanup.add("restore failed: " & restoreError)
-  # Discard failures must not skip restore or mask the original scope failure.
-  if cleanup.len != 0: fail("backend installation abort" & cleanupSuffix(cleanup))
-
-proc commit(session: BackendSession, accepted: Runtime, candidate: Runtime) =
-  ## The Runtime committer. Runs after build/validate/prepare and before
-  ## publication: prepare and apply the batch. Ordinary commits accept here;
-  ## hook installations defer acceptance until the scope's lifecycle confirms.
-  ## No event is drained here and no business callback runs.
-  session.collectIssues(candidate.snapshot.root)
-  let revision = if candidate.proposedRevision != 0: candidate.proposedRevision
-                 else: candidate.acceptedRevision
-  let plan = session.reconciler.plan(candidate.snapshot, revision,
-    session.adapterFor())
-  let previous = session.entities
-
-  try:
-    session.backend.prepare(plan.batch)
-  except CatchableError as error:
-    var cleanup: seq[string]
-    session.safeDiscard(cleanup)
-    raise newException(UiError, "backend prepare failed: " & error.msg &
-      cleanupSuffix(cleanup))
-
-  try:
-    session.backend.apply(plan.batch)
-  except CatchableError as error:
-    var cleanup: seq[string]
-    session.safeDiscard(cleanup)
-    let suffix = cleanupSuffix(cleanup)
-    if accepted == nil:
-      # Initial mount has no accepted native state to restore. The caller
-      # disposes the backend and installs nothing.
-      raise newException(UiError, "initial backend apply failed: " &
-        error.msg & suffix)
-    let restoreError = session.recover(previous)
-    if restoreError.len == 0:
-      raise newException(UiError, "backend apply failed; restored accepted state: " &
-        error.msg & suffix)
-    raise newException(UiError, "backend apply failed and restore failed: " &
-      error.msg & suffix & "; restore: " & restoreError)
-
-  if candidate.installingHook:
-    # Native apply has completed, but scope exit may still fail. Keep accepted
-    # identities/viewports unchanged until the owner-bound lifecycle confirms.
-    session.pendingPlan = plan
-    session.pendingInitial = accepted == nil
-    session.pendingInstall = true
-  else:
-    session.acceptPlan(plan)
+proc acceptViewports(session: BackendSession, delta: HostAcceptedDelta) {.raises: [].} =
+  # A replaced ancestor can give a surviving list a new handle. Retire a
+  # missing list only after acceptance, without rebuilding any entity maps.
+  if delta.removals.len == 0: return
+  for i in countdown(session.viewports.high, 0):
+    if session.viewports[i].handle notin delta.removals: continue
+    var replacement = NoHandle
+    for entity in delta.upserts:
+      if entity.kind == virtualList and entity.nodeId == session.viewports[i].nodeId:
+        replacement = entity.handle
+        break
+    if replacement == NoHandle: session.viewports.del(i)
+    else: session.viewports[i].handle = replacement
 
 proc restoreViewports(session: BackendSession, candidate: Runtime) =
   ## Preparer: after a list source changes, remount the tracked viewport by
   ## stable item key. Old row numbers are never rebound to new items. Only a
   ## list that is no longer mounted in this candidate is skipped; row-build,
   ## validation and materialize errors propagate so the candidate is rejected.
-  for handle, viewport in session.viewports:
-    if not session.hasAcceptedEntity(handle): continue
-    let nodeId = session.acceptedEntity(handle).nodeId
+  for viewport in session.viewports:
+    let nodeId = viewport.nodeId
     var target: MountedNode
     try:
       target = candidate.find(nodeId)
     except UiError:
       continue
+    if target == nil: continue
     let source = target.node.listSource
     if source == nil or source.len == 0: continue
     var indexByKey: Table[string, int]
@@ -423,20 +226,17 @@ proc attachBackendImpl(runtime: Runtime, backend: Backend, host: HostContext,
   if classify(host.contentWidth) in {fcNan, fcInf, fcNegInf} or host.contentWidth <= 0 or
       classify(host.contentHeight) in {fcNan, fcInf, fcNegInf} or host.contentHeight <= 0:
     fail("host content size must be finite and positive")
-  # Required capabilities are rejected here, before the backend sees a batch.
-  if not runtime.managed:discard checkCapabilities(runtime.snapshot.root, backend.capabilities, mode)
-
-  var session = BackendSession(runtime: runtime, backend: backend, host: host,
-    mode: mode, reconciler: newReconciler(), sessionId: host.sessionId,
-    mountGeneration: host.mountGeneration)
+  # Reject unsupported initial state before reserving the backend. Subsequent
+  # snapshot commits normalize strictly and use the same typed capability gate.
+  let session = BackendSession(runtime: runtime, backend: backend,
+    sessionId: host.sessionId, mountGeneration: host.mountGeneration)
   when compileOption("threads"): session.uiThreadId = getThreadId()
-  if runtime.managed:
-    session.issues=runtime.useNativePolicy(backend.capabilities,mode)
-    for issue in session.issues:session.seenIssues.incl(issue.nodeId & "\x1f" & issue.property)
-    session.acceptedIssueCount=session.issues.len
-  else:session.collectIssues(runtime.snapshot.root)
+  session.issues = if runtime.managed: runtime.useNativePolicy(backend.capabilities, mode)
+                   else: checkCapabilities(runtime.snapshot.root, backend.capabilities, mode)
+  for issue in session.issues: session.seenIssues.incl(issue.nodeId & "\x1f" & issue.property)
+  session.acceptedIssueCount = session.issues.len
   session.backendToken = backend.reserveSession()
-
+  var hostOwner: uint64
   try:
     # Metadata observer only: exact reservation is established and protected by
     # this same installation/cleanup path before any native rebind or prepare.
@@ -444,76 +244,51 @@ proc attachBackendImpl(runtime: Runtime, backend: Backend, host: HostContext,
     # Tell the host its identity before the first prepare, inside this lease.
     if backend.rebind != nil:
       backend.rebind(session.sessionId, session.mountGeneration)
-    if runtime.managed:
-      let consumer=nativeHostConsumer(backend,session.sessionId,mode=mode,
-        onRecover=proc()=
-          inc session.mountGeneration
-          session.resetNavigation()
-          session.queue.setLen(0);session.lastQueued=0;session.lastProcessed=0
-          session.pendingRows.setLen(0)
-          session.claimedRows.setLen(0)
-          if backend.rebind!=nil:backend.rebind(session.sessionId,session.mountGeneration),
-        onFault=proc(reason:string) {.raises:[].}=
-          session.faulted=true
-          session.pendingRows.setLen(0)
-          session.claimedRows.setLen(0)
-          # After a failed install unwinds there is no published native host
-          # to freeze: this reservation will be disposed by attach's owner.
-          # In-flight rollback and faults on a live host keep their old gate.
-          if runtime.installingUpdate or session.typedHost != nil:
-            runtime.freezeEvents("native restore failed: " & reason))
-      consumer.prepareAcceptedMetadata=proc(issues:seq[CapabilityIssue])=
-        session.prepareAcceptedIssues(issues)
-      consumer.acceptAcceptedMetadata=proc() {.raises:[].}=
-        session.publishAcceptedIssues()
-      consumer.discardAcceptedMetadata=proc() {.raises:[].}=
-        session.discardAcceptedIssues()
-      session.typedHost=attachHostSession(runtime,consumer)
-      session.committerToken=runtime.committerOwner
-      return session
-    session.committerToken = runtime.installCommitter(
-      proc(accepted: Runtime, candidate: Runtime) =
-        session.commit(accepted, candidate),
-      RuntimeInstallLifecycle(
-        confirm: proc() = session.confirmInstall(),
-        abort: proc(scoped: bool) = session.abortInstall(scoped)))
-    session.preparerToken = runtime.installPreparer(
-      proc(candidate: Runtime) = session.restoreViewports(candidate))
-  except CatchableError as error:
-    var cleanup: seq[string]
-    if session.committerToken != 0:
-      try:
-        runtime.clearCommitter(session.committerToken)
-      except CatchableError as secondary:
-        cleanup.add("clearCommitter failed: " & secondary.msg)
-    if session.preparerToken != 0:
-      try:
-        runtime.clearPreparer(session.preparerToken)
-      except CatchableError as secondary:
-        cleanup.add("clearPreparer failed: " & secondary.msg)
-    # A clear may throw after its body has removed the hook, or before its
-    # body has run at all. Inspect exact ownership rather than the return path.
-    let liveCommitter = session.committerToken != 0 and
-      runtime.committerOwner == session.committerToken
-    let livePreparer = session.preparerToken != 0 and
-      runtime.preparerOwner == session.preparerToken
-    if liveCommitter or livePreparer:
-      cleanup.add("backend retained: session hook is still installed")
-    elif backend.ownsSession(session.backendToken):
-      try:
-        backend.dispose()
-        backend.releaseSession(session.backendToken)
-      except CatchableError as secondary:
-        cleanup.add("backend dispose failed: " & secondary.msg)
-    # Preserve the primary exception (including its type/chain) while making
-    # every secondary failure visible to the caller.
-    error.msg.add(cleanupSuffix(cleanup))
-    raise error
+    let consumer = nativeHostConsumer(backend, session.sessionId, mode = mode,
+      restoreInitial = runtime.managed,
+      onAccepted = proc(delta: HostAcceptedDelta) {.raises: [].} =
+        if session.viewports.len != 0: session.acceptViewports(delta),
+      onRecover = proc() =
+        session.frozen = true
+        inc session.mountGeneration
+        session.resetNavigation()
+        session.queue.setLen(0)
+        session.lastQueued = 0
+        session.lastProcessed = 0
+        session.pendingRows.setLen(0)
+        session.claimedRows.setLen(0)
+        if backend.rebind != nil: backend.rebind(session.sessionId, session.mountGeneration)
+        session.frozen = false,
+      onFault = proc(reason: string) {.raises: [].} =
+        session.faulted = true
+        session.frozen = true
+        session.pendingRows.setLen(0)
+        session.claimedRows.setLen(0)
+        # A snapshot driver's first mount has no published host to freeze.
+        if session.host != nil or (runtime.managed and runtime.installingUpdate):
+          runtime.freezeEvents("native restore failed: " & reason))
+    consumer.prepareAcceptedMetadata = proc(issues: seq[CapabilityIssue]) =
+      session.prepareAcceptedIssues(issues)
+    consumer.acceptAcceptedMetadata = proc() {.raises: [].} =
+      session.publishAcceptedIssues()
+    consumer.discardAcceptedMetadata = proc() {.raises: [].} =
+      session.discardAcceptedIssues()
+    session.host = attachHostSession(runtime, consumer, nativeStrict)
+    hostOwner = runtime.committerOwner
+    if not runtime.managed:
+      session.preparerToken = runtime.installPreparer(
+        proc(candidate: Runtime) = session.restoreViewports(candidate))
   except Exception as primary:
-    # Managed installation publishes its committer only after the scope exits.
-    # Unwind the unpublished native reservation without re-entering that scope
-    # (or touching a different owner's hook); preserve the original failure.
-    if runtime.managed and session.typedHost == nil and backend.ownsSession(session.backendToken):
+    # A snapshot driver's preparer may fail after the host is already live.
+    # Scope exit can throw after clearing the hook. Retain the backend only
+    # when the exact owner is still installed, for a later disposal retry.
+    if session.host != nil:
+      try: session.host.close()
+      except Exception as secondary:
+        primary.msg.add("; clearCommitter failed: " & secondary.msg)
+    if hostOwner != 0 and runtime.committerOwner == hostOwner:
+      primary.msg.add("; backend retained: session hook is still installed")
+    elif backend.ownsSession(session.backendToken):
       try:
         backend.dispose()
         backend.releaseSession(session.backendToken)
@@ -560,19 +335,15 @@ proc dispose*(session: BackendSession) =
   if session.runtime != nil and session.runtime.installingUpdate:
     fail("cannot dispose backend session during a runtime update; retry on a safe tick")
   session.requestClose()
-  if session.typedHost!=nil:session.typedHost.close()
-  if session.runtime != nil:
-    if session.committerToken != 0:
-      session.runtime.clearCommitter(session.committerToken)
-      session.committerToken = 0
-    if session.preparerToken != 0:
-      session.runtime.clearPreparer(session.preparerToken)
-      session.preparerToken = 0
+  if session.host != nil: session.host.close()
+  if session.preparerToken != 0:
+    session.runtime.clearPreparer(session.preparerToken)
+    session.preparerToken = 0
   if session.backend != nil and session.backend.dispose != nil and
       session.backend.ownsSession(session.backendToken):
     session.backend.dispose()
     session.backend.releaseSession(session.backendToken)
-  session.viewports.clear()
+  session.viewports.setLen(0)
   session.disposed = true
 
 proc canvasFacts(values: openArray[EventEnvelope]): int =
@@ -803,11 +574,17 @@ proc applyRowViewport(session: BackendSession, entity: MountedEntity,
   ## Single materialization seam: stage the viewport through the Runtime commit
   ## gate, then replace the tracked viewport only after the candidate published.
   result = session.runtime.materialize(entity.nodeId, first, finish, protected)
+  # Managed runtimes already own their row bindings and viewport keys.
+  if session.preparerToken == 0 or session.runtime.preparerOwner != session.preparerToken: return
   var keys: seq[string]
   for index in first..<finish: keys.add(source.itemKey(index))
   for index in protected:
     if index >= 0 and index < source.len: keys.add(source.itemKey(index))
-  session.viewports[entity.handle] = ViewportState(keys: keys)
+  for viewport in session.viewports.mitems:
+    if viewport.handle == entity.handle:
+      viewport.keys = move(keys)
+      return
+  session.viewports.add(SnapshotViewport(handle: entity.handle, nodeId: entity.nodeId, keys: move(keys)))
 
 proc liveRowSource(session: BackendSession, listHandle: NodeHandle,
                    entity: var MountedEntity): ListSource =

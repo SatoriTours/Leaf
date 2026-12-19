@@ -604,6 +604,36 @@ suite "Pine Paper native presentation":
         check SendMessageW(pinned, BM_GETCHECK, 0, 0) == 1
       finally: f.close()
 
+  test "resized Pine selections and captions repaint at their new extent":
+    require not highContrastActive()
+    var panel, action: HWND
+    var repainted: seq[HWND]
+    var calls = systemWin32Calls()
+    let invalidate = calls.invalidate
+    calls.invalidate = proc(w: HWND, rect: pointer, erase: BOOL): BOOL =
+      result = invalidate(w, rect, erase)
+      if w in [panel, action] and rect == nil and result != 0: repainted.add(w)
+    let f = mounted(proc(): Node =
+      column(@[column(@[
+          button("Summary", variant="ghost", leading=true,
+            styles=style({"width":"full", "height":"32"}))],
+          variant="selected", styles=style({"width":"full", "height":"44", "py":"6"}))],
+        variant="secondary", styles=style({"width":"full", "height":"full"})), leafDark, calls)
+    defer: f.close()
+    action = find(f.h.windowHandle, "Summary")
+    require action != nil
+    panel = GetParent(action)
+    for width in [260.0, 520.0]:
+      repainted.setLen(0)
+      f.win.relayout(DipSize(width:width, height:480), int(GetDpiForWindow(panel)))
+      check panel in repainted
+      check action in repainted
+      withButtonDraw(action, 0, proc(dc:HDC,r:RECT) =
+        check GetPixel(dc,0,0) == colorRef(leafDark.palette.accentSoft)
+        discard SendMessageW(panel,0x0318,cast[WPARAM](dc),0)
+        check GetPixel(dc,0,0) == colorRef(leafDark.palette.panel)
+        check GetPixel(dc,r.right div 2,2) == colorRef(leafDark.palette.accentSoft))
+
   test "selected leading buttons, action faces and stock EDIT use the accepted palette":
     require not highContrastActive()
     for theme in [leafLight, leafDark]:
@@ -627,8 +657,14 @@ suite "Pine Paper native presentation":
         require selected != nil and search != nil and body != nil
         let scale = float64(GetDpiForWindow(selected))/96
         withButtonDraw(selected, 0, proc(dc:HDC,r:RECT) =
-          check GetPixel(dc,int32(round(2*scale)),r.bottom div 2) == colorRef(p.accent)
+          check GetPixel(dc,0,0) == colorRef(p.surface)
+          check GetPixel(dc,int32(round(3*scale)),r.bottom div 2) == colorRef(p.accentSoft)
           check GetPixel(dc,r.right-10,r.bottom div 2) == colorRef(p.accentSoft))
+        for state in [0x40'u32, 0x41'u32]:
+          withButtonDraw(selected, state, proc(dc:HDC,r:RECT) =
+            check GetPixel(dc,0,0) == colorRef(p.surface)
+            check GetPixel(dc,r.right-10,r.bottom div 2) ==
+              colorRef(ghostButtonColors(theme,p.accentSoft,hot=true,pressed=state==0x41).fill))
         for caption in ["Save", "Standard"]:
           let action = find(root, caption)
           require action != nil

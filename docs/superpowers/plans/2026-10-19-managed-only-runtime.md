@@ -34,7 +34,7 @@
 **Internal interfaces:** 最终命名允许与本模块现有类型风格一致，但以下职责和语义不变：
 
 - `CommitMap[K,V]`：本地实例拥有的内部容器，K限定已使用的string/uint64/NodeHandle等框架键，不运行应用提供的hash/equality；无全局注册表。
-- `CommitEntry[K,V]` 与 `PreparedMapPatch[K,V]` 拥有新键值和预备退役槽；`preparePatch(map, removals, ownedUpserts, limit)` 校验重复/限额/溢出、按阈值准备容量；`validatePrepared(map,patch)` 校验身份/代数；`publishPrepared(map,patch)` move/swap；`finishPublished(patch)` 完整接受后清理；`discardPrepared(patch)` 拒绝时清理，不改已接受内容。
+- `CommitEntry[K,V]` 与 `PreparedMapPatch[K,V]` 拥有新键值和预备退役槽；`preparePatch(map, removals, ownedUpserts, limit)` 校验重复/限额/溢出、按阈值准备容量；`validatePrepared(map,patch)` 校验身份/代数；`publishValidated(map,patch)` move/swap；`finishPublished(patch)` 完整接受后清理；`discardPrepared(patch)` 拒绝时清理，不改已接受内容。校验和发布由两个明确步骤组成，不再提供公开的组合包装器。
 - RuntimeDriver 增加相应已接受后清理职责，普通commit与延迟安装confirm都在 revision/State/host 全部接受后调用；clear/reject 不触发业务重放。若现有 seam 需要不同准确签名，在首次代码报告列出并保持调用点一致，不自行改变公开生命周期合同。
 - key唯一性用 `KeySummary(count:int,xorId:uint64)`，只在 count=1 返回xorId，其他仍拒绝歧义；不需要每key一个HashSet。
 

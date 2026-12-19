@@ -72,6 +72,19 @@ suite "native list example managed application":
     check runtime.find("items").children.len == 3
     check storage.loadItem(0) == ListItem(id: 0)
 
+  test "only Pine promotes a quiet row action when the checkbox changes":
+    let storage = openListStore(base / "action-theme.sqlite3")
+    defer: storage.close()
+    for theme in [leafDark, workbenchLight, systemTheme]:
+      let runtime = newRuntime(nativeListApp(storage).withNativeTheme(theme))
+      defer: runtime.closeRuntime()
+      discard runtime.materialize("items", 0, 1)
+      check runtime.find("save-0").node.attributes["variant"] ==
+        (if theme == leafDark: "secondary" else: "primary")
+      discard runtime.dispatch("done-0", Event(kind: change, checked: true))
+      check runtime.find("save-0").node.attributes["variant"] == "primary"
+      check storage.loadItem(0) == ListItem(id: 0)
+
   test "editing and checkbox stay local until explicit save then reopen by id":
     let path = base / "ui.sqlite3"
     let storage = openListStore(path)
@@ -82,7 +95,10 @@ suite "native list example managed application":
     # The real example requests one overscan row as well as the two visible rows.
     check runtime.find("items").children.len == 3
     check runtime.find("items").children[2].listIndex == 2
+    check runtime.find("save-0").node.attributes["variant"] == "secondary"
     discard runtime.dispatch("edit-0", Event(kind: change, value: "edited 中文 😀"))
+    check runtime.find("save-0").node.attributes["variant"] == "primary"
+    check runtime.find("save-1").node.attributes["variant"] == "secondary"
     discard runtime.dispatch("done-0", Event(kind: change, checked: true))
     check storage.loadItem(0) == ListItem(id: 0)
     check runtime.find("edit-0").node.text == "edited 中文 😀"
@@ -90,6 +106,7 @@ suite "native list example managed application":
     check runtime.find("items").node.listSource.generation == source
     discard runtime.dispatch("save-0", Event(kind: click))
     check runtime.find("status-0").node.text == "已保存"
+    check runtime.find("save-0").node.attributes["variant"] == "secondary"
     runtime.closeRuntime()
     storage.close()
     let reopened = openListStore(path)
@@ -124,4 +141,6 @@ suite "native list example managed application":
     storage.close()
     discard runtime.dispatch("save-0", Event(kind: click))
     check runtime.find("status-0").node.text == "保存失败：database is closed"
+    check runtime.find("status-0").node.attributes["variant"] == "danger"
+    check runtime.find("save-0").node.attributes["variant"] == "primary"
     check runtime.find("edit-0").node.text == "keep draft"

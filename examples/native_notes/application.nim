@@ -207,9 +207,9 @@ let
   editorPane = style({"width":"278", "flex_grow":"0.607", "height":"full"})
   panelContent = style({"width":"full", "height":"full", "padding":"12", "gap":"4"})
 
-proc strip(items: seq[Node], key: string): Node =
+proc strip(items: seq[Node], key: string, inset = "6"): Node =
   row(items, key=key, styles=style({"width":"full", "height":"48",
-    "px":"6", "py":"8", "gap":"4", "align":"center"}))
+    "px":inset, "py":"8", "gap":"4", "align":"center"}))
 
 proc mobileToolbar(items: seq[Node], key: string): Node =
   row(items, key=key, styles=style({"width":"full", "height":"52",
@@ -218,21 +218,28 @@ proc mobileToolbar(items: seq[Node], key: string): Node =
 proc divider(key: string): Node =
   separator(key=key, styles=style({"width":"full", "height":"1"}))
 
+proc navigationStyle(theme: NativeTheme, selected = false): Styles =
+  if not theme.isPinePaper: return navigationControl
+  style({"width":"full", "height":"34", "font_size":"13",
+    "weight":(if selected: "semibold" else: "normal")})
+
 proc navigationItem(label, key: string, selected: bool, action: Callback,
                     theme: NativeTheme, icon: ButtonIcon): Node =
   let variant = if not selected: "default"
     elif theme.isWorkbench or theme.isPinePaper: "selected"
     else: "primary"
-  column(@[button(label, key=key, variant="ghost", styles=navigationControl,
-    onClick=action, icon=icon, leading=true)], key=key & "-surface", variant=variant, styles=navigationControl)
+  column(@[button(label, key=key, variant="ghost", styles=theme.navigationStyle(selected),
+    onClick=action, icon=icon, leading=true)], key=key & "-surface", variant=variant,
+    styles=style({"width":"full"}))
 
 proc noteCard(note: Note, selected: bool, isDirty: bool, theme: NativeTheme,
-              onSelect: Callback): Node =
+              desktop: bool, onSelect: Callback): Node =
+  let paper = desktop and theme.isPinePaper
   let id = note.id
   let previewDate = if note.updated.len >= 10: note.updated[5 .. 9].replace("-", "/")
     else: note.updated
   let titleStyle = if theme.isPinePaper:
-      style({"width":"full", "height":"32", "font_size":"14",
+      style({"width":"full", "height":"32", "font_size":(if paper: "15" else: "14"),
         "weight":(if selected: "semibold" else: "medium")})
     else: navigationControl
   let card = column(@[
@@ -240,7 +247,8 @@ proc noteCard(note: Note, selected: bool, isDirty: bool, theme: NativeTheme,
       onClick=onSelect),
     column(@[
       text(note.body.excerpt, key="excerpt-" & $id, variant="secondary", singleLine=true,
-        styles=style({"width":"full", "height":"18"})),
+        styles=(if paper: style({"width":"full", "height":"18", "font_size":"13"})
+                else: style({"width":"full", "height":"18"}))),
       row(@[
         text(note.tag & (if isDirty: " · 未保存"
           elif note.favorite: " · 已收藏" else: ""), key="meta-" & $id,
@@ -249,12 +257,17 @@ proc noteCard(note: Note, selected: bool, isDirty: bool, theme: NativeTheme,
         text(previewDate, key="date-" & $id, variant="secondary", singleLine=true,
           styles=style({"width":"40", "height":"18"}))],
         styles=style({"width":"full", "height":"18", "gap":"4"}))],
-      key="details-" & $id, styles=style({"width":"full", "px":"8", "py":"4", "gap":"4"}))],
+      key="details-" & $id,
+      styles=(if paper: style({"width":"full", "px":"8", "gap":"2"})
+              else: style({"width":"full", "px":"8", "py":"4", "gap":"4"})))],
     key="card-" & $id, variant=(if not selected: "secondary"
     elif theme.isWorkbench or theme.isPinePaper: "selected" else: "primary"),
-    styles=style({"width":"full", "height":"80"}))
+    # Keep child HWNDs clear of the rounded corners without growing the row.
+    styles=(if paper: style({"width":"full", "height":"82", "py":"6"})
+            else: style({"width":"full", "height":"80"})))
   column(@[card], key="row-" & $id, variant="secondary",
-    styles=style({"width":"full", "height":"86", "padding":"3"}))
+    styles=(if paper: style({"width":"full", "height":"86", "px":"8", "py":"2"})
+            else: style({"width":"full", "height":"86", "padding":"3"})))
 
 proc buildEditFields(note: Note, metadata: string, editorVersion: uint64,
                      state: State[Notebook], storage: NotesStore,
@@ -321,7 +334,7 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
         of notesArchive: ButtonIcon.archive
       views.add(navigationItem(view.viewLabel, key,
         model.view == view and model.tag.len == 0, navAction(view, state), theme, icon))
-    views.add(button("新建笔记", key="new", variant="ghost", styles=navigationControl,
+    views.add(button("新建笔记", key="new", variant="ghost", styles=theme.navigationStyle(),
       icon=ButtonIcon.plus, leading=true,
       onClick=proc(e: Event) =
         var next = state.read().snapshot()
@@ -355,7 +368,7 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
       proc(index: int): Node =
         let note = shown[index]
         let id = note.id
-        noteCard(note, id == model.selected, model.dirty(note), theme,
+        noteCard(note, id == model.selected, model.dirty(note), theme, true,
           proc(e: Event) =
             discard state.update(proc(value: Notebook): Notebook =
               result = value
@@ -430,12 +443,14 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
         content = column(@[readingView(title, note.body, "reading", metadata)],
           # Key the parent by document so a new note never inherits scroll offset.
           key="read-document-" & $note.id,
-          styles=style({"width":"full", "height":"full", "px":"17", "py":"20", "align":"center"}))
+          styles=style({"width":"full", "height":"full",
+            "px":(if theme.isPinePaper: "23" else: "17"), "py":"20", "align":"center"}))
       editor = column(@[strip(commands, "editorToolbar"), divider("editorDivider"), content,
         divider("statusDivider"),
         row(@[text(status, key="saveStatus", variant=(if model.status.len > 0: "danger" else: "secondary"),
           singleLine=true, styles=style({"width":"full", "height":"18"}))],
-          styles=style({"width":"full", "height":"32", "padding":"6"}))],
+          styles=style({"width":"full", "height":"32", "py":"6",
+            "px":(if theme.isPinePaper: "16" else: "6")}))],
         key="editor", variant="primary", styles=editorPane)
     var heading: seq[Node]
     if theme.isPinePaper:
@@ -443,9 +458,11 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
     heading.add(text("笔记库", key="space", variant="primary", styles=paneTitle, singleLine=true))
     host(row(@[
       column(@[
-        strip(heading, "navigationHeader"),
+        strip(heading, "navigationHeader", if theme.isPinePaper: "12" else: "6"),
         divider("navigationDivider"),
-        column(navigation, styles=panelContent)],
+        column(navigation, styles=(if theme.isPinePaper:
+          style({"width":"full", "height":"full", "padding":"12", "gap":"8"})
+          else: panelContent))],
         key="navigation",
         styles=style({"width":"112", "flex_grow":"0.151", "height":"full"})),
       column(listChildren, key="noteList", variant="secondary",
@@ -556,7 +573,7 @@ proc buildMobileListPage(cfg: NotesConfig, holder: MobileNotebookModel): UiDescr
       proc(index: int): Node =
         let note = shown[index]
         let id = note.id
-        noteCard(note, id == model.selected, model.dirty(note), cfg.mobileTheme,
+        noteCard(note, id == model.selected, model.dirty(note), cfg.mobileTheme, false,
           proc(e: Event) =
             discard state.update(proc(value: Notebook): Notebook =
               result = value

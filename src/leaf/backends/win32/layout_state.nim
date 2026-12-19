@@ -3,6 +3,10 @@
 import std/options
 import ../../[core, styles, backend]
 
+proc revisionOnly*(batch: UpdateBatch): bool =
+  ## A full batch and a child order both carry work even without property edits.
+  batch.isDelta and batch.ops.len == 0 and batch.finalOrders.len == 0
+
 proc fixedLeaf*(entity: MountedEntity): bool =
   entity.kind notin {NodeKind.column, NodeKind.row, NodeKind.navigation,
     NodeKind.virtualList} and

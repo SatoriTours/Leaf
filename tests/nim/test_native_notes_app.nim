@@ -139,12 +139,21 @@ suite "Leaf Notes real application":
         check boxes["space"].rect.width >= 48
         check boxes["listHeading"].rect.width >= 64
         check boxes["nav-all"].rect.width >= 88
+        check boxes["new"].rect.height == boxes["nav-all"].rect.height
+        check boxes["new"].rect.width == boxes["nav-all"].rect.width
         check boxes["editorPath"].rect.width >= 24
         check boxes["editor"].rect.x + boxes["editor"].rect.width <= width + 0.01
         check boxes["resultCount"].rect.width >= 48
         if width == 1184:
           check boxes["edit"].rect.width == 96
           check boxes["resultCount"].rect.width >= 60
+      let row = notebookBoxes(rt.find("row-" & first), 240)
+      let card = row["card-" & first].rect
+      check card.x >= 8
+      check card.x + card.width <= 232
+      check row["note-" & first].rect.y >= card.y + 5
+      check row["date-" & first].rect.y + row["date-" & first].rect.height <= card.y + card.height - 5
+      check normalizeProps(rt.find("nav-all").node).decoration.weight.isSome
       let details = notebookBoxes(rt.find("details-" & first), 110)
       let meta = details["meta-" & first].rect
       let date = details["date-" & first].rect

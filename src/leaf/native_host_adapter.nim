@@ -24,13 +24,12 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
     onAccepted:proc(delta:HostAcceptedDelta) {.closure,raises:[].}=nil,
     onRecover:proc() {.closure.}=nil,
     onFault:proc(reason:string) {.closure,raises:[].}=nil,
-    mode=compatible):HostConsumer=
+    mode=compatible,restoreInitial=true):HostConsumer=
   if backend==nil or backend.prepare==nil or backend.apply==nil:fail("incomplete native consumer")
   var id=sessionId
   if id==0:inc nextNativeConsumer;id=nextNativeConsumer
   var entities=initCommitMap[NodeHandle,MountedEntity](id)
   var ids=initCommitMap[string,NodeHandle](id)
-  var edits:Table[NodeHandle,MountedEntity]
   var removed:seq[NodeHandle]
   var pendingRemovals:seq[NodeHandle]
   var pendingUpserts:seq[MountedEntity]
@@ -43,6 +42,9 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
   var visibleAccepted, visibleCandidate: HashSet[NodeHandle]
   var acceptedFills, candidateFills: int
   var applied=false
+  # Some hosts dispose an unpublished first mount directly. Once a revision
+  # has been accepted, every failed apply must restore the previous tree.
+  var canRestore=restoreInitial
   var faulted=false
   result=HostConsumer(sessionId:id)
   let self=result
@@ -57,7 +59,10 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
     materializeEntities(entities)
   result.prepare=proc(wire:HostBatch)=
     if faulted:fail("native consumer is faulted")
-    edits.clear();removed.setLen(0);pendingRemovals.setLen(0);pendingUpserts.setLen(0)
+    # The initial mount may have thousands of entries. Keep scratch storage
+    # local so later deltas never clear a mount-sized table during accept.
+    var edits: Table[NodeHandle, MountedEntity]
+    removed.setLen(0);pendingRemovals.setLen(0);pendingUpserts.setLen(0)
     pendingOrders.setLen(0);pendingIssues.setLen(0);applied=false
     batch=UpdateBatch(revision:wire.nextRevision,isDelta:true)
     var checkVisible = visibleAccepted.len > 0
@@ -352,6 +357,7 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
     try:
       backend.apply(batch);applied=true
     except CatchableError as primary:
+      if not canRestore:raise primary
       try:
         backend.restore(materializeEntities(entities))
         if onRecover!=nil:onRecover()
@@ -369,6 +375,7 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
     visibleAccepted = move(visibleCandidate)
     entities.publishValidated(entityPatch)
     ids.publishValidated(idPatch)
+    canRestore=true
     if backend.acceptedDelta!=nil:backend.acceptedDelta(delta)
     elif backend.accepted!=nil:backend.accepted(fullAccepted,revision)
     if onAccepted!=nil:onAccepted(delta)
@@ -376,21 +383,25 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
     entityPatch=nil;idPatch=nil
     when defined(leafProtocolProbes) and defined(nimAllocStats):
       nativeAcceptAllocations=probeAllocCount()-allocBefore
-    applied=false;edits.clear()
+    applied=false
   result.discardPrepared=proc() {.raises:[].}=
+    # Unwinding an unpublished snapshot mount must preserve both failures.
+    let primary = if not canRestore: getCurrentException() else: nil
     if self.discardAcceptedMetadata!=nil:self.discardAcceptedMetadata()
     discardPrepared(entityPatch)
     discardPrepared(idPatch)
     entityPatch=nil;idPatch=nil
     try:
-      if applied:
+      if applied and canRestore:
         backend.restore(materializeEntities(entities))
         if onRecover!=nil:onRecover()
       if backend.discardPrepared!=nil:backend.discardPrepared()
     except Exception as error:
+      if primary != nil:
+        primary.msg.add("; discardPrepared failed: " & error.msg)
       faulted=true
       if onFault!=nil:onFault(error.msg)
-    applied=false;edits.clear();pendingRemovals.setLen(0);pendingUpserts.setLen(0)
+    applied=false;pendingRemovals.setLen(0);pendingUpserts.setLen(0)
     pendingOrders.setLen(0);pendingIssues.setLen(0)
   result.faultPrepared=proc() {.raises:[].}=
     if self.discardAcceptedMetadata!=nil:self.discardAcceptedMetadata()

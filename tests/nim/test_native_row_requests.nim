@@ -104,12 +104,20 @@ suite "queued row viewports":
     check rowBuilds == 0
     check session.pendingRowRequests == 1
     check rt.find("list").children.len == 0
+    when defined(leafProtocolProbes): sourceKeyReadCalls = 0
     check session.drainRowRequests() == 1
+    # Managed rows need keys for reconciliation and the typed row binding.
+    # No third pass should copy them for a snapshot driver's preparer.
+    when defined(leafProtocolProbes): check sourceKeyReadCalls <= 10'u64
     check rowBuilds == 5
     check rt.find("list").children.len == 5
     check rowIndices(rt) == @[0, 1, 2, 3, 4]
     check session.pendingRowRequests == 0
     check session.drainRowRequests() == 0
+    when defined(leafProtocolProbes):
+      sourceKeyReadCalls = 0
+      discard session.requestRows(handle, source.generation, 5, 10)
+      check sourceKeyReadCalls <= 10'u64
     session.dispose()
 
   test "the latest request per list replaces the older viewport":

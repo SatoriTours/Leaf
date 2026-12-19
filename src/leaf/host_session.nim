@@ -33,8 +33,9 @@ type
     reconciler: HostReconciler
     consumer: HostConsumer
     token,lease,lastSequence:uint64
-    pending:HostCandidate
-    pendingWire:HostBatch
+    pendingSnapshot:HostCandidate
+    pendingRevision:uint64
+    snapshotPolicy:HostStylePolicy
     isManaged:bool
     closing,disposed:bool
 var nextLease:uint64
@@ -60,37 +61,37 @@ proc alive(session:HostSession):bool =
   not session.disposed and not session.closing and session.consumer.lease==session.lease
 proc requestClose*(session:HostSession)=session.closing=true
 proc dropPending(session:HostSession,scoped=true) {.raises:[].} =
-  if session.pendingWire.nextRevision!=0:
+  if session.pendingRevision!=0:
     if scoped:session.consumer.discardPrepared()
     elif session.consumer.faultPrepared!=nil:session.consumer.faultPrepared()
-    session.pending=nil
-    session.pendingWire=default(HostBatch)
+    session.pendingSnapshot=nil
+    session.pendingRevision=0
 proc acceptPending(session:HostSession) {.raises:[].} =
-  let candidate=session.pending
-  session.consumer.accept(session.pendingWire.nextRevision)
-  if not session.isManaged:
-    session.reconciler.publish(candidate)
-    session.reconciler.finishPublish(candidate)
-  session.pending=nil
-  session.pendingWire=default(HostBatch)
+  session.consumer.accept(session.pendingRevision)
+  if session.pendingSnapshot!=nil:
+    session.reconciler.publish(session.pendingSnapshot)
+    session.reconciler.finishPublish(session.pendingSnapshot)
+    session.pendingSnapshot=nil
+  session.pendingRevision=0
 proc commit(session:HostSession,accepted,candidate:Runtime)=
   if not session.alive:fail("host session is closing")
-  let revision=if candidate.proposedRevision!=0:candidate.proposedRevision else:candidate.acceptedRevision
-  var plan:HostCandidate
   var wire:HostBatch
   if session.isManaged:
-    plan=candidate.hostCandidate
+    let plan=candidate.hostCandidate
     if plan==nil:wire=session.reconciler.fullBatch(session.sessionId)
     else:
       session.reconciler.validate(plan)
       wire=plan.batch
       wire.sessionId=session.sessionId
   else:
-    plan=session.reconciler.planSnapshot(candidate.snapshot,revision,hostCompatible)
+    let revision=if candidate.proposedRevision!=0:candidate.proposedRevision else:candidate.acceptedRevision
+    let plan=session.reconciler.planSnapshot(candidate.snapshot,revision,session.snapshotPolicy)
     session.reconciler.validate(plan)
     wire=plan.batch
-  session.pending=plan
-  session.pendingWire=wire
+    # The managed driver publishes its own plan. Only snapshot drivers need
+    # the session to retain one across installation scope exit.
+    session.pendingSnapshot=plan
+  session.pendingRevision=wire.nextRevision
   try:
     session.consumer.prepare(wire)
     if not session.alive:fail("host session closed after prepare")
@@ -116,7 +117,8 @@ proc retire*(session:HostSession) {.raises:[].} =
   session.dropPending()
   if session.consumer.lease==session.lease:session.consumer.lease=0
   session.disposed=true
-proc attachHostSession*(runtime:Runtime,consumer:HostConsumer):HostSession=
+proc attachHostSession*(runtime:Runtime,consumer:HostConsumer,
+                        snapshotPolicy=hostCompatible):HostSession=
   if runtime==nil or consumer==nil or consumer.sessionId==0 or consumer.prepare==nil or
       consumer.apply==nil or consumer.accept==nil or consumer.discardPrepared==nil:
     fail("incomplete host consumer")
@@ -125,7 +127,7 @@ proc attachHostSession*(runtime:Runtime,consumer:HostConsumer):HostSession=
   inc nextLease
   let session=HostSession(runtime:runtime,consumer:consumer,lease:nextLease,
     reconciler:(if runtime.managed:runtime.managedReconciler else:newHostReconciler(consumer.sessionId)),
-    isManaged:runtime.managed)
+    isManaged:runtime.managed,snapshotPolicy:snapshotPolicy)
   consumer.lease=session.lease
   try:
     session.token=runtime.installCommitter(proc(accepted,candidate:Runtime)=session.commit(accepted,candidate),
@@ -144,7 +146,7 @@ proc attachHostSession*(runtime:Runtime,consumer:HostConsumer):HostSession=
       defer:
         if consumer.lease==session.lease:consumer.lease=0
         session.disposed=true
-      if consumer.lease==session.lease and session.pendingWire.nextRevision!=0:
+      if consumer.lease==session.lease and session.pendingRevision!=0:
         let primary=getCurrentException()
         try: session.dropPending(scoped=false)
         except Defect as secondary:

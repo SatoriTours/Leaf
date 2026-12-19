@@ -1,7 +1,7 @@
 ## Public native Windows launch boundary; application closures stay in Nim.
 when not defined(windows): {.error: "leafNativeWin32 requires Windows".}
 import std/[options, os]
-import ../[core, styles, backend_session, native_layout, ui_thread, diagnostics, animation, watch_ipc]
+import ../[core, styles, backend_session, managed_runtime, native_layout, ui_thread, diagnostics, animation, watch_ipc]
 import ./win32/[api, host, backend]
 export host.Win32RunError
 
@@ -37,6 +37,10 @@ proc runNative*(app: Application, diagnostics: Diagnostics = nil,
     let session = native.attachWin32Backend(runtime)
     native.bindSession(session)
     window.bindSession(session, proc(): bool = activity.busy)
+    # Before attachment we validate the initial tree in full. useNativePolicy
+    # now enforces strict normalization on each changed or newly visible host.
+    # Retire only this launcher's validator, never a custom host's validator.
+    if runtime.managed: runtime.setValidator(nil)
     var readyFile = getEnv("LEAF_WATCH_READY")
     let token = getEnv("LEAF_WATCH_TOKEN")
     window.setSafeTick(proc() =

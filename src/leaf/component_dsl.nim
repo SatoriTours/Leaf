@@ -6,23 +6,31 @@ import ./[core, component_state, component_description, component_view, view_ast
 proc displayTextInternal*(value:string):string=value
 proc displayTextInternal*[T:SomeInteger|SomeFloat](value:T):string= $value
 
-when not defined(js):
-  import ./runner
-  proc run*[M](definition:ComponentDef[tuple[],M],title="Leaf",width=640,height=480,
-      canvasRenderer=CanvasRenderer.hardware,motionPolicy=MotionPolicy.system):int=
-    runner.run(componentApplication(componentInstanceInternal(definition,()),title,width,height).withCanvasRenderer(canvasRenderer).withMotionPolicy(motionPolicy))
-  proc run*[P,M](definition:ComponentDef[P,M],props:P,title="Leaf",width=640,height=480,
-      canvasRenderer=CanvasRenderer.hardware,motionPolicy=MotionPolicy.system):int=
-    runner.run(componentApplication(componentInstanceInternal(definition,props),title,width,height).withCanvasRenderer(canvasRenderer).withMotionPolicy(motionPolicy))
+proc app*(root: UiDescription, title = "Leaf", width = 640, height = 480,
+    executionScope: ExecutionScope = nil): Application =
+  ## Build the same application for desktop, Android factories and headless tests.
+  componentApplication(root, title, width, height, executionScope)
 
 proc app*[P, M](definition: ComponentDef[P, M], props: P, title = "Leaf",
     width = 640, height = 480, executionScope: ExecutionScope = nil): Application =
-  ## Build the same application for desktop, Android factories and headless tests.
-  componentApplication(componentInstanceInternal(definition, props), title, width, height, executionScope)
+  app(componentInstanceInternal(definition, props), title, width, height, executionScope)
 
 proc app*[M](definition: ComponentDef[tuple[], M], title = "Leaf",
     width = 640, height = 480, executionScope: ExecutionScope = nil): Application =
   app(definition, (), title, width, height, executionScope)
+
+when not defined(js):
+  import ./runner
+  proc run*[P, M](definition: ComponentDef[P, M], props: P, title = "Leaf",
+      width = 640, height = 480, canvasRenderer = CanvasRenderer.hardware,
+      motionPolicy = MotionPolicy.system): int =
+    runner.run(app(definition, props, title, width, height)
+      .withCanvasRenderer(canvasRenderer).withMotionPolicy(motionPolicy))
+
+  proc run*[M](definition: ComponentDef[tuple[], M], title = "Leaf",
+      width = 640, height = 480, canvasRenderer = CanvasRenderer.hardware,
+      motionPolicy = MotionPolicy.system): int =
+    run(definition, (), title, width, height, canvasRenderer, motionPolicy)
 
 type
   Parameter = object
@@ -108,8 +116,6 @@ proc replaceRoot(path, root: NimNode): NimNode =
   if path.kind == nnkDotExpr:
     newDotExpr(replaceRoot(path[0], root), path[1])
   else: root
-
-const LayoutProperties=["padding","px","py","gap","width","height","align","justify"]
 
 proc eventProperty(node:NimNode):bool=
   node.kind in {nnkCall,nnkCommand} and node.len>=2 and node[0].named and
@@ -323,7 +329,7 @@ proc lower(node,ctx:NimNode,slots:Bindings,shadow:HashSet[string],event:bool,ins
     for item in node[^1]:
       if item.kind == nnkCommentStmt: continue
       if item.property or (item.kind in {nnkCommand, nnkCall} and item.len == 2 and
-          item[0].named and item[0].strVal in LayoutProperties and item[^1].kind == nnkStmtList):
+          item[0].named and item[0].strVal in ContainerLayoutProperties and item[^1].kind == nnkStmtList):
         properties.add(item)
         legacyClick = legacyClick or item[0].eqIdent("onClick")
       else: actions.add(item)
@@ -482,11 +488,8 @@ proc normalizeView(node:NimNode):NimNode=
             child[^1].kind==nnkStmtList:
           let name=child[0].strVal
           if name=="styles":explicitStyles=true
-          if name in LayoutProperties:
-            if child[^1].len!=1:error("a layout property takes one value",child)
-            var value=child[^1][0]
-            if name in ["width","height"] and value.eqIdent("fill"):value=newLit("full")
-            styles.add(newTree(nnkExprColonExpr,newLit(name),newCall(bindSym"$",value)))
+          if name in ContainerLayoutProperties:
+            styles.add(layoutStyleEntry(child))
             continue
         body.add(normalizeView(child))
       if styles.len>0:

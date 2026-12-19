@@ -51,6 +51,9 @@ suite "unified preset palettes":
       let p = theme.palette
       check p.controlLine == theme.themeToken(UiColorToken.input)
       check contrast(p.controlLine, p.surface) >= 3
+      check contrast(p.controlLine, p.canvas) >= 3
+      check contrast(p.accentSoft, p.canvas) >= 1.1
+      check contrast(p.accentSoft, p.panel) >= 1.15
       for plane in [p.canvas, p.panel, p.surface, p.accentSoft]:
         check contrast(p.ink, plane) >= 7
         check contrast(p.muted, plane) >= 4.5
@@ -72,6 +75,26 @@ suite "unified preset palettes":
       check contrast(p.danger, p.surface) >= 4.5
       check contrast(p.ink, theme.semanticStatus.inputBackground) >= 7
       check not themeEnabled(theme, true)
+
+  test "Pine Paper secondary actions stay quieter than fields, not focus or errors":
+    for theme in [leafLight, leafDark]:
+      let p = theme.palette
+      let idle = buttonColors(theme)
+      let hover = buttonColors(theme, hot=true)
+      let down = buttonColors(theme, pressed=true)
+      check idle.border == p.line
+      check contrast(idle.border, idle.fill) < contrast(p.controlLine, idle.fill)
+      check hover.border != idle.border
+      check down.border != hover.border
+      for plane in [p.canvas, p.panel, p.surface, p.accentSoft]:
+        let base = hexSrgb(plane)
+        let outline = buttonAppearance(theme, UiVariant.outline, base)
+        let invalid = checkAppearance(theme, UiRole.checkbox, base, invalid=true)
+        check outline.border == idle.border
+        check contrast(outline.ring, plane) >= 3
+        check contrast(invalid.ring, plane) >= 3
+        check invalid.ring != outline.ring
+        check invalid.border == p.danger
 
   test "leaf preset resolves its warm paper and pine values in both modes":
     let light = themeToken(leafLight, UiColorToken.background)
@@ -102,7 +125,7 @@ suite "unified preset palettes":
     check palette(leafLight).muted == 0x5E6660'u32
     check palette(leafLight).accent == 0x24634E'u32
     check palette(leafLight).accentHover == 0x1B4F3D'u32
-    check palette(leafLight).accentSoft == 0xE4EFE9'u32
+    check palette(leafLight).accentSoft == themeToken(leafLight, UiColorToken.accent)
     check palette(leafLight).onAccent == 0xFFFFFF'u32
     check palette(leafLight).danger == 0xAD3939'u32
     check palette(leafDark).canvas == 0x18191A'u32
@@ -252,7 +275,8 @@ suite "unified appearance resolution":
       let down = toggleAppearance(theme, surface, selected=true, pressed=true)
       check idle.fill == p.accentSoft
       for face in [idle, hover, down]:
-        check face.border == p.accent
+        if theme.isPinePaper: check face.border == face.fill
+        else: check face.border == p.accent
         check face.text == theme.themeToken(UiColorToken.accentForeground)
       if theme in {leafLight, leafDark}:
         check hover.fill != idle.fill
@@ -277,7 +301,7 @@ suite "unified appearance resolution":
     check buttonAppearance(neutralDark, UiVariant.default, white).fill == 0xF2F2F5'u32
     let outline = buttonAppearance(leafLight, UiVariant.outline, white)
     check outline.fill == 0xFFFFFF'u32
-    check outline.border == 0x818C86'u32
+    check outline.border == palette(leafLight).line
     check buttonAppearance(leafLight, UiVariant.outline, white, hot = true).fill ==
       buttonColors(leafLight, hot=true).fill
     let ghost = buttonAppearance(leafLight, UiVariant.ghost, white)

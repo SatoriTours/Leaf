@@ -24,6 +24,8 @@ type
   ContainerViewport = tuple[size: DipSize, dpi: int]
   Win32Diagnostics* = object
     creates*, destroys*, setTexts*, measures*, layouts*, callbackErrors*: uint64
+    when defined(leafProtocolProbes):
+      revisionOnlyBatches*: uint64
     liveWindows*, liveFonts*, liveSubclasses*, liveRoots*: int
     liveOverlays*, overlayShows*, overlayDismissRequests*: int
     liveCarouselHosts*,liveSpeechTimers*,liveSpeechSessions*:int
@@ -114,7 +116,7 @@ type
     mediaSize: tuple[width,height:int]
     mediaPixels: Option[GalleryImagePixels]
     appliedPosition: Option[tuple[x, y, width, height: int]]
-    pendingTextPaint: bool
+    pendingReflowPaint: bool
     appliedContainer: ContainerFrame
     uncertainBars: set[bool] ## A write may have succeeded even when its readback failed.
     appliedClip: Option[PixelBox]
@@ -168,6 +170,7 @@ type
     protocol: Backend
     session: BackendSession
     closed, rebound, bound, dirty, fontDirty: bool
+    preparedRevisionOnly: bool
     retiredMeasures: seq[NativeMeasure]
     depth: int
     measurement: NativeMeasure
@@ -516,6 +519,7 @@ proc fontRole(win: Win32Backend, entity: MountedEntity): NativeFontRole =
     if entity.kind == NodeKind.button: return defaultFont
     if entity.kind == NodeKind.text and entity.props.control.variant.get(variantDefault) == variantPrimary:
       return cardTitleFont
+  if win.theme.isPinePaper and entity.kind == NodeKind.button: return controlFont
   if win.theme != systemTheme and entity.kind == NodeKind.button: return captionFont
   if win.theme != systemTheme and entity.kind in {NodeKind.text, NodeKind.input}:
     case entity.props.control.variant.get(variantDefault)
@@ -6452,9 +6456,14 @@ proc placeControl(win: Win32Backend, control: NativeControl,
          control.appliedPosition.get.height!=position.height):
       if win.calls.invalidate(control.window,nil,1)==0:
         nativeError("InvalidateRect resized standard Card")
-    if (reading or (control.entity.kind == NodeKind.text and control.entity.props.control.singleLine)) and
-        control.appliedPosition.isSome and control.appliedPosition.get.width != position.width:
-      control.pendingTextPaint = true
+    if control.appliedPosition.isSome:
+      let previous = control.appliedPosition.get
+      let widthChanged = previous.width != position.width
+      let reflow = reading or (control.entity.kind == NodeKind.text and control.entity.props.control.singleLine)
+      let rounded = win.theme.isPinePaper and
+        (control.entity.kind == NodeKind.button or control.entity.props.control.variant == some(variantSelected))
+      if (reflow and widthChanged) or (rounded and (widthChanged or previous.height != position.height)):
+        control.pendingReflowPaint = true
     control.appliedPosition = some(position)
   control.refreshMedia(position.width,position.height)
   if control.appliedClip != some(clip) or control.appliedParts != extra:
@@ -6480,7 +6489,7 @@ proc placeControl(win: Win32Backend, control: NativeControl,
       if reading and control.appliedClip.isSome:
         let old = control.appliedClip.get
         if old.left != clip.left or old.right != clip.right:
-          control.pendingTextPaint = true
+          control.pendingReflowPaint = true
       control.appliedClip = some(clip)
       control.appliedParts = extra
     except CatchableError as error: primary = error
@@ -6489,13 +6498,13 @@ proc placeControl(win: Win32Backend, control: NativeControl,
       if primary != nil: primary.msg.add("; region cleanup secondary: " & secondary.msg)
       else: raise secondary
     if primary != nil: raise primary
-  # SetWindowPos can preserve pixels from the old line breaks. Repaint
-  # SS_ENDELLIPSIS and wrapped reading text against the final region.
+  # SetWindowPos can preserve old line breaks, centered captions and corners.
+  # Repaint against the final region, not just the newly exposed strip.
   # Keep the request due if installing the region or invalidating fails.
-  if control.pendingTextPaint:
+  if control.pendingReflowPaint:
     if win.calls.invalidate(control.window, nil, 1) == 0:
-      nativeError("InvalidateRect reflowed text")
-    control.pendingTextPaint = false
+      nativeError("InvalidateRect reflowed control")
+    control.pendingReflowPaint = false
   win.showControl(control, true)
 
 proc flushMessageInput(scroll:Win32ScrollArea) =
@@ -7253,7 +7262,7 @@ proc prepareCanvases(win: Win32Backend) =
 proc prepareModels(win: Win32Backend) =
   ## Prepare owned editor-model values for every entity this batch may accept.
   ## Accept then moves them into EditorState without copying dynamic text.
-  win.preparedModels.clear()
+  reset(win.preparedModels)
   for handle, entity in win.candidate:
     var control: NativeControl
     if handle in win.prepared: control = win.prepared[handle]
@@ -7262,6 +7271,7 @@ proc prepareModels(win: Win32Backend) =
     win.preparedModels[handle] = prepareModelAccept(control.editor, entity.value)
 
 proc discardPrepared(win: Win32Backend) =
+  win.preparedRevisionOnly = false
   win.discardContainerLayout()
   for control in win.controls.values:
     control.live.discardStage()
@@ -7812,6 +7822,13 @@ proc applyFields(win:Win32Backend) =
 proc prepare(win: Win32Backend, batch: UpdateBatch) =
   win.checkLive()
   if win.prepared.len != 0: win.discardPrepared()
+  # Keep the accept gate for callback swaps and revision settlement. An empty
+  # delta has no native work on a clean host. Never elide restoration, pending
+  # geometry or a workspace drag whose lease must end at a commit.
+  win.preparedRevisionOnly = batch.revisionOnly and win.current.len > 0 and
+    not (win.restoring or win.dirty or win.fontDirty or win.listDirty or
+         win.overlayDirty or win.overlayPublishPending or win.hasStagedContainers) and
+    win.workspaceDrag == nil and win.pendingFrames.len == 0 and win.pendingError == nil
   # Rollback pin: established only for a new attempt. During the recovery path
   # the persistent vector is preserved across teardown and the recovery
   # prepare/apply, so the old frames survive the old host.
@@ -7830,8 +7847,13 @@ proc prepare(win: Win32Backend, batch: UpdateBatch) =
       if list.acceptedFrame != nil:
         win.rollbackFrames.add((handle, list.acceptedFrame.sourceGeneration,
           list.acceptedFrame, list.desiredOffset, list.intentGeneration))
+  # A later participant can still reject after apply, even for an empty delta.
+  # Keep the ordinary rollback pins until accept settles the transaction.
+  if win.preparedRevisionOnly:
+    reset(win.preparedModels)
+    return
   if batch.isDelta:
-    win.candidate.clear()
+    reset(win.candidate)
     if win.measurement==nil:
       win.measurement=win.newMeasurement()
     inc win.depth
@@ -7985,6 +8007,10 @@ proc settleScrollableTabs(win:Win32Backend) =
 
 proc apply(win: Win32Backend, batch: UpdateBatch) =
   win.checkLive()
+  if win.preparedRevisionOnly:
+    win.preparedRevisionOnly = false
+    when defined(leafProtocolProbes): inc win.stats.revisionOnlyBatches
+    return
   var needsLayout = win.dirty or win.fontDirty
   for op in batch.ops:
     if op.kind != opUpdate:
@@ -8088,7 +8114,8 @@ proc apply(win: Win32Backend, batch: UpdateBatch) =
     for op in batch.ops:
       if op.kind==opRemove:win.current.del(op.handle)
     for handle,entity in win.candidate:win.current[handle]=entity
-    win.candidate.clear()
+    # Release the mount-sized scratch buffer before small, frequent deltas.
+    reset(win.candidate)
   else:win.current=win.candidate
   # Only a stable focused EDIT in the old branch may need a focus-preserving
   # empty region when visible is removed. No reparenting or focus restoration.

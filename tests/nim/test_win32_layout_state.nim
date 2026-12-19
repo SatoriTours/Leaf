@@ -10,6 +10,18 @@ proc entity(kind = NodeKind.text, fixed = false): MountedEntity =
     result.props.layout.height = some(Dimension(kind: dkFixed, value: 24))
 
 suite "Win32 layout invalidation":
+  test "only a delta with no native operations or child orders can skip native work":
+    var batch = UpdateBatch(revision: 2)
+    check not batch.revisionOnly
+    batch.isDelta = true
+    check batch.revisionOnly
+    batch.finalOrders.add(HostChildOrder(parent: NodeHandle(1)))
+    check not batch.revisionOnly
+    batch.finalOrders.setLen(0)
+    for kind in [opCreate, opUpdate, opMove, opRemove]:
+      batch.ops = @[UpdateOp(kind: kind)]
+      check not batch.revisionOnly
+
   test "fixed leaf content changes do not invalidate geometry":
     for kind in [NodeKind.text, NodeKind.button, NodeKind.input, NodeKind.checkbox,
         NodeKind.toggle, NodeKind.progress, NodeKind.canvasHost]:

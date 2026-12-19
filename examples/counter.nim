@@ -26,6 +26,6 @@ let Counter = defineComponent[int, State[int]]("ExampleCounter",
           styles: {"color": "#9CA3AF"})
 
 proc counterApp*(): Application =
-  componentApplication(component(Counter, 0), "Leaf · Counter", 520, 400)
+  app(Counter, 0, "Leaf · Counter", 520, 400)
 
 when isMainModule: quit(run(counterApp()))

@@ -273,7 +273,7 @@ proc toggleAppearance*(theme: NativeTheme, surface: SrgbColor, selected: bool,
     result.fill = if theme.isPinePaper:
         ghostButtonColors(theme, selectedSurface, hot=hot, pressed=pressed).fill
       else: selectedSurface
-    result.border = rgb24(p[UiColorToken.primary])
+    result.border = if theme.isPinePaper: result.fill else: rgb24(p[UiColorToken.primary])
     result.text = rgb24(p[UiColorToken.accentForeground])
 
 proc checkAppearance*(theme: NativeTheme, role: UiRole, surface: SrgbColor,

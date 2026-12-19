@@ -318,9 +318,14 @@ proc buttonColors*(theme: NativeTheme, primary=false, hot=false,
       elif hot or pressed: p.accentHover
       else: p.accent
     return NativeButtonColors(fill: fill, border: fill, text: p.onAccent)
-  if theme.isPinePaper and (hot or pressed):
-    let fill = blendRgb(p.surface, p.ink, if pressed: 13 else: 6)
-    return NativeButtonColors(fill: fill, border: theme.semanticStatus.borderStrong, text: p.ink)
+  if theme.isPinePaper:
+    # A resting action is not an empty field. Reserve the input line for press.
+    let fill = if hot or pressed: blendRgb(p.surface, p.ink, if pressed: 10 else: 5)
+      else: p.surface
+    let edge = if pressed: p.controlLine
+      elif hot: blendRgb(p.line, p.controlLine, 50)
+      else: p.line
+    return NativeButtonColors(fill: fill, border: edge, text: p.ink)
   NativeButtonColors(fill: (if hot or pressed: p.accentSoft else: p.surface),
     border: (if hot or pressed: p.accent else: p.controlLine), text: p.ink)
 

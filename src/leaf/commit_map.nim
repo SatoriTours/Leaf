@@ -384,11 +384,6 @@ proc publishValidated*[K, V](map: var CommitMap[K, V],
   patch.status = patchPublished
   inc map.generation
 
-proc publishPrepared*[K, V](map: var CommitMap[K, V],
-    patch: PreparedMapPatch[K, V]) =
-  map.validatePrepared(patch)
-  map.publishValidated(patch)
-
 proc finishPublished*[K, V](patch: PreparedMapPatch[K, V]) {.raises: [].} =
   ## Accepted commit is fully visible; release retired keys/values now. This is
   ## the only place a replaced accepted value may run its destructor.

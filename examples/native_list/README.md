@@ -2,7 +2,7 @@
 
 这是实际 Leaf 应用，不是独立重写的测试夹具：10,000 个稳定 id，按视口构建复合行，含输入框、复选框、保存按钮和多行文字。每行使用独立组件 State；编辑一行不会重建列表 source。
 
-示例默认使用[松石 Pine Paper](../../docs/nim-api.md#松石主题) 浅色；源码编译时可用 `-d:leafDarkTheme` 或 `-d:leafSystemTheme` 选择深色或系统外观，未改变框架的系统主题默认值。标题、辅助说明、错误态和紧凑保存按钮共用表单皮肤，行高仍为 96 DIP。
+示例默认使用[松石 Pine Paper](../../docs/nim-api.md#松石主题) 浅色；源码编译时可用 `-d:leafDarkTheme` 或 `-d:leafSystemTheme` 选择深色或系统外观，未改变框架的系统主题默认值。行高仍为 96 DIP。松石下，编辑备注或切换“完成”会突出该行的保存按钮；保存成功后恢复为次操作，失败时保留强调和错误说明。
 
 原 viewport Tab／方向键入口保留。[旧版松石的 Windows 测试记录](../../docs/design/native-skin-status.md)不代表 Pine Paper 已通过实窗验收。
 

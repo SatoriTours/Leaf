@@ -6,7 +6,7 @@
 
 | 想做什么 | 本页入口 | 完整示例 |
 | --- | --- | --- |
-| 保存并更新界面状态 | [组件与 State](#组件与-state) | [计数器](../examples/counter.nim) |
+| 保存并更新界面状态 | [组件与 State](#组件与-state) | [计数器](../examples/component_counter.nim) |
 | 排列控件、处理输入 | [布局与事件](#布局与事件) | [原生表单](../examples/native_forms/README.md) |
 | 只构建看得见的列表行 | [列表](#列表) | [原生列表](../examples/native_list/README.md) |
 | 切页面、保留状态、返回 | [组件页面路由](#组件页面路由) | [页面应用](../examples/component_pages.nim) |
@@ -15,6 +15,30 @@
 | 使用移动入口 | [Android](#android-入口) | [脚手架](scaffolding.md#android-入口) |
 
 ## 组件与 State
+
+新应用推荐用 [`component` 声明组件](declarative-components.md)，用 `app` 创建 `Application`。桌面和 headless 可调用 `run(app(Counter))`，也可简写为 `run(Counter)`。Android 通过[应用工厂](#android-入口)返回同一个应用描述。
+
+| 已有的根 | 写法 |
+| --- | --- |
+| 无参数组件 | `app(Counter)` |
+| 带参数的组件定义 | `app(Counter, props)` |
+| 组合好的 `UiDescription` | `app(root)` |
+| `view` 或控件构造器返回的单个 `Node` | `app(host(node))` |
+
+例如，可以直接组装页面并设置标题。
+
+```nim
+import leaf
+
+let root = componentView:
+  column:
+    text "今天"
+    text "暂时没有待办事项"
+
+let application = app(root, title = "清单")
+```
+
+`app` 默认标题为 `"Leaf"`，窗口尺寸为 640 × 480，可传入 `title`、`width`、`height` 和 `executionScope`。这些写法都使用 `componentApplication`，已有调用可以保留。
 
 ```mermaid
 flowchart LR
@@ -30,14 +54,13 @@ flowchart LR
 | `ctx.state(initial)` | 在初始化时创建组件状态 |
 | `ctx.value(state)` | render 中读取当前候选值 |
 | `state.set(value)` / `state.update(updater)` | 在事件中排队更新 |
-| `componentApplication(component(...), title, width, height)` | 创建窗口应用 |
 
 **render 只读，事件写入。** 引用或可变容器必须提供独立 snapshot，避免修改到已接受值。普通 Nim 副作用不随 UI 提交失败自动回滚。
 
 <details>
 <summary>进阶：提交、身份、memo、缓存与诊断</summary>
 
-`leaf` 默认导出唯一组件 API：通过 `defineComponent[Props,Model]` 定义 `MountContext` 初始化和 `ComponentContext` render，再用 `componentApplication(component(...),title)` 创建应用。完整可运行示例见 `examples/component_counter.nim`。旧的 `Application(render:...)`/`BuildContext` 运行路径已移除。
+需要显式控制初始化和渲染时，用 `defineComponent[Props, Model]` 分别接收 `MountContext` 和 `ComponentContext`，见[低层计数器](../examples/counter.nim)。旧的 `Application(render:...)` 和 `BuildContext` 运行路径已移除。
 
 `ctx.state(initial)` 在挂载时建立 State；render 用 `ctx.value(state)` 读取当前候选。`state.set(value)` / `state.update(proc(old):T=...)` 排队，事件结束、`runtime.uiTask` 或 `runtime.batch` 最外层结束统一提交；手动 `runtime.flush()` 也可结算。队列在尝试开始时封存，失败不会自动重放 updater。初始化、render、updater 和提交期间禁止写 State；在一个 Runtime 的 UI 任务中也不能写另一个 Runtime 的 State 或嵌套进入它。普通 Nim 变量的修改仍是普通副作用，不随提交拒绝回滚。引用或可变容器类型必须提供独立 snapshot 函数，避免候选修改接受值。
 
@@ -97,7 +120,7 @@ Web DOM 的普通容器和控件支持 `min_width`、`max_width`、`min_height`�
 
 组件渲染时可用 `ctx.applicationTheme` 读取当前应用最终配置的启动主题（与 `runtime.applicationTheme` 相同）。它反映创建 Runtime 前的 `withNativeTheme` 或 `withTheme` 覆盖，不跟踪窗口内的运行期明暗切换。
 
-Win32 下，`column`／`row` 默认继承父容器，`variant="primary"` 为内容表面，`"secondary"` 为面板，`"selected"` 标出选中行。把 `button(..., variant="ghost", leading=true)` 直接放在选中行内，左侧会显示细标记。按钮默认是主操作，次操作用 `"secondary"`。输入框的 `"primary"` 和 `"ghost"` 分别适合标题和正文，聚焦时显示边框；`"danger"` 用于校验错误，应同时提供错误说明。见 [Leaf Notes](../examples/native_notes/README.md)。
+Win32 下，`column`／`row` 默认继承父容器，`variant="primary"` 为内容表面，`"secondary"` 为面板，`"selected"` 标出选中行。松石用圆角底色标出选中行，键盘焦点另有描边。单个导航项可用铺满行的 `button(..., variant="ghost", leading=true)`；多行摘要可给容器留 6 DIP 上下内边距，让子控件避开圆角。按钮默认是主操作，次操作用 `"secondary"`，低频工具用 `"ghost"`。输入框的 `"primary"` 和 `"ghost"` 分别适合标题和正文，聚焦时显示边框；`"danger"` 用于校验错误，应同时提供错误说明。见 [Leaf Notes](../examples/native_notes/README.md)。
 
 <details>
 <summary>DSL、样式与容器组合规则</summary>
