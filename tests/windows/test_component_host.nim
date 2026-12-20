@@ -27,6 +27,7 @@ suite "real Win32 managed host":
     defer: rt.closeRuntime()
     let h = createHost("stable", DipSize(width:400,height:300))
     defer: h.destroyHost()
+    h.setStartupScope(proc(): bool = false)
     let win = newWin32Backend(h)
     let session = win.attachWin32Backend(rt)
     win.bindSession(session)
