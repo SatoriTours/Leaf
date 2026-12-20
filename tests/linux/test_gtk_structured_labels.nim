@@ -1,6 +1,7 @@
 ## Compare widget identities instead of matching captions: both fields have
 ## exactly the same label, and one editor is replaced while mounted.
 import leaf
+import leaf/components
 import leaf/ui as ui
 import leaf/ui/structured_input
 import std/os

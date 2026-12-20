@@ -111,8 +111,9 @@ proc main() =
     proc(ctx:ComponentContext,frame:CanvasFrame,state:State[CanvasFrame]):UiDescription =
       host(canvasNodeInternal(ctx.value(state),key="canvas",styles=style({"width":"960","height":"540"}))))
   let activity=newUiScopeActivity()
-  let app=componentApplication(component(root,initial),"Leaf Canvas performance (CPU-side)",960,540)
-  let rt=newRuntime(guardUiApplication(app,proc():uint64=uint64(GetCurrentThreadId()),activity))
+  let application = app(component(root, initial), title = "Leaf Canvas performance (CPU-side)",
+    width = 960, height = 540)
+  let rt=newRuntime(guardUiApplication(application,proc():uint64=uint64(GetCurrentThreadId()),activity))
   let baseline=canvasResourceCounts()
   let before=observation()
   var afterWarmup,atMeasureEnd:JsonNode

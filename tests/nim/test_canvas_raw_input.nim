@@ -1,5 +1,6 @@
 import std/[unittest, options]
 import leaf
+import leaf/components
 import leaf/canvas_input
 
 component RawInputPage:

@@ -1,4 +1,5 @@
 import leaf
+import leaf/components
 import leaf/sqlite as storage
 import ./shell
 import ./generated/pages

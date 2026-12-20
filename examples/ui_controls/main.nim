@@ -51,5 +51,5 @@ let Controls=defineComponent[int,State[ControlsModel]]("StandardBooleanControls"
     ],styles=style({"padding":"32","gap":"24","width":"full"}))))
 
 const controlsTheme=when defined(leafDarkTheme):shadcnDark else:shadcnLight
-quit run(componentApplication(component(Controls,0),"Leaf — 选择控件",640,680)
+quit run(app(component(Controls,0), title = "Leaf — 选择控件", width = 640, height = 680)
   .withNativeTheme(controlsTheme))

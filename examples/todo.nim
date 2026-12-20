@@ -82,6 +82,6 @@ let Todo = defineComponent[int, State[TodoModel]]("ExampleTodo",
     host(body))
 
 proc todoApp*(): Application =
-  componentApplication(component(Todo, 0), "Leaf · Todo", 720, 560)
+  app(component(Todo, 0), title = "Leaf · Todo", width = 720, height = 560)
 
 when isMainModule: quit(run(todoApp()))

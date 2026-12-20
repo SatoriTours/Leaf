@@ -37,7 +37,7 @@ block:
         @[componentList("list", keys,
           proc(index: int): UiDescription = host(row(@[text($index), text("A native Nim row")])),
           rowHeight = 32)]))
-  let runtime = newRuntime(componentApplication(component(ListRoot, 0), "List", 640, 480))
+  let runtime = newRuntime(app(component(ListRoot, 0), title = "List", width = 640, height = 480))
   var samples: seq[float64]
   for round in 0..<9:
     let start = getMonoTime()
@@ -54,7 +54,7 @@ block:
       var nodes: seq[UiDescription]
       for i in 0..<1000: nodes.add(host(text($i)))
       hostShell(column(@[]), nodes))
-  let runtime = newRuntime(componentApplication(component(StaticRoot, 0), "Static", 640, 480))
+  let runtime = newRuntime(app(component(StaticRoot, 0), title = "Static", width = 640, height = 480))
   var samples: seq[float64]
   for round in 0..<9:
     let start = getMonoTime()

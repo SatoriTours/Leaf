@@ -39,4 +39,4 @@ let Demo=defineComponent[int,State[InputGroupModel]]("StandardInputGroupDemo",
           result=old;result.dark=not old.dark)),
       standard.fieldDescription("当前仅单行输入与文字前后缀；不含组合内按钮、图标或多行布局。")
     ],styles=style({"padding":"24","gap":"16","width":"full"})),key="theme")))
-quit run(componentApplication(component(Demo,0),"Leaf — 输入组合",640,680).withNativeTheme(shadcnLight))
+quit run(app(component(Demo,0), title = "Leaf — 输入组合", width = 640, height = 680).withNativeTheme(shadcnLight))

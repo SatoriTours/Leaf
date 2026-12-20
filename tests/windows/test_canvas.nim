@@ -1,6 +1,7 @@
 when not defined(windows): {.error: "Canvas native tests require real Windows".}
 import std/[unittest, options, os, osproc, strtabs, strutils, math]
 import leaf
+import leaf/components
 import leaf/[native_layout, backend_session, ui_thread, canvas_input]
 import leaf/backends/win32/[api, host, backend, canvas]
 from leaf/canvas_hit import target

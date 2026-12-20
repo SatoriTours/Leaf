@@ -1,6 +1,7 @@
 when not defined(windows): {.error: "Frame clock tests require real Windows".}
 import std/[unittest, monotimes, times]
 import leaf
+import leaf/components
 import leaf/[native_layout, ui_thread]
 import leaf/backends/win32/[api, calls, host, backend, canvas]
 

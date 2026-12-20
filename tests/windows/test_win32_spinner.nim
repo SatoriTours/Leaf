@@ -1,5 +1,6 @@
 when not defined(windows): {.error:"Native Spinner tests require Windows".}
 import leaf
+import leaf/components
 import ../fixture_app
 import std/[unittest,widestrs,options,math]
 import leaf/[ui_thread,native_layout,native_theme,styles,backend_session]

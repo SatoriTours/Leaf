@@ -16,4 +16,4 @@ let Demo = defineComponent[int, State[int]]("ProjectDemo",
     host(body))
 
 proc projectDemoApp*(): Application =
-  componentApplication(component(Demo, 0), "Leaf Project Demo", 640, 480)
+  app(component(Demo, 0), title = "Leaf Project Demo", width = 640, height = 480)

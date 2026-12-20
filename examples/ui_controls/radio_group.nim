@@ -104,5 +104,5 @@ let Demo = defineComponent[int, State[Model]]("RadioGroupDemo",
     hostShell(standard.theme((if m.dark: UiColorMode.dark else: UiColorMode.light),
       column(@[], key = "theme"), key = "theme"), @[host(page)]))
 
-quit run(componentApplication(component(Demo, 0), "Leaf - RadioGroup", 560, 520)
+quit run(app(component(Demo, 0), title = "Leaf - RadioGroup", width = 560, height = 520)
   .withNativeTheme(shadcnLight))

@@ -1,5 +1,6 @@
 ## xvfb-run -a ./test_bookshelf_gtk (compile with -d:leafGtk4)
 import leaf
+import leaf/components
 import ../../examples/bookshelf/main
 {.passC: staticExec("pkg-config --cflags gtk4").}
 {.passL: staticExec("pkg-config --libs gtk4").}

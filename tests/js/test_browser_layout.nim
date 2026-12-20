@@ -1,6 +1,7 @@
 ## Browser-only fixture. Public fixtures built by the CLI have no test hooks.
 import std/dom
 import leaf
+import leaf/components
 import leaf/[backend_session,web]
 import leaf/backends/browser_dom
 

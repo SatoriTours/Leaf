@@ -1,6 +1,7 @@
 ## Compile with nim js. Run with an empty #leaf-root and a #leaf-assets data element.
 import std/[dom,base64]
 import leaf
+import leaf/components
 import leaf/web
 let data = document.getElementById("leaf-assets")
 let root = document.getElementById("leaf-root")

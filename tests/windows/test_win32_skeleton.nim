@@ -1,5 +1,6 @@
 when not defined(windows): {.error:"Native Field tests require Windows".}
 import leaf
+import leaf/components
 import std/[unittest,widestrs,options]
 import leaf/[ui_thread,native_layout,native_theme,styles,backend_session]
 import leaf/backend as protocol

@@ -31,7 +31,7 @@ proc staticWorkload(): Workload =
       var leaves: seq[UiDescription]
       for i in 0..<1000: leaves.add(host(text($i)))
       hostShell(column(@[]), leaves))
-  let runtime = newRuntime(componentApplication(component(StaticRoot, 0), "Static", 640, 480))
+  let runtime = newRuntime(app(component(StaticRoot, 0), title = "Static", width = 640, height = 480))
   result = Workload(name: RuntimeScenarios[1])
   result.operation = proc() =
     require(runtime.refresh(), "static update failed")
@@ -53,7 +53,7 @@ proc viewportWorkload(): Workload =
         @[componentList("list", keys,
           proc(index: int): UiDescription = host(row(@[text($index), text("Native Nim row")])),
           rowHeight = 32)]))
-  let runtime = newRuntime(componentApplication(component(ListRoot, 0), "Viewport", 640, 480))
+  let runtime = newRuntime(app(component(ListRoot, 0), title = "Viewport", width = 640, height = 480))
   var performed = 0
   result = Workload(name: RuntimeScenarios[2])
   result.operation = proc() =

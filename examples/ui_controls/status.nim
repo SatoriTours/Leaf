@@ -32,5 +32,5 @@ let StatusDemo=defineComponent[int,State[StatusModel]]("StandardStatusDemo",
           result=old;result.dark=not old.dark)),
       standard.fieldDescription("暂不含不确定进度、分数百分比、动画或快捷键绑定。")
     ],styles=style({"padding":"24","gap":"20","width":"full"})),key="theme")))
-quit run(componentApplication(component(StatusDemo,0),"Leaf — 进度与键盘提示",640,600)
+quit run(app(component(StatusDemo,0), title = "Leaf — 进度与键盘提示", width = 640, height = 600)
   .withNativeTheme(shadcnLight))

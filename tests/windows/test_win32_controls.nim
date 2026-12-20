@@ -4,6 +4,7 @@ from leaf/backends/win32/skin import highContrastActive
 when not defined(windows): {.error: "Real Win32 controls tests require Windows".}
 import std/[unittest, tables, options, os, widestrs, strutils, sets, math]
 import leaf/[core, widgets, styles, backend, backend_session, native_layout, ui_thread, native_theme]
+import leaf/components
 import leaf/backends/win32/[api, calls, host, backend, container_bars]
 
 type DLLVERSIONINFO = object

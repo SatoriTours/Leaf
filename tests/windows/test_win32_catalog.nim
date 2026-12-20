@@ -1,6 +1,7 @@
 when not defined(windows): {.error:"Native catalog tests require Windows".}
 import std/[unittest,widestrs]
 import leaf
+import leaf/components
 import leaf/[ui_thread,native_layout,native_theme,backend_session]
 import leaf/backend as protocol
 import leaf/backends/win32/[api,host,backend]

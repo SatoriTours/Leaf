@@ -46,7 +46,7 @@ when isMainModule:
 
 - `component` 生成现有组件定义、挂载初始化、render 和稳定类型身份，不另建 Runtime。实例仍可通过既有 `component(Counter, props, key=...)` 装配；无 Props 的组件生成空 Props 适配，实例不共享 State。
 - `state` 和 `animation` 是每个挂载实例的一次性声明，不是每次 render 初始化；初始化表达式只读初始 Props。Props 更新不会自动重置状态，换 key／类型或真正卸载再挂载才重建。
-- 应用入口提供 `run(Counter, title="...")` 的无 Props 便捷重载，以及 `run(Meter, propsValue, title="...")`；内部仍创建既有 componentApplication 并走原生 run，返回退出码，不生成第二套启动流程。旧 `run(app)` 不变。
+- 应用入口提供 `run(Counter, title="...")` 的无 Props 便捷重载，以及 `run(Meter, propsValue, title="...")`；内部通过统一的 `app` 创建托管应用并走原生 run，返回退出码，不生成第二套启动流程。旧 `run(app)` 不变。
 - 第一版组件允许无参声明或显式单一 Props 类型声明 `component Meter(props: MeterProps):`；不引入隐式双向 Props 写入。`view` 内用普通 `props.field` 读取本次 Props。
 - 恰好一个 `view` 和一个根；`state`／`animation` 可省略。同名声明、未知属性、错误嵌套及重复属性指向用户源码报编译错误。
 - `view` 中禁止状态写入与动画控制副作用；宏不会把普通文件／数据库副作用变成可回滚操作。复杂计算使用普通纯函数和局部变量。

@@ -1,5 +1,6 @@
 import std/[unittest, options]
 import leaf
+import leaf/components
 import leaf/[backend, backend_session, host_reconcile, canvas_input, canvas_bindings]
 import leaf/backends/headless
 

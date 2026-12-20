@@ -82,6 +82,6 @@ let PagesHost = defineComponent[int, int]("ExamplePagesHost",
     renderPage(ctx, router))
 
 proc pagesApplication*(title = "Leaf 组件页面"): Application =
-  componentApplication(component(PagesHost, 0), title)
+  app(component(PagesHost, 0), title)
 
 when isMainModule: quit(run(pagesApplication()))

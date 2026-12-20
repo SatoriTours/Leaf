@@ -1,6 +1,7 @@
 when not defined(windows): {.error:"Native Gallery P4 requires Windows".}
 import std/[math,options,strutils,unittest,widestrs]
 import leaf
+import leaf/components
 import leaf/[ui_thread,native_layout,backend_session,native_theme,styles]
 import leaf/backend as protocol
 import leaf/backends/win32/[api,host,backend,calls]

@@ -1,5 +1,6 @@
 import std/[options,os,strutils,unittest]
 import leaf/[core,managed_runtime,component_description]
+import leaf/components
 import leaf/ui as ui
 import leaf/ui/structured_input
 import leaf/backends/android/ffi

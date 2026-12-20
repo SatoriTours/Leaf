@@ -1,5 +1,6 @@
 import std/[os,strutils,unittest]
 import leaf/[core,managed_runtime,component_description,graphics,gallery_chart_protocol,gallery_carousel_protocol]
+import leaf/components
 import leaf/backends/android/ffi
 import leaf/ui/gallery_visuals as visual
 import ../../examples/component_gallery/[main,visual_examples]

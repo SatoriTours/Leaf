@@ -9,6 +9,7 @@ when not defined(windows):
   {.error: "dialog_fence_app requires Windows".}
 import std/[os, widestrs]
 import leaf
+import leaf/components
 import leaf/ui as standard
 import leaf/backend
 import leaf/native_layout

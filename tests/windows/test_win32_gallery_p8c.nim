@@ -2,6 +2,7 @@ when not defined(windows) or not defined(leafProtocolProbes):
   {.error:"P8c requires Windows and leafProtocolProbes".}
 import std/[math,options,strutils,unittest,widestrs]
 import leaf
+import leaf/components
 import leaf/[ui_thread,native_layout,backend_session,native_theme,styles]
 import leaf/backend as protocol
 import leaf/ui as standard

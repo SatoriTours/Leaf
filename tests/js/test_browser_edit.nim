@@ -1,6 +1,7 @@
 ## Instrumented fixture only; public CLI pages have no test exports.
 import std/[dom,importutils,strutils]
 import leaf
+import leaf/components
 import leaf/[component_state,backend,backend_session,backends/browser_dom]
 
 type M=tuple[value,single:State[string],flag,actions:State[int]]

@@ -1,4 +1,5 @@
 import leaf
+import leaf/components
 import leaf/app_resources
 const phrase="wrap here at this word and then another word"
 proc scene*(short:bool,change:Callback=nil):core.Node =

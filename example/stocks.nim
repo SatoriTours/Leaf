@@ -8,5 +8,5 @@ let Root = defineComponent[int, State[Stocks]]("ExampleStocksRoot",
     state.model = model
     host(state.render()))
 proc stocksApp*(): Application =
-  componentApplication(component(Root, 0), "Leaf · K 线与盘口", 1240, 900)
+  app(component(Root, 0), title = "Leaf · K 线与盘口", width = 1240, height = 900)
 when isMainModule: quit(run(stocksApp()))

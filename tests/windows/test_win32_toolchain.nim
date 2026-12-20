@@ -2,6 +2,7 @@ when not defined(windows): {.error: "native toolchain tests require Windows".}
 import std/[unittest, os, tempfiles, options, osproc, strutils, json, monotimes, times]
 from std/winlean import nil
 import leaf/[project, build, targets]
+import leaf/components
 import leaf/backends/win32/api
 
 type WindowSearch = object
@@ -126,7 +127,7 @@ suite "real Cargo-free Win32 application builds":
     defer:
       if previousLibrary.len == 0: delEnv("LEAF_LIBRARY")
       else: putEnv("LEAF_LIBRARY", previousLibrary)
-    writeFile(root / "main.nim", "import leaf\nlet Root = defineComponent[int, int](\"WinToolchainRoot\",\n  proc(ctx: MountContext, p: int): int = p,\n  proc(ctx: ComponentContext, p, m: int): UiDescription = host(column(@[text(\"中文 😀\"), input(\"hello\")])))\nquit run(componentApplication(component(Root, 0), \"native\", 320, 200))\n")
+    writeFile(root / "main.nim", "import leaf\nimport leaf/components\nlet Root = defineComponent[int, int](\"WinToolchainRoot\",\n  proc(ctx: MountContext, p: int): int = p,\n  proc(ctx: ComponentContext, p, m: int): UiDescription = host(column(@[text(\"中文 😀\"), input(\"hello\")])))\nquit run(componentApplication(component(Root, 0), \"native\", 320, 200))\n")
     let project = Project(root: root, entry: root / "main.nim", backend: backendNative)
     let binary = build(project)
     check fileExists(binary)

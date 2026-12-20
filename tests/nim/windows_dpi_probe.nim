@@ -1,6 +1,7 @@
 ## Native-only process/independent HWND probe; never an automatic desktop test.
 import std/[os, json, strutils]
 import leaf
+import leaf/components
 import leaf/[runner, windows_dpi]
 when defined(windows):
   import std/[dynlib, winlean]

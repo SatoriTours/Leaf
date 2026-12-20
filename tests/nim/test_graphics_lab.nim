@@ -1,5 +1,6 @@
 import std/[unittest, options, strutils]
 import leaf
+import leaf/components
 import ../../examples/graphics_lab/[lab, scene]
 
 proc mounted(): Runtime =

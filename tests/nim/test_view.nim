@@ -1,5 +1,6 @@
 import std/[unittest, tables]
 import leaf
+import leaf/components
 import ../fixture_app
 
 proc panel(children: seq[Node], key = "", styles = default(Styles)): Node =

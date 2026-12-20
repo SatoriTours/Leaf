@@ -18,4 +18,4 @@ proc projectDemoApp*(resources: HostResources = nil): Application =
         button("Add", key="add", variant="primary",
           onClick=(proc(e: Event) = discard count.update(proc(v: int): int = v + 1)))],
         styles=style({"padding": "24", "gap": "12"}))))
-  componentApplication(component(demo, 0), "Leaf Project Demo", 640, 480)
+  app(component(demo, 0), title = "Leaf Project Demo", width = 640, height = 480)

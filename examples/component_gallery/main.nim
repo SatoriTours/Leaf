@@ -117,7 +117,7 @@ let Gallery=defineComponent[GalleryProps,GalleryMount]("NativeComponentGallery",
     else:galleryDescription(m.current,m.actions,m.questions,m.history))
 
 proc galleryApplication*(initial=initialModel(),mobile=false,phoneP2=true,phoneActions=true,phoneDisclosure=false,phoneP5Navigation=false,phoneP5Layouts=false,phoneP6Data=false,phoneP7=false,phoneP8Documents=false,phoneP8Visuals=false,phoneP8Workspace=false,phoneNamedInputs=false,phoneRangeColor=false,phoneCalendar=false,phoneSelect=false):Application =
-  componentApplication(component(Gallery,(initial,mobile,phoneP2,phoneActions,phoneDisclosure,phoneP5Navigation,phoneP5Layouts,phoneP6Data,phoneP7,phoneP8Documents,phoneP8Visuals,phoneP8Workspace,phoneNamedInputs,phoneRangeColor,phoneCalendar,phoneSelect)),"Leaf · 原生组件画廊",900,640)
+  app(component(Gallery,(initial,mobile,phoneP2,phoneActions,phoneDisclosure,phoneP5Navigation,phoneP5Layouts,phoneP6Data,phoneP7,phoneP8Documents,phoneP8Visuals,phoneP8Workspace,phoneNamedInputs,phoneRangeColor,phoneCalendar,phoneSelect)), title = "Leaf · 原生组件画廊", width = 900, height = 640)
     .withNativeTheme(galleryLight)
 
 when defined(windows) and not defined(leafHeadlessOnly):

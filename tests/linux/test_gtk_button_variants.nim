@@ -1,6 +1,7 @@
 ## Inspect actual GTK-rendered button backgrounds and native descendant ink;
 ## a variant class without any visual effect must not pass this regression.
 import leaf
+import leaf/components
 {.passC: staticExec("pkg-config --cflags gtk4").}
 {.passL: staticExec("pkg-config --libs gtk4").}
 {.emit: """

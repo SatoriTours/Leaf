@@ -8,5 +8,5 @@ let Root = defineComponent[int, State[Chat]]("ExampleChatRoot",
     state.model = model
     host(state.render()))
 proc chatApp*(): Application =
-  componentApplication(component(Root, 0), "Leaf · 即时聊天压力测试", 1240, 900)
+  app(component(Root, 0), title = "Leaf · 即时聊天压力测试", width = 1240, height = 900)
 when isMainModule: quit(run(chatApp()))

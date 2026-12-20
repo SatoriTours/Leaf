@@ -2,6 +2,7 @@
 ## Node description. Tests that mutate plain fixture state call refreshDispatch
 ## to request an explicit managed root refresh; no legacy execution engine.
 import leaf
+import leaf/components
 export leaf
 
 type FixtureBuild* = proc(): Node {.closure.}

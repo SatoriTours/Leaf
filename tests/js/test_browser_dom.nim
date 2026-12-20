@@ -4,6 +4,7 @@ from ../../examples/browser_counter/main import counterMount
 from ../../examples/counter import counterApp
 import std/[dom, strutils, importutils]
 import leaf
+import leaf/components
 import leaf/[backend, backend_session, backends/browser_dom]
 
 let m = counterMount

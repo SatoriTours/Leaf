@@ -1,6 +1,7 @@
 ## X11 negative control: omit a typed panel body on a candidate only. The
 ## existing window must retain its original editor and accept a later Grid.
 import leaf
+import leaf/components
 import leaf/ui as standard
 import leaf/ui/gallery_workspace
 let page=defineComponent[int,State[int]]("WorkspaceRollback",

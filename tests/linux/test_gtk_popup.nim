@@ -1,6 +1,7 @@
 ## The real popup, trigger and app are separate authorities. Rejecting a
 ## request cannot mutate accepted visibility/value or rename a stale binding.
 import leaf
+import leaf/components
 import leaf/ui as ui
 import std/os
 {.passC: staticExec("pkg-config --cflags gtk4").}

@@ -11,7 +11,9 @@ else:
   export core
   export widgets except canvasNodeInternal
   export height_index, view, routing, native_theme
-  export components
+  ## `leaf` is the small application-facing facade. Import `leaf/components`
+  ## explicitly when code needs the lower-level component runtime constructor.
+  export components except componentApplication
   when not defined(js):
     import leaf/runner
     export runner

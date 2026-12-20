@@ -1,6 +1,7 @@
 ## Real Android owner + formal Gallery. The first assertion is red on Sheet.
 import std/[os, strutils, unittest]
 import leaf/[core, managed_runtime, component_description]
+import leaf/components
 import leaf/ui as ui
 import leaf/backends/android/ffi
 import ../../examples/component_gallery/main

@@ -32,4 +32,4 @@ let Demo = defineComponent[int, State[Model]]("AlertDemo",
         result=old;result.danger=not old.danger))))
     let body=hostShell(column(@[],styles=style({"padding":"24","gap":"16","width":"full"})),content)
     hostShell(standard.theme((if m.dark: UiColorMode.dark else: UiColorMode.light),column(@[]),key="theme"),@[body]))
-quit run(componentApplication(component(Demo,0),"Leaf — 状态提醒",560,520).withNativeTheme(shadcnLight))
+quit run(app(component(Demo,0), title = "Leaf — 状态提醒", width = 560, height = 520).withNativeTheme(shadcnLight))

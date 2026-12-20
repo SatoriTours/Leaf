@@ -4,6 +4,7 @@
 ## X11 keeps its positioned child window. Both paths are asserted here; run it
 ## inside a real Wayland session and inside a private X11 session.
 import leaf
+import leaf/components
 import leaf/ui as ui
 import std/os
 {.passC: staticExec("pkg-config --cflags gtk4").}

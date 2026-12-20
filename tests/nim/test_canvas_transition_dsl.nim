@@ -1,5 +1,6 @@
 import std/[unittest, options]
 import leaf
+import leaf/components
 from leaf/animation import AnimationError
 
 proc staticOnly(): Node =

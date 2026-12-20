@@ -2,6 +2,7 @@ when not defined(windows): {.error:"Native gallery tests require Windows".}
 import ../fixture_app
 import std/[options, unittest, widestrs]
 import leaf/[ui_thread, native_layout, native_theme, backend_session]
+import leaf/components
 import leaf/backend as protocol
 import leaf/backends/win32/[api, host, backend, skin]
 import leaf/ui as ui

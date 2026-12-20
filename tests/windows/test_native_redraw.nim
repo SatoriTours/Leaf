@@ -20,6 +20,7 @@ import ../fixture_app
 when not defined(windows): {.error: "Win32 redraw regression requires Windows".}
 import std/[unittest, os, strutils, tables, typedthreads, widestrs, algorithm]
 import leaf/[core, widgets, view, styles, backend, backend_session, native_layout, ui_thread]
+import leaf/components
 import leaf/backends/win32/[api, calls, host, backend]
 
 const

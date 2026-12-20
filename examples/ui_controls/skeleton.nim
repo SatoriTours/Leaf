@@ -38,5 +38,5 @@ let Demo=defineComponent[int,State[Model]]("SkeletonDemo",
           result=old;result.dark=not old.dark))),
       host(standard.fieldDescription("reduced-motion 使用静止占位；本示例不模拟可访问性加载播报。"))])
     hostShell(standard.theme((if m.dark:UiColorMode.dark else:UiColorMode.light),column(@[]),key="theme"),@[body]))
-quit run(componentApplication(component(Demo,0),"Leaf — 骨架占位",640,560)
+quit run(app(component(Demo,0), title = "Leaf — 骨架占位", width = 640, height = 560)
   .withNativeTheme(shadcnLight))

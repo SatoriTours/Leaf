@@ -1,3 +1,4 @@
+import leaf/components
 ## Calls the same scene ingress as UIApplication. Only UIKit controls are replaced.
 when defined(linux):
   import std/[json, os, tempfiles, unittest]

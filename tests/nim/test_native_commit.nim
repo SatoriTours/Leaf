@@ -1,5 +1,6 @@
 import std/[unittest, json, os, tempfiles]
 import leaf
+import leaf/components
 import ../fixture_app
 import leaf/[diagnostics, sqlite]
 import leaf/model/context

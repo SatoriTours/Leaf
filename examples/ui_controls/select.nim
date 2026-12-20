@@ -164,5 +164,5 @@ let Demo = defineComponent[int, State[Model]]("SelectDemo",
     hostShell(standard.theme((if m.dark: UiColorMode.dark else: UiColorMode.light),
       column(@[], key = "theme"), key = "theme"), @[host(page)]))
 
-quit run(componentApplication(component(Demo, 0), "Leaf — 单选下拉 Select", 560, 780)
+quit run(app(component(Demo, 0), title = "Leaf — 单选下拉 Select", width = 560, height = 780)
   .withNativeTheme(shadcnLight))

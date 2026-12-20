@@ -2,6 +2,7 @@
 ## with `--headless` / `--check` (success) or no arguments (explicit refusal).
 import std/os
 import leaf
+import leaf/components
 
 let Root = defineComponent[int, State[int]]("NativeHeadlessProbeRoot",
   proc(ctx: MountContext, p: int): State[int] = ctx.state(0),

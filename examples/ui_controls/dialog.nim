@@ -122,5 +122,5 @@ let Demo = defineComponent[int, State[Model]]("DialogDemo",
       styles = style({"padding": "32", "gap": "24", "width": "full"}))
     hostShell(standard.theme((if m.dark: UiColorMode.dark else: UiColorMode.light),
       column(@[], key = "theme"), key = "theme"), @[host(page)]))
-quit run(componentApplication(component(Demo, 0), "Leaf — 模态对话框", 640, 620)
+quit run(app(component(Demo, 0), title = "Leaf — 模态对话框", width = 640, height = 620)
   .withNativeTheme(shadcnLight))

@@ -81,6 +81,6 @@ let GalleryRoot = defineComponent[string, GalleryModel]("ExampleGalleryRoot",
     host(body))
 
 proc galleryApp*(startPage = "dashboard"): Application =
-  componentApplication(component(GalleryRoot, startPage), "Leaf · 常用界面示例", 1240, 860)
+  app(component(GalleryRoot, startPage), title = "Leaf · 常用界面示例", width = 1240, height = 860)
 
 when isMainModule: quit(run(galleryApp()))

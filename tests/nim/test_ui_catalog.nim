@@ -1,5 +1,6 @@
 import std/[unittest,options]
 import leaf
+import leaf/components
 import leaf/styles
 import ../../examples/ui_showcase/catalog_view
 

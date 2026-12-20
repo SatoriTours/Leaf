@@ -44,7 +44,7 @@ component Stepper, exported:
 - `model` 必须直接绑定同类型的 `state` 或上层 `model` 名称，不能传字面值、普通常量、计算结果或 `prop`。读发生在本次渲染，写发生在事件中，并随同一次 UI 提交接受或回滚。
 - `prop` 是只读输入，可以有默认值，可以传表达式。不能给属性赋值或把它作为可写 `var` 参数传递。与普通 Nim 一样，不应通过可变引用别名绕过这一约定；应用副作用也不会被 UI 事务回滚。
 - `state` 初值在挂载时求值一次；`key` 保留为可选的组件身份参数。稳定的键和控件类型允许宿主差量更新，避免不必要的原生控件重建；这不是新的性能基准结论。
-- 需要事件对象时用旧 `onClick(e)`；需要路由、所有权或生命周期低层接口时可继续用 `defineComponent`、`componentView` 与 `componentApplication`。
+- 需要事件对象时用旧 `onClick(e)`；需要路由、所有权或生命周期低层接口时可继续用 `defineComponent`、`componentView`。直接构造运行时的 `componentApplication` 需要显式 `import leaf/components`。
 
 ## 文本输入：绑定或显式处理
 

@@ -1,5 +1,6 @@
 import std/[unittest, strutils]
 import leaf/[core, component_description, managed_runtime, backend, backend_session]
+import leaf/components
 import leaf/headless as harness
 import leaf/backends/headless as recording
 import leaf/ui/gallery

@@ -79,10 +79,10 @@ let Example = defineComponent[int, State[Draft]]("GalleryApiExample",
       icons.icon(icons.ButtonIcon.person, "人员")
     ]), key = "gallery-root")))
 
-let app = componentApplication(component(Example, 0), "组件接入示例", 560, 520)
+let application = app(component(Example, 0), title = "组件接入示例", width = 560, height = 520)
   .withNativeTheme(galleryLight)
 when defined(windows):
-  quit run(app)
+  quit run(application)
 ```
 
 Root 是已有应用的唯一窗口根，不是另一个运行时。Form 由 Field、Label、Input 和操作按钮组合，只处理本地校验/回调；无网络或存储。Avatar 显示缩写或矢量回退，原生名称保留完整姓名；P2 的 `avatarImage` 接收显式提供的 PNG、JPEG 或 BMP 字节。解码失败，或裁切、合成失败后能恢复 DC 时，仍使用缩写或默认人像。Icon 只接受项目现有矢量枚举与非空白可访问名称。示例的 Windows 真窗与 UIA 验收尚未完成。

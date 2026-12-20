@@ -1,5 +1,6 @@
 ## Pure acceptance content shared by frozen baseline and new framework/DLL.
 import leaf
+import leaf/components
 
 type DpiModel = object
   count: int

@@ -69,6 +69,6 @@ proc tasksApplication*(title = "Leaf component tasks"): Application =
       router = newComponentRouter(ctx, routes, pages, "main")
       p,
     proc(ctx: ComponentContext, p, m: int): UiDescription = renderPage(ctx, router))
-  componentApplication(component(Root, 0), title)
+  app(component(Root, 0), title)
 
 when isMainModule: quit(run(tasksApplication()))

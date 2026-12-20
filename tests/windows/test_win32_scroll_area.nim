@@ -1,6 +1,7 @@
 when not defined(windows): {.error: "Native scroll area tests require Windows".}
 import std/[unittest, tables, options, strutils, os]
 import leaf
+import leaf/components
 import ../fixture_app
 import leaf/[ui_thread, native_theme, backend_session, native_layout]
 import leaf/core as core

@@ -4,6 +4,8 @@
 
 **统一入口：`import leaf`。** 应用使用托管组件，Windows 默认由 Win32 系统原生控件呈现；不再使用 `Application(render: ...)`。
 
+Leaf 的公开入口分成两层。普通应用只需要 `app(...)` 和 `run(...)`。需要直接构造运行时、编写宿主适配器或做框架级测试时，再显式 `import leaf/components` 使用 `componentApplication(...)`。底层构造器不会从 `import leaf` 泄漏到普通应用的命名空间。
+
 | 想做什么 | 本页入口 | 完整示例 |
 | --- | --- | --- |
 | 保存并更新界面状态 | [组件与 State](#组件与-state) | [计数器](../examples/component_counter.nim) |
@@ -38,7 +40,7 @@ let root = componentView:
 let application = app(root, title = "清单")
 ```
 
-`app` 默认标题为 `"Leaf"`，窗口尺寸为 640 × 480，可传入 `title`、`width`、`height` 和 `executionScope`。这些写法都使用 `componentApplication`，已有调用可以保留。
+`app` 默认标题为 `"Leaf"`，窗口尺寸为 640 × 480，可传入 `title`、`width`、`height` 和 `executionScope`。应用代码建议使用命名参数，让窗口意图直接出现在代码中。
 
 ```mermaid
 flowchart LR

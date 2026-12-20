@@ -1,6 +1,7 @@
 ## Drive the real Android owner and shared Gallery Dialog through catalog facts.
 import std/[os, strutils, unittest]
 import leaf/[core, overlay_protocol, managed_runtime, component_description]
+import leaf/components
 import leaf/ui as ui
 import leaf/backends/android/ffi
 import ../../examples/component_gallery/main

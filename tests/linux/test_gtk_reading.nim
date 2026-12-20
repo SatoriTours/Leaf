@@ -1,5 +1,6 @@
 import std/strutils
 import leaf
+import leaf/components
 import leaf/reading
 {.passC: staticExec("pkg-config --cflags gtk4").}
 {.passL: staticExec("pkg-config --libs gtk4").}

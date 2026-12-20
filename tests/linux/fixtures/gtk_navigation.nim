@@ -1,5 +1,6 @@
 ## X11 fixture for checked focus, scrolling and unmount. No gallery routes.
 import leaf
+import leaf/components
 import leaf/ui as ui
 import leaf/ui/gallery_navigation
 type Model=tuple[value,last:string,count:int,shown:bool]

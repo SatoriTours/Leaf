@@ -2,6 +2,7 @@ import ../fixture_app
 when not defined(windows): {.error: "Win32 input tests require Windows".}
 import std/[unittest, widestrs, os, tables, strutils]
 import leaf/[core, widgets, backend, backend_session, native_layout, ui_thread, styles]
+import leaf/components
 import leaf/backends/win32/[api, calls, host, backend]
 type Fixture = tuple[h: Win32Host, win: Win32Backend, s: BackendSession, runtime: Runtime]
 proc mounted(render: proc(): Node, c = systemWin32Calls()): Fixture =

@@ -2,6 +2,7 @@
 ## and full view:/component DSL integration.
 import std/[unittest, options, tables, math]
 import leaf
+import leaf/components
 import leaf/[styles, backend, backend_session, native_layout, native_theme]
 import leaf/backends/headless
 import leaf/backends/win32/capabilities

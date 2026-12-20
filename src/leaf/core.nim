@@ -128,12 +128,7 @@ type
     batchDepth:int
     dispatches: uint64
     validator: SnapshotValidator
-    preparer: RuntimePreparer
-    committer: RuntimeCommitter
-    committerLifecycle: RuntimeInstallLifecycle
-    committerOwner: uint64
-    preparerOwner: uint64
-    hookCounter: uint64
+    hooks: RuntimeHooks
     revision: uint64
     proposed: uint64
     stagingChanged: bool
@@ -157,6 +152,13 @@ type
     ## Neither callback renders or invokes business callbacks.
     confirm*: proc() {.closure.}
     abort*: proc(scoped: bool) {.closure.}
+  RuntimeHooks = ref object
+    ## One owner for the optional host/preparation hooks. Candidates leave this
+    ## nil, so staging can never accidentally inherit an installed callback.
+    preparer: RuntimePreparer
+    committer: RuntimeCommitter
+    committerLifecycle: RuntimeInstallLifecycle
+    committerOwner, preparerOwner, nextOwner: uint64
 
 # Runtime domains are UI-thread local. A nested operation cannot switch owners
 # while application code is executing in another runtime's scope.
@@ -419,9 +421,24 @@ proc runtimeClosedInternal*(runtime:Runtime):bool=runtime.closed or
 
 proc installingHook*(runtime: Runtime): bool = runtime.hookInstallation
 
-proc committerOwner*(runtime: Runtime): uint64 = runtime.committerOwner
+proc committerOwner*(runtime: Runtime): uint64 =
+  if runtime.hooks == nil: 0 else: runtime.hooks.committerOwner
 
-proc preparerOwner*(runtime: Runtime): uint64 = runtime.preparerOwner
+proc preparerOwner*(runtime: Runtime): uint64 =
+  if runtime.hooks == nil: 0 else: runtime.hooks.preparerOwner
+
+proc nextHookOwner(runtime: Runtime): uint64 =
+  inc runtime.hooks.nextOwner
+  runtime.hooks.nextOwner
+
+proc removeCommitter(runtime: Runtime) =
+  runtime.hooks.committer = nil
+  runtime.hooks.committerOwner = 0
+  runtime.hooks.committerLifecycle = default(RuntimeInstallLifecycle)
+
+proc removePreparer(runtime: Runtime) =
+  runtime.hooks.preparer = nil
+  runtime.hooks.preparerOwner = 0
 
 proc proposedRevision*(runtime: Runtime): uint64 = runtime.proposed
 
@@ -482,8 +499,8 @@ proc gateAndPublish(runtime: Runtime, candidate: Runtime) =
   if candidate.driver!=nil:candidate.driver.validateCommit()
   let proposed = runtime.revision + 1
   candidate.proposed = proposed
-  if runtime.committer != nil:
-    runtime.committer(runtime, candidate)
+  if runtime.hooks.committer != nil:
+    runtime.hooks.committer(runtime, candidate)
   runtime.publishCandidate(candidate, proposed)
   runtime.finishAccepted()
 
@@ -508,7 +525,7 @@ proc flushDriverImpl(runtime:Runtime,forceRoot:bool):bool=
     candidate.driver=staged
     candidate.markStaged()
     if runtime.validator!=nil:runtime.validator(staged.exportSnapshot())
-    if runtime.preparer!=nil:runtime.preparer(candidate)
+    if runtime.hooks.preparer!=nil:runtime.hooks.preparer(candidate)
     runtime.gateAndPublish(candidate)
     result=true
     runtime.postCommitDiagnostics()
@@ -607,6 +624,27 @@ proc runRuntimeCleanup*(runtime:Runtime,body:proc() {.closure.})=
       finally:runtime.cleanupBody=false
   finally:runtime.inUpdate=false
 
+proc closeAdmission(runtime: Runtime) =
+  ## Stop new work immediately. The driver keeps deferred cleanup records until
+  ## the ordinary boundary below can release them safely.
+  if not runtime.closed:
+    if runtime.driver!=nil:runtime.driver.prepareCloseDeferredInternal()
+    runtime.closed=true
+    if runtime.driver!=nil:
+      runtime.driver.retireDeferred()
+      runtime.driver.invalidateCloseStateInternal()
+
+proc finishClose(runtime: Runtime) =
+  ## Release deferred records only at an ordinary boundary. Business callbacks
+  ## may close admission earlier, while the pool pin remains independent.
+  if runtime.taskBody or runtime.inUpdate or executionRuntimeIdentity()!=0:return
+  runtime.cleanupBusy=true
+  try:
+    if runtime.driver!=nil:runtime.driver.closeDeferred()
+  finally:
+    runtime.cleanupBusy=false
+    runtime.finalizeTaskPoolInternal()
+
 proc closeRuntime*(runtime:Runtime)=
   runtime.requireCloseUi()
   if runtime.closed and runtime.cleanupBusy and runtime.cleanupBody:return
@@ -615,21 +653,8 @@ proc closeRuntime*(runtime:Runtime)=
   if runtime.hookInstallation or (runtime.inUpdate and not runtime.taskBody):
     fail("cannot close Runtime during protected computation or commit")
   if runtime.driver!=nil:runtime.driver.requireCloseAccessInternal()
-  if not runtime.closed:
-    if runtime.driver!=nil:runtime.driver.prepareCloseDeferredInternal()
-    runtime.closed=true
-    if runtime.driver!=nil:
-      runtime.driver.retireDeferred()
-      runtime.driver.invalidateCloseStateInternal()
-  # Legal business callbacks close admission/State immediately, but retain
-  # cleanup records and the independent pool pin for an ordinary close/finally.
-  if runtime.taskBody or runtime.inUpdate or executionRuntimeIdentity()!=0:return
-  runtime.cleanupBusy=true
-  try:
-    if runtime.driver!=nil:runtime.driver.closeDeferred()
-  finally:
-    runtime.cleanupBusy=false
-    runtime.finalizeTaskPoolInternal()
+  runtime.closeAdmission()
+  runtime.finishClose()
 
 proc refresh*(runtime: Runtime): bool =
   var completed: bool
@@ -647,7 +672,7 @@ proc newRuntime*(app: Application, validator: SnapshotValidator = nil,
   if nextRuntimeId==high(uint64):fail("Runtime identity exhausted")
   inc nextRuntimeId
   result = Runtime(executionId:nextRuntimeId,app: app, validator: validator,
-    diagnostics: diagnostics)
+    hooks: RuntimeHooks(), diagnostics: diagnostics)
   when compileOption("threads"): result.uiThreadId=getThreadId()
   result.driver=app.driverFactory(result)
   try:
@@ -718,7 +743,7 @@ proc installCommitter*(runtime: Runtime, committer: RuntimeCommitter,
   ## A failed install leaves description, revision and hook ownership unchanged.
   if runtime.isCandidate: fail("candidate runtime cannot install a committer")
   if runtime.inUpdate: fail("cannot replace committer during update")
-  if committer != nil and runtime.committer != nil:
+  if committer != nil and runtime.hooks.committer != nil:
     fail("committer already installed; unload the existing session first")
   if (lifecycle.confirm == nil) != (lifecycle.abort == nil):
     fail("installation lifecycle requires both confirm and abort")
@@ -742,20 +767,17 @@ proc installCommitter*(runtime: Runtime, committer: RuntimeCommitter,
     # Framework confirmation has completed; publication invokes no business
     # callback and remains protected by the same update guard.
     if committer == nil:
-      runtime.committer = nil
-      runtime.committerOwner = 0
-      runtime.committerLifecycle = default(RuntimeInstallLifecycle)
+      runtime.removeCommitter()
       return 0
     if candidate.stagingChanged:
       if candidate.driver!=nil:candidate.driver.validateCommit()
       runtime.publishCandidate(candidate, candidate.proposed)
       runtime.finishAccepted()
       runtime.safeDump()
-    runtime.committer = committer
-    inc runtime.hookCounter
-    runtime.committerOwner = runtime.hookCounter
-    runtime.committerLifecycle = lifecycle
-    result = runtime.committerOwner
+    runtime.hooks.committer = committer
+    runtime.hooks.committerOwner = runtime.nextHookOwner()
+    runtime.hooks.committerLifecycle = lifecycle
+    result = runtime.hooks.committerOwner
   finally:
     runtime.inUpdate = false
 
@@ -765,12 +787,10 @@ proc setCommitter*(runtime: Runtime, committer: RuntimeCommitter) =
   discard runtime.installCommitter(committer)
 
 proc clearCommitterImpl(runtime: Runtime, owner: uint64): bool =
-  if owner == 0 or runtime.committerOwner != owner: return false
+  if owner == 0 or runtime.hooks.committerOwner != owner: return false
   if runtime.isCandidate: fail("candidate runtime cannot uninstall a committer")
   if runtime.inUpdate: fail("cannot uninstall committer during update")
-  runtime.committer = nil
-  runtime.committerOwner = 0
-  runtime.committerLifecycle = default(RuntimeInstallLifecycle)
+  runtime.removeCommitter()
   true
 
 proc clearCommitter*(runtime: Runtime, owner: uint64) =
@@ -778,7 +798,7 @@ proc clearCommitter*(runtime: Runtime, owner: uint64) =
   ## `owner`. A stale session can never remove another session's hook. The
   ## actual uninstall runs inside the application execution scope and is
   ## rejected during an update or on a candidate, exactly like installation.
-  if owner == 0 or runtime.committerOwner != owner: return
+  if owner == 0 or runtime.hooks.committerOwner != owner: return
   var cleared: bool
   inExecutionScope(runtime): cleared = runtime.clearCommitterImpl(owner)
   discard cleared
@@ -786,10 +806,8 @@ proc clearCommitter*(runtime: Runtime, owner: uint64) =
 proc retireCommitterOwner*(runtime:Runtime,owner:uint64) {.raises:[].} =
   ## Internal terminal FFI teardown: metadata only, after the external run has
   ## ended. Never calls a scope, native operation, or business callback.
-  if owner!=0 and runtime.committerOwner==owner:
-    runtime.committer=nil
-    runtime.committerOwner=0
-    runtime.committerLifecycle=default(RuntimeInstallLifecycle)
+  if owner!=0 and runtime.hooks.committerOwner==owner:
+    runtime.removeCommitter()
 
 proc prepareSnapshotImpl(runtime: Runtime, preparer: RuntimePreparer) =
   if runtime.isCandidate: fail("candidate runtime cannot prepare")
@@ -813,7 +831,7 @@ proc prepareSnapshot(runtime: Runtime, preparer: RuntimePreparer) =
 
 proc prepare*(runtime: Runtime) =
   ## Reprepare a viewport without rendering business state, atomically.
-  runtime.prepareSnapshot(runtime.preparer)
+  runtime.prepareSnapshot(runtime.hooks.preparer)
 
 proc installPreparer*(runtime: Runtime, preparer: RuntimePreparer): uint64 =
   ## Prepare and confirm an isolated candidate in the application execution
@@ -824,7 +842,7 @@ proc installPreparer*(runtime: Runtime, preparer: RuntimePreparer): uint64 =
   var candidate = runtime.candidateFrom()
   candidate.hookInstallation = true
   # Capture this owner's lifecycle; stale clears cannot detach a successor's.
-  let lifecycle = runtime.committerLifecycle
+  let lifecycle = runtime.hooks.committerLifecycle
   var committed = false
   runtime.inUpdate = true
   try:
@@ -833,8 +851,8 @@ proc installPreparer*(runtime: Runtime, preparer: RuntimePreparer): uint64 =
         if preparer != nil: preparer(candidate)
         if candidate.stagingChanged:
           candidate.proposed = runtime.revision + 1
-          if runtime.committer != nil:
-            runtime.committer(runtime, candidate)
+          if runtime.hooks.committer != nil:
+            runtime.hooks.committer(runtime, candidate)
             committed = true
       if committed and lifecycle.confirm != nil: lifecycle.confirm()
     except CatchableError as error:
@@ -846,10 +864,9 @@ proc installPreparer*(runtime: Runtime, preparer: RuntimePreparer): uint64 =
       runtime.publishCandidate(candidate, candidate.proposed)
       runtime.finishAccepted()
       runtime.safeDump()
-    runtime.preparer = preparer
-    inc runtime.hookCounter
-    runtime.preparerOwner = runtime.hookCounter
-    result = runtime.preparerOwner
+    runtime.hooks.preparer = preparer
+    runtime.hooks.preparerOwner = runtime.nextHookOwner()
+    result = runtime.hooks.preparerOwner
   finally:
     runtime.inUpdate = false
 
@@ -860,27 +877,25 @@ proc setPreparer*(runtime: Runtime, preparer: RuntimePreparer) =
   discard runtime.installPreparer(preparer)
 
 proc clearPreparerImpl(runtime: Runtime, owner: uint64): bool =
-  if owner == 0 or runtime.preparerOwner != owner: return false
+  if owner == 0 or runtime.hooks.preparerOwner != owner: return false
   if runtime.isCandidate: fail("candidate runtime cannot uninstall a preparer")
   if runtime.inUpdate: fail("cannot uninstall preparer during update")
-  runtime.preparer = nil
-  runtime.preparerOwner = 0
+  runtime.removePreparer()
   true
 
 proc clearPreparer*(runtime: Runtime, owner: uint64) =
   ## Uninstall the preparer only when it is still the one identified by
   ## `owner`. The actual uninstall runs inside the application execution scope
   ## and is rejected during an update or on a candidate.
-  if owner == 0 or runtime.preparerOwner != owner: return
+  if owner == 0 or runtime.hooks.preparerOwner != owner: return
   var cleared: bool
   inExecutionScope(runtime): cleared = runtime.clearPreparerImpl(owner)
   discard cleared
 
 proc retirePreparerOwner*(runtime:Runtime,owner:uint64) {.raises:[].} =
   ## Terminal FFI metadata cleanup, paired with retireCommitterOwner.
-  if owner!=0 and runtime.preparerOwner==owner:
-    runtime.preparer=nil
-    runtime.preparerOwner=0
+  if owner!=0 and runtime.hooks.preparerOwner==owner:
+    runtime.removePreparer()
 
 proc find*(runtime: Runtime, key: string): MountedNode =
   runtime.driver.find(key)

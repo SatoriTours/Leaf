@@ -9,6 +9,8 @@ const
   MainTemplate = staticRead("templates/main.nim")
   AppTemplate = staticRead("templates/app.nim")
   PreviousMobileAppTemplate = staticRead("templates/legacy_init/mobile_app.nim")
+  # The previous init used the explicit componentApplication constructor.
+  PreviousMobileAppHash = "5718f5856196a2ffcec3b3138ce10c64369720e4f3ac2d40576087f891ea9721"
   # Exact preceding component-DSL init. Do not retain another copy of its business tree.
   PreviousComponentHash = "30e1777f314c89499bd61c887221319483866beb83fe5fb574e53f9b3e5e1ccc"
   IosTemplate = staticRead("templates/ios.nim")
@@ -258,6 +260,9 @@ proc matchesMinimalTemplate*(root: string): bool =
       readFile(root / "src/web.nim") == WebTemplate
   if manifest != pretty(mobileProjectConfig(name, "src/main.nim", "src/mobile.nim", @["src", "assets"])) & "\n": return false
   if app == PreviousMobileAppTemplate: return true
+  var mobileHash = initSha_256()
+  mobileHash.update(app)
+  if ($mobileHash.digest()).toLowerAscii == PreviousMobileAppHash: return true
   var hash = initSha_256()
   hash.update(app)
   ($hash.digest()).toLowerAscii == PreviousComponentHash

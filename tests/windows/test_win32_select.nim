@@ -1,6 +1,7 @@
 when not defined(windows): {.error: "Native Select tests require Windows".}
 import std/[unittest, strutils, os, times, monotimes]
 import leaf
+import leaf/components
 import ../fixture_app
 import leaf/[ui_thread, native_layout, styles, backend_session, native_theme]
 import leaf/backend as protocol

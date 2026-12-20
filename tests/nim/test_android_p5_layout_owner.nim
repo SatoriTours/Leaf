@@ -1,6 +1,7 @@
 ## Formal routes and a separate shared Toolbar pressure fixture.
 import std/[os,strutils,unittest]
 import leaf/[core, managed_runtime, component_description]
+import leaf/components
 import leaf/ui/gallery_navigation as nav
 import leaf/backends/android/ffi
 import ../../examples/component_gallery/main

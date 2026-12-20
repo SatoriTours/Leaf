@@ -2,6 +2,7 @@ when not defined(windows): {.error:"Native theme tests require Windows".}
 import ../fixture_app
 import std/[unittest,widestrs,strutils,sequtils,tables,math]
 import leaf/[core,ui_thread,native_layout,native_theme,styles,backend_session,reading]
+import leaf/components
 import leaf/backend as protocol
 import leaf/backends/win32/[api,calls,host,backend,skin]
 import leaf/ui as standard

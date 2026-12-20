@@ -1,5 +1,6 @@
 import std/os
 import leaf
+import leaf/components
 {.passC: staticExec("pkg-config --cflags gtk4").}
 {.passL: staticExec("pkg-config --libs gtk4").}
 {.emit: """

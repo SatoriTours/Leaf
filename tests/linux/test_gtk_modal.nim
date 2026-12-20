@@ -2,6 +2,7 @@
 ## public component API: redismiss the owner by clicking it, then Escape,
 ## then Cancel; none of these is permission to run the confirmation.
 import leaf
+import leaf/components
 import leaf/ui as ui
 type Model=tuple[opened:bool,dismissals,confirms,cancels:int]
 let page=defineComponent[int,State[Model]]("Modal",proc(c:MountContext,p:int):State[Model]=c.state((false,0,0,0)),

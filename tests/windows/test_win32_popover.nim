@@ -1,6 +1,7 @@
 when not defined(windows): {.error: "Native Popover tests require Windows".}
 import std/[unittest, tables, unicode, times, monotimes, os, strutils]
 import leaf
+import leaf/components
 import ../fixture_app
 import leaf/[ui_thread, native_theme, backend_session, native_layout]
 import leaf/backend as protocol

@@ -1,5 +1,6 @@
 ## Check model rejection as well as acceptance on mapped native controls.
 import leaf
+import leaf/components
 import leaf/ui as standard
 import leaf/ui/[avatar,icons]
 import std/options

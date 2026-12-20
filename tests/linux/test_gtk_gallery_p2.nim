@@ -1,5 +1,6 @@
 ## Use GTK's test AT context to inspect actual native names (including updates).
 import leaf
+import leaf/components
 import leaf/ui as ui
 import leaf/ui/[gallery,gallery_image]
 import std/[os,base64,options]

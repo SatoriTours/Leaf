@@ -111,7 +111,7 @@ let Owner = defineComponent[int, State[string]]("SdkTaskFixture",
     ctx.onDispose(proc(e: LifecycleContext) = inc disposed)
     caption,
   proc(ctx: ComponentContext, p: int, s: State[string]): UiDescription = host(text(ctx.value(s))))
-let rt = newRuntime(componentApplication(component(Owner, 0), "SDK task"))
+let rt = newRuntime(app(component(Owner, 0), "SDK task"))
 try:
   let deadline = getMonoTime() + initDuration(seconds = 5)
   while caption.read() != "后台完成":

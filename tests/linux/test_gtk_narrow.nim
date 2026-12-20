@@ -1,6 +1,7 @@
 ## The app's declared fixed-width commands must be reachable even when
 ## the viewport is narrower than the columns' combined minimum.
 import leaf
+import leaf/components
 {.passC: staticExec("pkg-config --cflags gtk4").}
 {.passL: staticExec("pkg-config --libs gtk4").}
 {.emit: """

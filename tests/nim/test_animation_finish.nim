@@ -1,5 +1,6 @@
 import std/unittest
 import leaf
+import leaf/components
 
 component FiniteAnimation:
   state:

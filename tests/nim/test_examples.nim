@@ -1,5 +1,6 @@
 import std/[unittest, tables, os]
 import leaf
+import leaf/components
 import ../../examples/[counter, todo, components, errors, kit]
 from ../../examples/project/src/app import projectDemoApp
 import leaf/host_session

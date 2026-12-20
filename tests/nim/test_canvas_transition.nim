@@ -1,5 +1,6 @@
 import std/unittest
 import leaf
+import leaf/components
 import leaf/[backend, backend_session, native_host_adapter]
 import leaf/backends/headless
 import std/tables

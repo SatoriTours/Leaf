@@ -1,6 +1,7 @@
 ## Fixture exports inspect the real runtime; public projects have no test API.
 import std/[dom, options, tables]
 import leaf
+import leaf/components
 import leaf/[component_state, backend, backend_session, backends/browser_dom]
 
 type

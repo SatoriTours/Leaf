@@ -1,5 +1,6 @@
 import std/[options,strutils,unittest]
 import leaf
+import leaf/components
 import leaf/[backend,host_protocol,styles]
 import leaf/backends/win32/capabilities
 import leaf/ui/gallery_data

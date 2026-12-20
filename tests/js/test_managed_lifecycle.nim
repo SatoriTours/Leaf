@@ -1,6 +1,7 @@
 ## A JS UI thread can deliver accepted lifecycle hooks, not background work.
 when not defined(js): {.error: "compile with nim js".}
 import leaf
+import leaf/components
 var hooks: seq[LifecyclePhase]
 let Owner = defineComponent[int,State[int]]("BrowserLifecycleOwner",
   proc(ctx:MountContext, p:int):State[int] =

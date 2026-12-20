@@ -1,3 +1,4 @@
+import leaf/components
 ## Runs the production AppKit pump on Linux, without Cocoa or an Apple SDK.
 when defined(linux):
   import std/[unittest, strutils]

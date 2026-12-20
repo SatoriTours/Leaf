@@ -77,4 +77,4 @@ proc nativeListApp*(storage: ListStore): Application =
         styles = style({"font_size": "22", "weight": "semibold"}))),
       host(text("未保存草稿仅在行 State 中保留；行被淘汰或关闭后会丢弃。",
         key = "help", variant = "secondary")), rows])
-  componentApplication(root, "Leaf Native List", 1000, 620).withNativeTheme(leafLight)
+  app(root, title = "Leaf Native List", width = 1000, height = 620).withNativeTheme(leafLight)

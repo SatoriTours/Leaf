@@ -2,6 +2,7 @@ import ../fixture_app
 when not defined(windows): {.error: "Real Win32 Host suite requires Windows".}
 import std/[unittest, strutils, typedthreads, widestrs]
 import leaf/[core, widgets, backend, backend_session, native_layout, ui_thread, windows_dpi]
+import leaf/components
 import leaf/backends/headless
 import leaf/backends/win32/[api, calls, host]
 

@@ -42,6 +42,6 @@ let Kit = defineComponent[int, State[KitModel]]("ExampleKit",
     host(body))
 
 proc kitApp*(): Application =
-  componentApplication(component(Kit, 0), "Leaf Kit Gallery", 720, 620)
+  app(component(Kit, 0), title = "Leaf Kit Gallery", width = 720, height = 620)
 
 when isMainModule: quit(run(kitApp()))

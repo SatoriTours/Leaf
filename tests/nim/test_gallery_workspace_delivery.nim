@@ -1,5 +1,6 @@
 import std/[options,unittest]
 import leaf
+import leaf/components
 import leaf/[backend,backend_session,styles,native_edit,graphics,canvas_input]
 import leaf/backends/[headless,win32/capabilities]
 import leaf/ui as ui

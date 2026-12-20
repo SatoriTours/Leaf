@@ -1,6 +1,7 @@
 when not defined(windows): {.error: "Native Dialog tests require Windows".}
 import std/[tables, unittest, widestrs, strutils, os, osproc, monotimes, times]
 import leaf
+import leaf/components
 import ../fixture_app
 import leaf/[ui_thread, native_layout, native_theme, styles, backend_session]
 import leaf/backend as protocol

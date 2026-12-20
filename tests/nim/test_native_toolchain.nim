@@ -1,5 +1,6 @@
 import std/[unittest, os, tempfiles, json, options, osproc, strutils, strtabs]
 import leaf/[core, project, targets, build, doctor, pack]
+import leaf/components
 import leaf_cli as cli
 
 suite "explicit backend and headless toolchain selection":
@@ -9,7 +10,7 @@ suite "explicit backend and headless toolchain selection":
     defer:
       setCurrentDir(previous)
       removeDir(root)
-    writeFile(root / "main.nim", "import leaf\nlet Root = defineComponent[int, int](\"NativeCliRoot\",\n  proc(ctx: MountContext, p: int): int = p,\n  proc(ctx: ComponentContext, p, m: int): UiDescription = host(text(\"CLI native headless\")))\nquit run(componentApplication(component(Root, 0), \"native\", 320, 200))\n")
+    writeFile(root / "main.nim", "import leaf\nimport leaf/components\nlet Root = defineComponent[int, int](\"NativeCliRoot\",\n  proc(ctx: MountContext, p: int): int = p,\n  proc(ctx: ComponentContext, p, m: int): UiDescription = host(text(\"CLI native headless\")))\nquit run(componentApplication(component(Root, 0), \"native\", 320, 200))\n")
     writeFile(root / "leaf.json", $(%*{"name":"NativeCli", "identifier":"org.leaf.nativecli",
       "version":"0.1.0", "entry":"main.nim", "include":["main.nim"], "backend":"native"}))
     let desktop = root / "target/nim" / "app".addFileExt(ExeExt)
@@ -63,7 +64,7 @@ suite "explicit backend and headless toolchain selection":
     # Keep sources below the fixture root: paths that traverse all the way to
     # the filesystem root can accidentally work from either cwd.
     copyDir(sources, root / "sdk/src")
-    writeFile(root / "main.nim", "import leaf\nlet Root = defineComponent[int, int](\"RelativeTools\",\n  proc(ctx: MountContext, p: int): int = p,\n  proc(ctx: ComponentContext, p, m: int): UiDescription = host(text(\"relative paths\")))\nquit run(componentApplication(component(Root, 0), \"relative\", 320, 200))\n")
+    writeFile(root / "main.nim", "import leaf\nimport leaf/components\nlet Root = defineComponent[int, int](\"RelativeTools\",\n  proc(ctx: MountContext, p: int): int = p,\n  proc(ctx: ComponentContext, p, m: int): UiDescription = host(text(\"relative paths\")))\nquit run(componentApplication(component(Root, 0), \"relative\", 320, 200))\n")
     writeFile(root / "leaf.json", $(%*{"name":"RelativeTools", "identifier":"org.leaf.relative",
       "version":"0.1.0", "entry":"main.nim", "include":["main.nim"], "backend":"native"}))
     setCurrentDir(root / "nested")
@@ -148,7 +149,7 @@ suite "explicit backend and headless toolchain selection":
   test "native project headless build runs without GPUI or Cargo":
     let root = createTempDir("leaf-native-headless-", "")
     defer: removeDir(root)
-    writeFile(root / "main.nim", "import leaf\nlet Root = defineComponent[int, int](\"NativeHeadlessRoot\",\n  proc(ctx: MountContext, p: int): int = p,\n  proc(ctx: ComponentContext, p, m: int): UiDescription = host(text(\"native headless\")))\nquit run(componentApplication(component(Root, 0), \"native\", 320, 200))\n")
+    writeFile(root / "main.nim", "import leaf\nimport leaf/components\nlet Root = defineComponent[int, int](\"NativeHeadlessRoot\",\n  proc(ctx: MountContext, p: int): int = p,\n  proc(ctx: ComponentContext, p, m: int): UiDescription = host(text(\"native headless\")))\nquit run(componentApplication(component(Root, 0), \"native\", 320, 200))\n")
     let project = Project(root: root, entry: root / "main.nim", backend: backendNative)
     let binary = build(project, selection=some(resolveBuild(backendNative, headlessOnly=true)))
     let result = execCmdEx(quoteShell(binary) & " --check")

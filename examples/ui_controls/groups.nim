@@ -37,4 +37,4 @@ let GroupDemo=defineComponent[int,State[GroupModel]]("StandardGroupDemo",
           result=old;result.dark=not old.dark)),
       standard.fieldDescription("当前仅横向、同尺寸标准按钮；不含输入框、嵌套组或工具栏方向键。")
     ],styles=style({"padding":"24","gap":"20","width":"full"})),key="mode")))
-quit run(componentApplication(component(GroupDemo,0),"Leaf — 按钮组",640,600).withNativeTheme(shadcnLight))
+quit run(app(component(GroupDemo,0), title = "Leaf — 按钮组", width = 640, height = 600).withNativeTheme(shadcnLight))

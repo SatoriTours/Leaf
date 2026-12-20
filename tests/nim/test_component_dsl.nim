@@ -1,5 +1,6 @@
 import std/[unittest, options, tables]
 import leaf
+import leaf/components
 
 var initializations = 0
 proc initialCount(): int =

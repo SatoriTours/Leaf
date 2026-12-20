@@ -25,6 +25,6 @@ let Root = defineComponent[int, int]("ExampleComponentsRoot",
         component(CounterCard, "right", key="right")])]))
 
 proc componentsApp*(): Application =
-  componentApplication(component(Root, 0), "Leaf · Components", 620, 340)
+  app(component(Root, 0), title = "Leaf · Components", width = 620, height = 340)
 
 when isMainModule: quit(run(componentsApp()))

@@ -739,6 +739,6 @@ proc notesApp*(storage: NotesStore, theme = leafDark,
   let cfg = NotesConfig(storage: storage, mobileTheme: theme, mobile: mobile,
     persistDrafts: persistDrafts, ownStorage: ownStorage)
   if mobile:
-    componentApplication(component(MobileNotebookView, cfg), "Leaf Notes", 412, 800)
+    app(component(MobileNotebookView, cfg), title = "Leaf Notes", width = 412, height = 800)
   else:
-    componentApplication(component(NotebookView, cfg), "Leaf Notes", 1184, 776).withNativeTheme(theme)
+    app(component(NotebookView, cfg), title = "Leaf Notes", width = 1184, height = 776).withNativeTheme(theme)

@@ -1,5 +1,6 @@
 import std/[unittest,options]
 import leaf
+import leaf/components
 import leaf/[styles,host_protocol]
 import leaf/ui as standard
 

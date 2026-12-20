@@ -27,4 +27,4 @@ let Demo = defineComponent[int, State[Model]]("SpinnerDemo",
         result=old; result.dark=not old.dark))))
     let body=hostShell(column(@[],styles=style({"padding":"24","gap":"16","width":"full"})),content)
     hostShell(standard.theme((if m.dark: UiColorMode.dark else: UiColorMode.light),column(@[]),key="theme"),@[body]))
-quit run(componentApplication(component(Demo,0),"Leaf — 加载指示",520,420).withNativeTheme(shadcnLight))
+quit run(app(component(Demo,0), title = "Leaf — 加载指示", width = 520, height = 420).withNativeTheme(shadcnLight))

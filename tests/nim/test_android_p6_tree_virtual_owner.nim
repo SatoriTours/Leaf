@@ -1,5 +1,6 @@
 import std/[os,strutils,unittest]
 import leaf/[core,managed_runtime,component_description,gallery_data_protocol]
+import leaf/components
 import leaf/backends/android/ffi
 import ../../examples/component_gallery/main
 

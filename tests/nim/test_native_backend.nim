@@ -1,6 +1,7 @@
 import ../fixture_app
 import std/[unittest, json, tables, options, strutils]
 import leaf/[core, widgets, styles, backend, backend_session, native_edit, native_layout, select_protocol, popover_protocol, overlay_protocol]
+import leaf/components
 import leaf/backends/[headless, apple_views]
 
 proc app(render: proc(): Node): Application =

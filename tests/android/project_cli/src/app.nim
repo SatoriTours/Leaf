@@ -1,4 +1,5 @@
 import leaf
+import leaf/components
 import leaf/mobile
 import leaf/sqlite
 

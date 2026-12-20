@@ -25,6 +25,6 @@ let Errors = defineComponent[int, State[ErrorModel]]("ExampleErrors",
     host(body))
 
 proc errorsApp*(): Application =
-  componentApplication(component(Errors, 0), "Leaf · Errors", 560, 400)
+  app(component(Errors, 0), title = "Leaf · Errors", width = 560, height = 400)
 
 when isMainModule: quit(run(errorsApp()))

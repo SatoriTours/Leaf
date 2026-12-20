@@ -1,5 +1,6 @@
 import std/[os,strutils,unittest]
 import leaf/[core,managed_runtime,component_description,gallery_document_protocol]
+import leaf/components
 import leaf/ui/gallery_documents as doc
 import leaf/ui/gallery_navigation as nav
 import leaf/backends/android/ffi

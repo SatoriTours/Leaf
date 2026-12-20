@@ -1,5 +1,6 @@
 import std/[unittest, options, strutils, tables]
 import leaf
+import leaf/components
 
 component Drawing:
   state:

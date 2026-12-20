@@ -20,6 +20,6 @@ let Showcase=defineComponent[int,State[SettingsModel]]("StandardUiShowcase",
       onCancel=(proc(e: Event) = discard model.update(
         proc(v: SettingsModel): SettingsModel = v.cancelSettings)))))
 
-let app=componentApplication(component(Showcase,0),"Leaf — 设置",640,720)
+let application = app(component(Showcase, 0), title = "Leaf — 设置", width = 640, height = 720)
   .withNativeTheme(showcaseTheme)
-quit run(app)
+quit run(application)

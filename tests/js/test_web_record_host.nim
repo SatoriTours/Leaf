@@ -1,6 +1,7 @@
 ## Run only in test_web_records.py's fresh private browser profile.
 import std/[dom, options, strutils]
 import leaf
+import leaf/components
 import leaf/web
 
 template refused(body: untyped): string =

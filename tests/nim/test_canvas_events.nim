@@ -1,5 +1,6 @@
 import std/[unittest, options, tables, json]
 import leaf
+import leaf/components
 from leaf/canvas_input import PointerTarget, PointerSample, CanvasRouteTarget,
   newCanvasPointerMachine, press, release, drain, canvasDeliveryInternal, pointerTargetInternal
 import leaf/[backend, backend_session, host_reconcile, native_host_adapter]

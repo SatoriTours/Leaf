@@ -32,5 +32,5 @@ let EmptyDemo=defineComponent[int,State[EmptyModel]]("StandardEmptyDemo",
           result=old;result.dark=not old.dark)),
       standard.fieldDescription("固定 24 DIP 内距；不包含媒体图标、链接或 CSS 自动平衡。")
     ],styles=style({"padding":"24","gap":"20","width":"full"})),key="theme")))
-quit run(componentApplication(component(EmptyDemo,0),"Leaf — 空状态",640,600)
+quit run(app(component(EmptyDemo,0), title = "Leaf — 空状态", width = 640, height = 600)
   .withNativeTheme(shadcnLight))

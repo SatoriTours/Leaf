@@ -1,5 +1,6 @@
 ## Compile-only API probe: the Android branch must not import desktop/GPUI.
 import leaf
+import leaf/components
 import leaf/mobile
 let Root=defineComponent[int,int]("MobileApiProbe",
   proc(ctx:MountContext,p:int):int=p,

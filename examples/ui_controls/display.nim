@@ -35,5 +35,5 @@ let Display=defineComponent[int,State[DisplayModel]]("StandardDisplayPrimitives"
               result=old;result.changed=not old.changed))])]),
       standard.fieldDescription("仅展示，不提供点击、自动播报或非装饰性分隔语义。")
     ],styles=style({"padding":"24","gap":"20","width":"full"})),key="theme")))
-quit run(componentApplication(component(Display,0),"Leaf — 展示组件",640,560)
+quit run(app(component(Display,0), title = "Leaf — 展示组件", width = 640, height = 560)
   .withNativeTheme(shadcnLight))

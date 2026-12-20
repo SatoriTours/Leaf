@@ -86,6 +86,6 @@ let NativeForms = defineComponent[int, State[FormModel]]("ExampleNativeForms",
       key="form", styles=style({"padding": "24", "gap": "18", "width": "full"}))
     host(body))
 
-let app = componentApplication(component(NativeForms, 0), "Leaf Native Forms", 640, 720)
+let application = app(component(NativeForms, 0), title = "Leaf Native Forms", width = 640, height = 720)
   .withNativeTheme(formTheme)
-quit run(app)
+quit run(application)

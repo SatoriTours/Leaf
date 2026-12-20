@@ -57,5 +57,5 @@ let ThemeControls=defineComponent[int,State[ThemeModel]]("StandardRuntimeTheme",
     ],key="page",styles=style({"padding":"24","gap":"20","width":"full"})),key="window-theme")))
 
 const appTheme=when defined(leafDarkTheme):shadcnDark else:shadcnLight
-quit run(componentApplication(component(ThemeControls,0),"Leaf — 主题切换",640,710)
+quit run(app(component(ThemeControls,0), title = "Leaf — 主题切换", width = 640, height = 710)
   .withNativeTheme(appTheme))

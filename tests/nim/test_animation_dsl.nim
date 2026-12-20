@@ -1,5 +1,6 @@
 import std/[unittest, options]
 import leaf
+import leaf/components
 
 var starts = 0
 proc first(): float64 =

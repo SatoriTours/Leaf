@@ -22,6 +22,6 @@ let SmokeRoot = defineComponent[int, State[SmokeModel]]("SmokeRoot",
     ], styles = style({"padding": "24", "gap": "16"}))
     host(node))
 
-let app = componentApplication(component(SmokeRoot, 0), "Leaf Nim Smoke", 480, 320)
+let application = app(component(SmokeRoot, 0), title = "Leaf Nim Smoke", width = 480, height = 320)
 
-when isMainModule: quit(run(app))
+when isMainModule: quit(run(application))

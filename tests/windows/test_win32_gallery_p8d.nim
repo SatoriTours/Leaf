@@ -5,6 +5,7 @@ when not defined(windows) or not defined(leafProtocolProbes):
 # metadata probe with a deliberately unmatched pin and cannot open an input.
 import std/[options,strutils,unittest,widestrs]
 import leaf
+import leaf/components
 import leaf/[ui_thread,native_layout,backend_session,native_theme,styles]
 import leaf/backend as protocol
 import leaf/ui as standard

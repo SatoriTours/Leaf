@@ -126,5 +126,5 @@ let Demo = defineComponent[int, State[Model]]("PopoverDemo",
     hostShell(standard.theme((if m.dark: UiColorMode.dark else: UiColorMode.light),
       column(@[], key = "theme"), key = "theme"), @[host(page)]))
 
-quit run(componentApplication(component(Demo, 0), "Leaf — 浮层 Popover", 620, 760)
+quit run(app(component(Demo, 0), title = "Leaf — 浮层 Popover", width = 620, height = 760)
   .withNativeTheme(shadcnLight))

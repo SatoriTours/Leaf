@@ -59,7 +59,7 @@ proc main()=
   var sinkRevision:uint64
   proc consume(batch:HostBatch)=
     discard
-  rt=newRuntime(componentApplication(makeBenchmarkDescription(size),"components"))
+  rt=newRuntime(app(makeBenchmarkDescription(size),"components"))
   session=attachHostSession(rt,HostConsumer(sessionId:91,prepare:consume,apply:proc()=discard,
     accept:proc(r:uint64) {.raises:[].}=sinkRevision=r,discardPrepared:proc() {.raises:[].}=discard))
   var operations=0
