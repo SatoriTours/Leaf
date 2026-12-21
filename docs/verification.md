@@ -24,6 +24,16 @@ tests/js/test_web_layout.sh /path/to/leaf
 
 可选第二个参数是一个**尚不存在**的证据目录，保留构建产物、ZIP、实际截图与几何采样。该离线门打开正式 `leaf build --target web` 的本地页和 `leaf pack --target web` 解包所得的本地页，不使用服务器、npm 依赖、调试端口或无沙箱参数。长／短文矩形与独立运行的共享 `native_layout` 参考比对，另检查四个边界、真实点击与编辑、祖先裁剪、字体通知、写入故障回放及原生控件的可访问性树。截图需实际查看；CDP 合成的组合编辑不替代物理 IME 或读屏验收。适用宿主与显式字体通知见 [Nim API](nim-api.md)。
 
+## Web 虚拟列表与 ScrollArea
+
+在同一 Nim 2.2.6、当前源码对应的 `leaf` CLI、Node.js 22+、沙箱 Chromium 的 Linux 环境中，从仓库根目录执行：
+
+```sh
+tests/js/test_web_scroll.sh /path/to/leaf
+```
+
+可选第二个参数是**尚不存在**的证据目录，保留正式 `leaf build --target web` 的真实项目页、仪器化页面、日志与各阶段实际截图。脚本复用 `tests/js/browser_dom.mjs` 的 Chromium 用户命名空间/Seccomp-BPF 沙箱管道，不使用服务器、npm 依赖、调试端口或 `--no-sandbox`。覆盖固定行高 5000 项列表首屏、原生滚轮、滚动到末尾与返回、DOM/运行时节点数有界、行点击、过滤至空及恢复、CDP 触摸事件模拟、有限内容 `ScrollArea`（不虚拟化）滚轮与末端编辑/按钮、变高列表测量定位、有界布局内的列表与 `ScrollArea`、结构/嵌套拒绝、卸载和旧行回调防护，并构建/点击/编辑验证文档 Web 示例；同时保留 `tests/js/test_web_layout.sh` 作为既有普通布局回归。截图需实际查看；CDP 触摸事件不是物理触摸屏验收，未覆盖其他浏览器、物理 IME、水平滚动或读屏器。
+
 ## 2026-10-25 历史证据与当时未关闭门
 
 - **提交前基线 c72ca99 的 CI**：[40156213233](https://github.com/SatoriTours/Leaf/actions/runs/40156213233) 实际运行 145 套共享 Nim 测试和 18 套 Windows Host 测试成功；Model／数据库三平台工作流最终成功。Windows runner 只扫描 `test_*.nim`，不意味着 `probe_*.nim` 或全部现场矩阵均已执行。

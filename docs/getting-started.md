@@ -86,6 +86,27 @@ leaf run --target web --no-open       # 自动化或无桌面环境
 leaf --watch --target web --no-open   # 前台监听，Ctrl+C 停止
 ```
 
+需要本机 HTTP 地址而不是直接打开 file:// 页面时，可以使用开发服务器：
+
+```sh
+leaf serve --target web
+leaf serve --target web --port 4173 --no-open
+```
+
+服务器只绑定 127.0.0.1，会先构建当前 Web 页面，再提供 index.html、app.js 和构建目录中的资源。默认端口由操作系统选择，终端会打印实际地址；按 Ctrl+C 停止。它只用于本地开发，不是生产部署服务器。生产环境请把 leaf build --target web 的输出交给正式静态文件服务器。
+
+Web 业务可以直接用回调式 fetchText，普通页面不需要接触 async 和 await：
+
+```nim
+import leaf/web
+
+fetchText("/api/message") do (response: WebResponse):
+  if response.ok:
+    echo response.body
+```
+
+HTTP 4xx/5xx 会保留在 response.status 中；网络失败时 response.error 非空。需要组合多个异步请求时，仍可使用返回 Future[WebResponse] 的 fetchText 形式。它是浏览器专用 API，不能用于桌面原生目标。
+
 **直接打开命令打印的 `index.html`，并将同目录的 `app.js` 与它放在一起。** 不需要本地服务器，也不会下载依赖。run 和 `leaf build --target web` 使用同一个正式构建器，每次成功都写入新的 `target/web/build-…/`，不覆盖旧页面。run 默认请求系统打开页面；若请求失败，会保留已打印的路径并提示手动打开。只想构建或不希望调用系统打开程序时，用 build 或 `--no-open`。
 
 Web watch 在前台监听项目清单和纳入构建的源码、资源；只有第一次成功会请求打开浏览器，`--no-open` 则一次也不请求。每次更新成功后，**打开终端打印的新路径**；旧标签页不会热刷新。构建失败会报告原因，前一版页面继续可用，保存修正后即可重试。

@@ -116,6 +116,58 @@ Web DOM 的普通容器和控件支持 `min_width`、`max_width`、`min_height`�
 
 可信 input 经宿主队列投递。组合期间保留浏览器草稿，确认时最多投递一次 Change；没有实际改值的取消不产生 Change。单行非组合 Enter 提交，多行 Enter 由浏览器处理。部分 Chromium 输入路径的最后一个可信 input 仍标记为 composing，随后只有不可信的 compositionend；此时等待后续可信的结束信号（例如非组合确认键释放或焦点离开），不把脚本事件、超时或未确认的草稿当作提交。
 
+### Web 虚拟列表与 ScrollArea
+
+Web DOM 的虚拟列表复用现有 `virtualList` / 组件 `list` DSL（含稳定 item key、`rowHeight`、`estimatedHeight` 与 `overscan`）。列表使用浏览器原生纵向滚动（滚轮、触摸与滚动条），只按可见范围加协议 overscan 通过 `BackendSession` 行视口协议物化行，不铺满全部项；固定行高与估算后测量实际高度的变高行均可滚动，过滤至空及恢复会清理/重建行并夹紧滚动位置。行内按钮和编辑控件保持既有事件绑定，被淘汰行会解绑并拒绝旧回调；卸载或关闭后挂起的视口请求不再生效。支持普通 DOM flex 和有界 `min_width`/`max_width`/`min_height`/`max_height` 布局（有界布局按滚动条后的实际视口宽度测量和投影行）；嵌套虚拟列表、滚动区正文内的虚拟列表、虚拟行内的滚动区会被明确拒绝。
+
+列表项使用带稳定 `id` 的业务对象时，默认 item key 就是 `item.id`，过滤或重排后仍按 key 保留可见行。以下两段均需 `import leaf`，第二段还需 `import leaf/ui as standard`：
+
+```nim
+type Book = object
+  id: int
+  title: string
+
+component BookList:
+  prop books: seq[Book]
+  event onOpen: int
+  view:
+    list books, key = "books", rowHeight = 48, overscan = 2,
+         styles = style({"height": "160", "width": "full"}):
+      text item.title:
+        key: "title-" & $item.id
+        styles: {"width": "full"}
+      button "打开":
+        key: "open-" & $item.id
+        variant: "default"
+        onOpen(item.id)
+```
+
+Web DOM 的 `scrollArea`/`scrollAreaContent` 是有限纵向浏览器原生滚动容器，内容子树不虚拟化、整棵保留挂载，滚动不重建输入框或丢失编辑；普通 DOM flex 与有界布局投影均可滚动。Web 只支持普通 `text`/`input` 等基础控件，不声明 `standard.label`/`standard.field`/`standard.input`/`standard.button` 等仅原生标准角色；高度必须有限且在 `(0, 20000]` DIP，必须有且仅有一个非空 `scrollAreaContent`；嵌套滚动区、正文内虚拟列表、虚拟行内滚动区、非法内容结构会在候选阶段明确拒绝。它不提供水平滚动，也不声明其他浏览器或后端的支持。示例：
+
+```nim
+type Form = object
+  name: string
+
+let FormPage = defineComponent[int, State[Form]]("FormPage",
+  proc(ctx: MountContext, p: int): State[Form] = ctx.state(Form()),
+  proc(ctx: ComponentContext, p: int, s: State[Form]): UiDescription =
+    let m = ctx.value(s)
+    let area = standard.scrollArea(
+      standard.scrollAreaContent(@[
+        text("名称", key = "name-label"),
+        input(m.name, key = "name", placeholder = "输入名称",
+          onChange = proc(e: Event) =
+            discard s.update(proc(old: Form): Form =
+              result = old
+              result.name = e.value))], key = "form-content"),
+      height = 160, key = "form-area")
+    hostShell(column(@[], styles = style({"width": "full", "padding": "12",
+      "gap": "8"})), @[
+      host(text("名称: " & m.name, key = "form-status")), host(area)]))
+```
+
+验证入口见 [验证范围](verification.md#web-虚拟列表与-scrollarea)；`tests/js/fixtures/docs_scroll_app.nim` 将上述两个片段组合为可构建页面，由回归脚本实际构建、挂载、点击列表按钮并编辑滚动区输入框。
+
 ### 松石主题
 
 用 `app.withTheme(pinePaperTheme())` 选择暖白浅色，传入 `ThemeMode.dark` 选择石墨深色；对应的原生枚举是 `leafLight`、`leafDark`。未选择主题的应用仍用系统外观，旧的 `matsuLight`／`matsuDark` 和 `workbenchLight`／`workbenchDark` 仍可显式选择。Win32 高对比模式使用系统绘制。

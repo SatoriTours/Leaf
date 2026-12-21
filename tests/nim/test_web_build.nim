@@ -13,6 +13,14 @@ suite "web project contract":
       expect UiError: discard parseCli(@["pack","--target","web",flag,"native"])
     let doctor = parseCli(@["doctor","--target","web","--json"])
     check doctor.kind == ccDoctor and doctor.target == "web" and doctor.jsonOutput
+    let serve = parseCli(@["serve", "--target", "web", "--port", "4173", "--no-open"])
+    check serve.kind == ccServe and serve.target == "web" and serve.port == 4173 and serve.noOpen
+    check parseCli(@["serve", "--target", "web"]).port == 0
+    for args in [@["serve"], @["serve", "--target", "linux"],
+                 @["serve", "--target", "web", "--port", "65536"],
+                 @["serve", "--target", "web", "--port", "-1"],
+                 @["serve", "--target", "web", "--backend", "native"]]:
+      expect UiError: discard parseCli(args)
     for flag in ["--unknown","--backend","--output","--device"]:
       expect UiError: discard parseCli(@["doctor",flag,"native","--target","web"])
   test "Web run and watch are explicit; native commands keep their own options":

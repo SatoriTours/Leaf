@@ -12,7 +12,7 @@ import ./targets
 type
   CliCommandKind* = enum
     ccHelp, ccVersion, ccVerifySdk, ccInit, ccScaffoldApp, ccScaffoldResource,
-    ccMigrationGenerate, ccBuild, ccPack, ccDoctor, ccRun, ccDeveloper, ccDatabase
+    ccMigrationGenerate, ccBuild, ccPack, ccDoctor, ccRun, ccDeveloper, ccServe, ccDatabase
   CliCommand* = object
     kind*: CliCommandKind
     scaffold*: ScaffoldOptions
@@ -20,6 +20,7 @@ type
     dryRun*, jsonOutput*: bool
     output*, binary*, target*, backend*, initDirectory*, migrationName*: string
     device*: string
+    port*: int
     runArgs*, sdkArgs*: seq[string]
     ## `db init` is not a migration direction, so it is tracked separately.
     databaseInit*: bool
@@ -212,6 +213,41 @@ proc parseBuildCommand(args: seq[string]): CliCommand =
     fail("web doctor checks the DOM backend; omit --backend")
   if result.device.len > 0 and result.target != "android":fail("--device requires run --target android")
 
+
+proc parseServe(args: seq[string]): CliCommand =
+  result.kind = ccServe
+  result.port = 0 # Let the OS choose a free local port unless the user pins one.
+  var seen: seq[string]
+  var i = 1
+  while i < args.len:
+    let flag = args[i]
+    if flag in seen: fail("duplicated option: " & flag)
+    seen.add(flag)
+    case flag
+    of "--no-open":
+      result.noOpen = true
+      inc i
+      continue
+    of "--target", "--port":
+      if i + 1 >= args.len or args[i + 1].len == 0 or args[i + 1].startsWith("--"):
+        fail("missing value for " & flag)
+      case flag
+      of "--target":
+        if args[i + 1] != "web": fail("serve currently supports only --target web")
+        result.target = args[i + 1]
+      of "--port":
+        let value = parseDecimal(args[i + 1], "--port")
+        if value > 65535: fail("--port must be between 0 and 65535")
+        result.port = int(value)
+      else: discard
+      i += 2
+      continue
+    else:
+      fail("unknown serve option: " & flag)
+    inc i
+  if result.target != "web":
+    fail("usage: leaf serve --target web [--port PORT] [--no-open]")
+
 proc parseDatabase(args: seq[string]): CliCommand =
   result.kind = ccDatabase
   if args.len < 2:
@@ -334,6 +370,8 @@ proc parseCli*(args: seq[string]): CliCommand =
     result = parseRunArgs(args)
   of "pack":
     result = parsePack(args)
+  of "serve":
+    result = parseServe(args)
   of "db":
     result = parseDatabase(args)
   of "--watch":

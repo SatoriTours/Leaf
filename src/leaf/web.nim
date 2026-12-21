@@ -1,9 +1,9 @@
 ## Browser project entry: the build supplies an empty mount and inert assets.
 when not defined(js): {.error: "leaf/web requires nim js".}
 import std/dom
-import ./[app_resources, backend, core, web_assets]
+import ./[app_resources, backend, core, web_assets, web_fetch]
 import ./backends/browser_dom
-export app_resources
+export app_resources, web_fetch
 
 type WebProjectHost* = ref object
   mount: DomMount

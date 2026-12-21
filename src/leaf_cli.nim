@@ -5,7 +5,7 @@ import std/[os, json, strtabs, options]
 import leaf/android_run
 import leaf/[cli_options, core, project, project_context, build, doctor,
   developer_options, diagnostics, process_io, pack, scaffold, sdk, db_cli,
-  migrations, targets, web_dev]
+  migrations, targets, web_dev, web_server]
 when defined(windows) and defined(amd64): import leaf/watch
 export build
 
@@ -24,6 +24,8 @@ const HelpText = """Leaf Nim developer tools
   leaf run --target android [--backend native] [--device SERIAL]
   leaf run --target web [--no-open]  Build an offline page and request the default browser
   leaf pack --target TARGET [--binary EXE] [--output DIR] [--backend native]
+  leaf serve --target web [--port PORT] [--no-open]
+                                   Serve a Web build over local HTTP
   leaf doctor [--headless] [--json] [--target TARGET] [--backend native]
                                    Inspect build prerequisites; --headless skips GUI checks
   leaf --version                   Show SDK version and channel
@@ -115,6 +117,8 @@ proc main*(args: seq[string]): int =
       stdout.writeLine(build(project, command.output,
         some(resolveBuild(project.backend, command.target, command.backend, command.headlessOnly))))
       return 0
+    of ccServe:
+      return serveWeb(requireCurrentProject(), command.port, command.noOpen)
     of ccPack:
       let project = requireCurrentProject()
       let binary = if command.binary.len > 0: absolutePath(command.binary) else: ""

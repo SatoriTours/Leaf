@@ -350,6 +350,7 @@ leaf/watch_files.nim
 leaf/watch_ipc.nim
 leaf/web.nim
 leaf/web_assets.nim
+leaf/web_fetch.nim
 leaf/web_build.nim
 leaf/widgets.nim
 leaf/windows_dpi.nim

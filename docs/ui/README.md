@@ -652,6 +652,8 @@ Button 与命名非模态面板，核对名称／角色／`WindowPattern.IsModal
 
 ## ScrollArea（纵向有限视口首片）
 
+以下示例使用 `standard.field`、`standard.label`、`standard.input`、`standard.button` 等仅原生标准角色，仅适用于声明这些角色的原生后端；Web DOM 请使用 [Nim API 的 Web 虚拟列表与 ScrollArea 示例](../nim-api.md#web-虚拟列表与-scrollarea)。
+
 ```nim
 let form = standard.scrollArea(
   standard.scrollAreaContent(@[
@@ -661,7 +663,7 @@ let form = standard.scrollArea(
   ], key = "form-content"), height = 240, key = "form-viewport")
 ```
 
-Win32 标准主题声明 `saVertical`：真实带系统纵向滚动条的 HWND viewport，唯一的持久正文 HWND
+Win32 标准主题与 Web DOM 后端声明 `saVertical`。Win32 是真实带系统纵向滚动条的 HWND viewport，唯一的持久正文 HWND
 承载控件。滚动只移动正文，不调用用户 view 或重建 EDIT；支持滚轮、系统拖拽、viewport 聚焦时的
 方向／PageUp／PageDown／Home／End，以及 Tab／焦点进入离屏字段时显露。多行 EDIT 保留自身滚轮
 处理，编辑器按键不被容器抢占。正文缩短／窗口改变后 offset 夹紧，短内容不显示滚动条。
@@ -669,7 +671,9 @@ Win32 标准主题声明 `saVertical`：真实带系统纵向滚动条的 HWND v
 高度必须有限且在 `(0, 20000]` DIP；必须有且仅有一个非空 `scrollAreaContent`。水平溢出、嵌套
 ScrollArea、正文内的 Dialog／Popover／Select 弹出域或 virtualList、虚拟行内的 ScrollArea
 在候选阶段明确拒绝。稳定身份不能跨原生父域搬移；改父级时需要新身份。它不是大列表虚拟化替代品，
-也不提供水平滚动、惯性触摸或自绘覆盖式滚动条。非 Win32 标准主题或未声明能力的后端拒绝使用。
+也不提供水平滚动、惯性触摸或自绘覆盖式滚动条。未声明能力的后端拒绝使用；Web DOM 的浏览器原生纵向滚动实现见下。
+
+Web DOM 的 `saVertical` 使用浏览器原生纵向滚动容器，正文子树不虚拟化、整棵保留挂载，支持滚轮与触摸滚动、普通 DOM flex 及共享有界布局投影，并保留正文内的输入编辑；结构、嵌套、非法内容及虚拟列表组合按同一规则明确拒绝。它不声明水平滚动，准确示例见 [Nim API 的 Web 虚拟列表与 ScrollArea](../nim-api.md#web-虚拟列表与-scrollarea)，验证范围见 [验证范围](../verification.md)。
 
 `examples/ui_controls/scroll_area.nim` 是真实入口：页面表单、浅深切换、Dialog 内显式 240 DIP
 正文、常驻标题／页脚、内存保存拒绝与恢复。Dialog 仍保留原有尺寸和超高拒绝策略；不会自动给所有

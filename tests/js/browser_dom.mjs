@@ -15,7 +15,8 @@ const editMode = process.argv[2] === '--edit';
 const booleanMode = process.argv[2] === '--booleans';
 const progressSepMode = process.argv[2] === '--progress-separator';
 const layoutMode = ['--layout-reference', '--layout-controls', '--layout-transaction'].includes(process.argv[2]);
-const [page, test, output] = process.argv.slice(recordsMode || projectMode || editMode || booleanMode || progressSepMode || layoutMode ? 3 : 2);
+const scrollMode = process.argv[2] === '--scroll';
+const [page, test, output] = process.argv.slice(recordsMode || projectMode || editMode || booleanMode || progressSepMode || layoutMode || scrollMode ? 3 : 2);
 assert(page && test && output);
 const png = recordsMode ? undefined : output;
 const profile = recordsMode ? output : mkdtempSync(join(tmpdir(), 'leaf-dom-test-'));
@@ -107,6 +108,11 @@ async function scenario() {
       assert.deepEqual(await labels(), ['Notebook','Saved: ' + save]);
     }
     console.log('PASS',chrome.pid, page, JSON.stringify({expected,save}));
+    return;
+  }
+  if (scrollMode) {
+    const {checkScroll} = await import('./web_scroll.mjs');
+    await checkScroll(test, {page, png, cdp, load, evaluate, click, key});
     return;
   }
   if (layoutMode) {

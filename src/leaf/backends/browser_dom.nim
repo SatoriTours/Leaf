@@ -2,7 +2,7 @@
 ## transaction publication and event eligibility; this module owns elements.
 when not defined(js): {.error: "browser_dom requires nim js".}
 import std/[dom, options, tables, algorithm, strutils, math]
-import ../[core, backend, backend_session, styles, native_edit, native_layout]
+import ../[core, backend, backend_session, styles, native_edit, native_layout, height_index, scroll_area_protocol]
 
 type
   Live = ref object
@@ -15,6 +15,17 @@ type
     binding: uint64
     listeners: seq[tuple[name:cstring, cb:proc(e:dom.Event)]]
     multiline, composing, ending: bool
+    scrollViewport, scrollContent, scrollRole: bool
+    list: Option[HostListProps]
+    listContent: Element
+    row: Option[NativeRowBinding]
+    listIndex: HeightIndex
+    listIndexValid: bool
+    listIndexGeneration: uint64
+    listIndexWidth: float64
+    listIndexMode: HostHeightMode
+    listRequested: tuple[valid: bool, generation: uint64, first, finish: int]
+    unwatchList: proc()
     draftCurrent: bool # Trusted edit since composition start / latest accepted value change.
     afterChange: proc(sequence:uint64) # Single-line Submit waiting for this binding's Change settlement.
     beforeComposition: string
@@ -24,6 +35,9 @@ type
     entities: Table[NodeHandle, MountedEntity]
     viewport: DipSize
     boxes: seq[LayoutBox]
+    listHeights: Table[NodeHandle, HeightIndex]
+    listTotals: Table[NodeHandle, float64]
+    listWidths: Table[NodeHandle, float64]
   DomMount* = ref object
     host, surface: Element
     owner: BackendSession
@@ -37,24 +51,34 @@ type
     bounded, closed, layoutQueued, fontsDirty: bool
     layoutEpoch: uint64
     unwatch: proc()
+    rowWakeQueued: bool
+    scrollRoleCount, listCount: int
+    listDirty: bool
+    scrollbarWidth: float64
+    scrollbarKnown: bool
 
 var nextSession: uint64
 proc session*(m: DomMount): BackendSession = m.owner
 proc runtime*(m: DomMount): Runtime = m.owner.runtime
 
 const booleanKinds = {NodeKind.checkbox,NodeKind.toggle}
-const caps = BackendCapabilities(kinds: {column,row,text,button,input,progress,separator}+booleanKinds, controls: {cfInputMultiline},
+const caps = BackendCapabilities(kinds: {column,row,text,button,input,progress,separator,virtualList}+booleanKinds, controls: {cfInputMultiline},
   layouts: {lfGap,lfPadding,lfWidth,lfHeight,lfAlign,lfJustify,lfMinMax},
   alignments: {alignStart..alignStretch}, justifications: {justifyStart..justifyEvenly},
-  variants: {variantDefault}, plainBooleansOnly: true, untitledContainersOnly: true, decorations: {dfFontSize,dfWeight,dfColor})
+  variants: {variantDefault}, plainBooleansOnly: true, untitledContainersOnly: true,
+  standardUi: {UiRole.scrollArea,UiRole.scrollAreaContent}, scrollAreas: {saVertical},
+  decorations: {dfFontSize,dfWeight,dfColor})
 
 proc validate(op: UpdateOp) =
   # Core/typed adapter already validated required capabilities and removed
   # compatible-only decorations. Reject remaining behaviours we cannot host.
   let p = op.props
   let c = p.control
-  if op.nodeKind notin caps.kinds or p.standardUi.isSome or op.list.isSome or
-      op.row.isSome or op.navigation.isSome or op.overlay.isSome or
+  if op.nodeKind notin caps.kinds or
+      (p.standardUi.isSome and
+        p.standardUi.get.role notin {UiRole.scrollArea,UiRole.scrollAreaContent}) or
+      (p.standardUi.isSome and op.nodeKind != column) or
+      op.navigation.isSome or op.overlay.isSome or
       op.canvas.isSome or op.select.isSome or op.popover.isSome or
       (c.hasChange and op.nodeKind notin booleanKinds+{input}) or
       (c.hasSubmit and op.nodeKind != input) or c.hasBack or
@@ -73,6 +97,12 @@ proc validate(op: UpdateOp) =
   if op.nodeKind notin {column,row} and
       (p.layout.align.isSome or p.layout.justify.isSome or p.layout.gap.isSome):
     fail("DOM flex layout requires a container: " & op.nodeId)
+  if op.nodeKind == virtualList:
+    if op.list.isNone: fail("virtual list requires metadata: " & op.nodeId)
+    let reason = invalidReason(op.list.get, MaxListItems)
+    if reason.len != 0: fail("invalid DOM list metadata: " & reason & ": " & op.nodeId)
+  elif op.list.isSome:
+    fail("list metadata requires a virtual list: " & op.nodeId)
 
 proc css(el: Element, key, value: cstring) {.importjs: "#.style.setProperty(#,#)".}
 proc hasAttr(el: Element, name: cstring): bool {.importjs: "#.hasAttribute(#)".}
@@ -82,6 +112,36 @@ proc detach(el: Element) {.importjs: "#.remove()".}
 proc microtask(cb: proc()) {.importjs: "queueMicrotask(#)".}
 proc trusted(e: dom.Event): bool {.importjs: "#.isTrusted".}
 proc px(v: float): string = $v & "px"
+proc clientHeight(el: Element): float {.importjs: "#.clientHeight".}
+proc clientWidth(el: Element): float {.importjs: "#.clientWidth".}
+proc scrollTop(el: Element): float {.importjs: "#.scrollTop".}
+proc `scrollTop=`(el: Element, v: float) {.importjs: "#.scrollTop = #".}
+proc rectHeight(el: Element): float {.importjs: "#.getBoundingClientRect().height".}
+proc isConnected(el: Element): bool {.importjs: "#.isConnected".}
+proc observeResize(el: Element, cb: proc()): proc() =
+  {.emit: """
+    const View=`el`.ownerDocument.defaultView;
+    if (!View.ResizeObserver) { `result`=()=>{}; }
+    else {
+      const ro=new View.ResizeObserver(()=>`cb`());
+      ro.observe(`el`);
+      `result`=()=>ro.disconnect();
+    }
+  """.}
+proc scrollbarWidth(doc: Document): float =
+  {.emit: """
+    const parent=`doc`.body || `doc`.documentElement;
+    if (!parent) { `result`=0.0; }
+    else {
+      const probe=`doc`.createElement('div');
+      probe.style.cssText='position:fixed;left:0;top:0;width:100px;height:100px;overflow-y:scroll;scrollbar-gutter:stable;visibility:hidden;pointer-events:none';
+      parent.appendChild(probe);
+      `result`=probe.offsetWidth-probe.clientWidth;
+      probe.remove();
+    }
+  """.}
+proc scheduleRowTurn(m: DomMount)
+proc syncListRequests(m: DomMount)
 
 # Both element types implement the text value/selection IDL, unlike Element.
 proc field(el: Element): InputElement = cast[InputElement](el)
@@ -141,6 +201,21 @@ template domBoundary(body: untyped) =
     fail("browser DOM operation failed: " & getCurrentExceptionMsg())
 
 proc arm(m: DomMount, h: NodeHandle, live: Live) =
+  if live.kind == virtualList:
+    live.disarm()
+    inc m.nextBinding
+    live.binding = m.nextBinding
+    let generation = m.mount
+    let binding = live.binding
+    proc current(): bool =
+      not m.closed and not m.owner.faulted and live.binding == binding and
+        m.mount == generation and m.nodes.getOrDefault(h) == live
+    proc onScroll(e: dom.Event) =
+      if not current(): return
+      m.scheduleRowTurn()
+    live.listeners.add(("scroll".cstring, onScroll))
+    live.el.addEventListener("scroll".cstring, onScroll)
+    return
   if live.kind notin booleanKinds+{button,input}: return
   live.disarm()
   inc m.nextBinding
@@ -318,19 +393,62 @@ proc flexDimensions(live: Live, horizontal: bool) =
 proc dimensions(m: DomMount, live: Live) =
   let el = live.el
   let group = live.kind in {column,row}
-  live.slot.css("display", if m.bounded: "flex".cstring else: "contents")
+  let isList = live.kind == virtualList
+  let listParent = live.parent != NoHandle and m.nodes.hasKey(live.parent) and
+    m.nodes[live.parent].kind == virtualList
+  if m.bounded:
+    if live.scrollContent:
+      live.slot.css("position", "relative")
+      live.slot.css("left", "0px")
+      live.slot.css("top", "0px")
+      live.slot.css("flex", "0 0 auto")
+      live.slot.css("min-height", "0")
+    else:
+      live.slot.css("display", "flex")
+  elif listParent:
+    live.slot.css("position", "absolute")
+    live.slot.css("display", "flex")
+    live.slot.css("flex-direction", "column")
+    live.slot.css("overflow", "hidden")
+    live.slot.css("left", "0px")
+    live.slot.css("width", "100%")
+  else:
+    live.slot.css("display", "contents")
   if not m.bounded:
     if group:
       el.css("position", "")
-      el.css("overflow", "hidden")
+      if live.scrollViewport:
+        el.css("overflow-x", "hidden")
+        el.css("overflow-y", "auto")
+      else:
+        el.css("overflow", "hidden")
       el.padding(live.layout)
-    live.flexDimensions(live.parent != NoHandle and m.nodes[live.parent].kind == row)
+    elif isList:
+      el.css("position", "relative")
+      el.css("display", "block")
+      el.css("overflow-x", "hidden")
+      el.css("overflow-y", "auto")
+    if listParent:
+      let variable = m.nodes[live.parent].list.isSome and
+        m.nodes[live.parent].list.get.heightMode == HostHeightMode.variable
+      live.flexDimensions(false)
+      el.css("width", "100%")
+      el.css("min-width", "0")
+      if not variable:
+        el.css("height", "100%")
+        el.css("flex", "0 0 auto")
+    else:
+      live.flexDimensions(live.parent != NoHandle and m.nodes[live.parent].kind == row)
   elif group:
     # Children are placed relative to the padded content origin and clipped
     # there, not permitted to paint or hit-test into the padding.
     el.padding(live.layout, zero = true)
     el.css("position", "absolute")
-    el.css("overflow", "clip")
+    if live.scrollViewport:
+      el.css("overflow-x", "hidden")
+      el.css("overflow-y", "auto")
+    else:
+      el.css("overflow", "clip")
     el.css("left", cstring(px(live.layout.effectivePaddingX)))
     el.css("top", cstring(px(live.layout.effectivePaddingY)))
   else:
@@ -346,6 +464,11 @@ proc properties(live: Live, op: UpdateOp, revision:uint64) =
   let el = live.el
   let p = op.props
   live.layout = p.layout
+  live.row = op.row
+  let role = if p.standardUi.isSome: some(p.standardUi.get.role) else: none(UiRole)
+  live.scrollViewport = role == some(UiRole.scrollArea)
+  live.scrollContent = role == some(UiRole.scrollAreaContent)
+  live.scrollRole = live.scrollViewport or live.scrollContent
   el.css("box-sizing","border-box")
   el.css("overflow","hidden")
   el.css("min-width","0")
@@ -395,6 +518,22 @@ proc properties(live: Live, op: UpdateOp, revision:uint64) =
     if op.kind == opCreate or not el.hasAttr("max"): el.setAttribute("max", "100")
     if op.kind == opCreate or not el.hasAttr("value") or el.progValue != value:
       el.progValue = value
+  elif op.nodeKind == virtualList:
+    if op.list.isNone: fail("virtual list requires metadata: " & op.nodeId)
+    let meta = op.list.get
+    let old = live.list
+    live.list = some(meta)
+    el.css("display", "block")
+    el.css("position", "relative")
+    el.css("overflow-x", "hidden")
+    el.css("overflow-y", "auto")
+    el.css("overscroll-behavior", "contain")
+    el.css("scrollbar-gutter", "stable")
+    if old.isNone or old.get.sourceGeneration != meta.sourceGeneration or
+        old.get.itemCount != meta.itemCount or old.get.heightMode != meta.heightMode or
+        old.get.rowHeight != meta.rowHeight or old.get.estimate != meta.estimate:
+      live.listIndexValid = false
+      live.listRequested = (false, 0'u64, 0, 0)
   elif op.nodeKind == separator:
     let line = if p.decoration.color.isSome: "currentColor" else: "rgba(128,128,128,0.45)"
     let autoHeight = p.layout.height.get(Dimension()).kind == dkAuto
@@ -411,6 +550,23 @@ proc properties(live: Live, op: UpdateOp, revision:uint64) =
     if op.nodeKind == button: el.disabled = not p.control.enabled.get(true)
   # Removing authored padding restores the UA's ordinary button padding.
   el.padding(p.layout)
+  if p.standardUi.isSome:
+    case p.standardUi.get.role
+    of UiRole.scrollArea:
+      # Keep the content subtree mounted; the browser owns wheel, touch and
+      # keyboard scrolling while the fixed height comes from Leaf layout.
+      el.css("overflow-y", "auto")
+      el.css("overflow-x", "hidden")
+      el.css("overscroll-behavior", "contain")
+      el.css("scrollbar-gutter", "stable")
+      el.css("flex-shrink", "0")
+    of UiRole.scrollAreaContent:
+      # A flex child must not shrink to the viewport, otherwise no scroll range
+      # is created even when its children are taller than the viewport.
+      el.css("flex", "0 0 auto")
+      el.css("min-height", "max-content")
+      el.css("align-self", "stretch")
+    else: discard
   let d = p.decoration
   el.css("font-size",cstring(if d.fontSize.isSome: px(d.fontSize.get) else: ""))
   el.css("font-weight",if d.weight.isNone: "".cstring else:
@@ -423,7 +579,7 @@ proc properties(live: Live, op: UpdateOp, revision:uint64) =
 
 proc makeLive(doc: Document, op: UpdateOp, revision: uint64): Live =
   let tag = case op.nodeKind
-    of column,row: "div"
+    of column,row,virtualList: "div"
     of text: "span"
     of button: "button"
     of NodeKind.checkbox,NodeKind.toggle: "label"
@@ -432,8 +588,25 @@ proc makeLive(doc: Document, op: UpdateOp, revision: uint64): Live =
     of separator: "hr"
     else: raise newException(UiError,"unsupported DOM node")
   let live = Live(el: doc.createElement(cstring(tag)), kind: op.nodeKind,
-    parent: op.parent, multiline: op.props.control.multiline.get(false))
+    parent: op.parent, multiline: op.props.control.multiline.get(false),
+    scrollViewport: op.props.standardUi.isSome and
+      op.props.standardUi.get.role == UiRole.scrollArea,
+    scrollContent: op.props.standardUi.isSome and
+      op.props.standardUi.get.role == UiRole.scrollAreaContent,
+    scrollRole: op.props.standardUi.isSome and
+      op.props.standardUi.get.role in {UiRole.scrollArea, UiRole.scrollAreaContent})
   if live.kind == button: live.el.setAttribute("type","button")
+  if live.kind == virtualList:
+    live.el.setAttribute("data-leaf-list", "")
+    live.listContent = doc.createElement("div")
+    live.listContent.setAttribute("data-leaf-list-content", "")
+    live.listContent.css("position", "relative")
+    live.listContent.css("width", "100%")
+    live.listContent.css("min-width", "0")
+    live.el.appendChild(live.listContent)
+  if op.props.standardUi.isSome and
+      op.props.standardUi.get.role == UiRole.scrollArea:
+    live.el.setAttribute("data-leaf-scroll-area", "")
   if live.kind in booleanKinds:
     live.check=doc.createElement("input").field
     live.check.setAttribute("type","checkbox")
@@ -444,6 +617,17 @@ proc makeLive(doc: Document, op: UpdateOp, revision: uint64): Live =
   live.properties(op,revision)
   result = live
 
+proc underList(m: DomMount, h: NodeHandle): bool =
+  var cur = h
+  var depth = 0
+  while cur != NoHandle and depth <= MaxDepth:
+    let live = m.nodes.getOrDefault(cur)
+    if live == nil: break
+    if live.kind == virtualList: return true
+    cur = live.parent
+    inc depth
+  false
+
 proc create(m: DomMount, op: UpdateOp, revision: uint64, listen = true) =
   let doc = m.host.ownerDocument
   let live = makeLive(doc,op,revision)
@@ -453,10 +637,24 @@ proc create(m: DomMount, op: UpdateOp, revision: uint64, listen = true) =
   live.slot.css("overflow", "clip")
   live.slot.appendChild(live.el)
   m.nodes[op.handle] = live
+  if live.scrollRole: inc m.scrollRoleCount
+  if live.kind == virtualList: inc m.listCount
+  if live.kind == virtualList or live.row.isSome or
+      (m.listCount > 0 and m.underList(op.handle)):
+    m.listDirty = true
+  if op.nodeKind == virtualList:
+    let handle = op.handle
+    live.unwatchList = observeResize(live.el, proc() =
+      if m.closed or m.owner == nil or m.owner.faulted: return
+      if m.nodes.getOrDefault(handle) != live: return
+      m.scheduleRowTurn())
   if listen: m.arm(op.handle,live)
 
 proc parent(m: DomMount, h: NodeHandle): Element =
-  if h == NoHandle: m.surface else: m.nodes[h].el
+  if h == NoHandle: return m.surface
+  let live = m.nodes[h]
+  if live.kind == virtualList and live.listContent != nil: return live.listContent
+  live.el
 
 proc sizeIn(m: DomMount, op: UpdateOp) =
   let live = m.nodes[op.handle]
@@ -465,15 +663,29 @@ proc sizeIn(m: DomMount, op: UpdateOp) =
 
 proc remove(m: DomMount, h: NodeHandle) =
   let live = m.nodes[h]
+  if live.scrollRole: dec m.scrollRoleCount
+  if live.kind == virtualList: dec m.listCount
+  if live.kind == virtualList or live.row.isSome or
+      (m.listCount > 0 and m.underList(h)):
+    m.listDirty = true
   live.disarm()
+  if live.unwatchList != nil:
+    live.unwatchList()
+    live.unwatchList = nil
   live.slot.detach()
   m.nodes.del(h)
 
 proc clear(m: DomMount) =
   for live in m.nodes.values:
     live.disarm()
+    if live.unwatchList != nil:
+      live.unwatchList()
+      live.unwatchList = nil
     live.slot.detach()
   m.nodes.clear()
+  m.scrollRoleCount = 0
+  m.listCount = 0
+  m.listDirty = false
 
 proc refocusCheck(m:DomMount,h:NodeHandle) =
   # Moving a retained label with insertBefore can drop focus to the body.
@@ -548,6 +760,8 @@ proc measureLayout(m: DomMount, frame: LayoutFrame, area: DipSize): seq[LayoutBo
   var probes: Table[NodeHandle, Element]
   var scale: DipSize
   proc measure(e: MountedEntity, a: DipSize): DipSize =
+    if e.kind == virtualList:
+      return DipSize(width: a.width, height: 0.0)
     var leaf = probes.getOrDefault(e.handle)
     if leaf == nil:
       if rack == nil:
@@ -577,30 +791,184 @@ proc measureLayout(m: DomMount, frame: LayoutFrame, area: DipSize): seq[LayoutBo
     DipSize(width: (r.right-r.left)/scale.width, height: (r.bottom-r.top)/scale.height)
   try:
     result = layoutTree(frame.entities,area,measure)
+    frame.listHeights.clear()
+    frame.listTotals.clear()
+    frame.listWidths.clear()
+    var boxesByHandle: Table[NodeHandle, LayoutBox]
+    for box in result: boxesByHandle[box.handle] = box
+    var lists: seq[tuple[handle: NodeHandle, entity: MountedEntity]]
+    for e in frame.entities.values:
+      if e.kind == virtualList and e.list.isSome: lists.add((e.handle, e))
+    if lists.len > 0:
+      if not m.scrollbarKnown:
+        m.scrollbarWidth = scrollbarWidth(doc)
+        m.scrollbarKnown = true
+      var rowScope = initLayoutScope(frame.entities, measure)
+      for entry in lists:
+        if entry.handle notin boxesByHandle: continue
+        let e = entry.entity
+        let meta = e.list.get
+        let box = boxesByHandle[entry.handle]
+        let padX = e.props.layout.effectivePaddingX()
+        let contentWidth = max(0.0, box.rect.width - 2.0 * padX - m.scrollbarWidth)
+        frame.listWidths[entry.handle] = contentWidth
+        var index: HeightIndex
+        var total = 0.0
+        if meta.heightMode == HostHeightMode.uniform:
+          total = meta.rowHeight * float(meta.itemCount)
+        else:
+          let oldLive = m.nodes.getOrDefault(entry.handle)
+          let oldValid = oldLive != nil and oldLive.listIndexValid and
+            oldLive.listIndexGeneration == meta.sourceGeneration and
+            oldLive.listIndexMode == HostHeightMode.variable and
+            oldLive.listIndex.len == meta.itemCount and
+            abs(oldLive.listIndexWidth - contentWidth) < 0.01
+          if oldValid: index = cloneHeightIndex(oldLive.listIndex)
+          else: index = initHeightIndex(meta.itemCount, meta.estimate)
+          for child in frame.entities.values:
+            if child.row.isSome and child.row.get.listHandle == entry.handle:
+              let binding = child.row.get
+              if binding.sourceGeneration == meta.sourceGeneration and
+                  binding.itemIndex >= 0 and binding.itemIndex < meta.itemCount:
+                let measured = rowScope.measureSubtree(child.handle,
+                  DipSize(width: contentWidth, height: MaxListDimension))
+                if classify(measured.height) notin {fcNan, fcInf, fcNegInf}:
+                  let h = clamp(ceil(measured.height), 1.0, MaxListDimension)
+                  if abs(index.height(binding.itemIndex) - h) > 0.001:
+                    index.measure(binding.itemIndex, h)
+          total = index.total
+        frame.listHeights[entry.handle] = index
+        frame.listTotals[entry.handle] = total
+        for child in frame.entities.values:
+          if child.row.isSome and child.row.get.listHandle == entry.handle:
+            let binding = child.row.get
+            if binding.sourceGeneration != meta.sourceGeneration or
+                binding.itemIndex < 0 or binding.itemIndex >= meta.itemCount: continue
+            var rowTop, rowH: float
+            if meta.heightMode == HostHeightMode.uniform:
+              rowTop = meta.rowHeight * float(binding.itemIndex)
+              rowH = meta.rowHeight
+            else:
+              rowTop = index.prefix(binding.itemIndex)
+              rowH = index.height(binding.itemIndex)
+            let rowRect = DipRect(x: 0.0, y: rowTop, width: contentWidth, height: rowH)
+            for rbox in rowScope.layoutSubtree(child.handle, rowRect, rowRect):
+              result.add(rbox)
   finally:
     if rack != nil: rack.detach()
 
-proc prepareLayout(m: DomMount, batch: UpdateBatch): LayoutFrame =
+proc candidateEntities(m: DomMount, batch: UpdateBatch): Table[NodeHandle, MountedEntity] =
+  result = m.owner.acceptedEntities()
+  for op in batch.ops:
+    case op.kind
+    of opCreate, opUpdate:
+      result[op.handle] = MountedEntity(handle: op.handle, nodeId: op.nodeId,
+        parent: op.parent, index: op.index, kind: op.nodeKind, props: op.props,
+        list: op.list, row: op.row)
+    of opMove:
+      if result.hasKey(op.handle):
+        var e = result[op.handle]
+        e.parent = op.parent
+        e.index = op.index
+        result[op.handle] = e
+    of opRemove: result.del(op.handle)
+  for order in batch.finalOrders:
+    for i, h in order.children:
+      if result.hasKey(h):
+        var e = result[h]
+        e.parent = order.parent
+        e.index = i
+        result[h] = e
+
+proc entityRole(e: MountedEntity): Option[UiRole] =
+  if e.props.standardUi.isSome: some(e.props.standardUi.get.role) else: none(UiRole)
+
+proc validateStructure(entities: Table[NodeHandle, MountedEntity]) =
+  var children: Table[NodeHandle, seq[NodeHandle]]
+  for e in entities.values: children.mgetOrPut(e.parent, @[]).add(e.handle)
+  for e in entities.values:
+    if e.kind == virtualList:
+      if e.list.isNone: fail("virtual list requires metadata: " & e.nodeId)
+      var p = e.parent
+      var depth = 0
+      while p != NoHandle and depth <= MaxDepth:
+        let parent = entities.getOrDefault(p)
+        if parent.handle == NoHandle: break
+        if parent.kind == virtualList or parent.row.isSome:
+          fail("nested virtual list inside a virtual row is not supported: " & e.nodeId)
+        p = parent.parent
+        inc depth
+    let role = entityRole(e)
+    if role.isSome:
+      case role.get
+      of UiRole.scrollArea:
+        if e.kind != NodeKind.column: fail("scroll area must be a column: " & e.nodeId)
+        if e.props.layout.height.isNone or e.props.layout.height.get.kind != dkFixed:
+          fail("scroll area requires an explicit finite height: " & e.nodeId)
+        let reason = scrollAreaHeightReason(e.props.layout.height.get.value)
+        if reason.len != 0: fail(reason & ": " & e.nodeId)
+        var p = e.parent
+        var depth = 0
+        var insideList = false
+        var insideScroll = false
+        while p != NoHandle and depth <= MaxDepth:
+          let parent = entities.getOrDefault(p)
+          if parent.handle == NoHandle: break
+          if parent.kind == virtualList or parent.row.isSome: insideList = true
+          if entityRole(parent).isSome and entityRole(parent).get in {UiRole.scrollArea, UiRole.scrollAreaContent}:
+            insideScroll = true
+          p = parent.parent
+          inc depth
+        if insideList: fail("scroll area inside virtual list rows is not supported: " & e.nodeId)
+        if insideScroll: fail("nested scroll areas are not supported: " & e.nodeId)
+        let kids = children.getOrDefault(e.handle)
+        if kids.len != 1: fail("scroll area requires one scroll content child: " & e.nodeId)
+        let kid = entities.getOrDefault(kids[0])
+        if kid.handle == NoHandle or kid.kind != NodeKind.column or
+            entityRole(kid) != some(UiRole.scrollAreaContent):
+          fail("scroll area requires one scroll content child: " & e.nodeId)
+        if children.getOrDefault(kid.handle).len == 0:
+          fail("scroll content must not be empty: " & e.nodeId)
+      of UiRole.scrollAreaContent:
+        let parent = if e.parent == NoHandle: MountedEntity() else: entities.getOrDefault(e.parent)
+        if e.parent == NoHandle or parent.handle == NoHandle or
+            entityRole(parent) != some(UiRole.scrollArea):
+          fail("scroll content must be the single child of a scroll area: " & e.nodeId)
+        if children.getOrDefault(e.parent).len != 1:
+          fail("scroll area requires one scroll content child: " & e.nodeId)
+        if children.getOrDefault(e.handle).len == 0:
+          fail("scroll content must not be empty: " & e.nodeId)
+        var p = parent.parent
+        var depth = 0
+        while p != NoHandle and depth <= MaxDepth:
+          let anc = entities.getOrDefault(p)
+          if anc.handle == NoHandle: break
+          if entityRole(anc).isSome and entityRole(anc).get in {UiRole.scrollArea, UiRole.scrollAreaContent}:
+            fail("nested scroll areas are not supported: " & e.nodeId)
+          p = anc.parent
+          inc depth
+      else: discard
+  for e in entities.values:
+    if entityRole(e) == some(UiRole.scrollArea):
+      var stack = children.getOrDefault(e.handle)
+      var steps = 0
+      while stack.len > 0:
+        let h = stack.pop()
+        let kid = entities.getOrDefault(h)
+        if kid.handle != NoHandle and kid.kind == virtualList:
+          fail("virtual list inside scroll content is not supported: " & kid.nodeId)
+        for c in children.getOrDefault(h): stack.add(c)
+        inc steps
+        if steps > MaxNodes: break
+
+proc prepareLayout(m: DomMount, batch: UpdateBatch,
+                    entities: Table[NodeHandle, MountedEntity]): LayoutFrame =
   var count = if m.accepted == nil: 0 else: m.accepted.count
   for op in batch.ops:
     if op.kind in {opUpdate,opRemove} and m.nodes[op.handle].layout.hasBounds: dec count
     if op.kind in {opCreate,opUpdate} and op.props.layout.hasBounds: inc count
   if count == 0: return nil
-
-  result = LayoutFrame(count: count, entities: m.owner.acceptedEntities(), viewport: m.viewport())
-  for op in batch.ops:
-    case op.kind
-    of opCreate,opUpdate:
-      result.entities[op.handle] = MountedEntity(handle: op.handle, nodeId: op.nodeId,
-        parent: op.parent, index: op.index, kind: op.nodeKind, props: op.props)
-    of opMove:
-      result.entities[op.handle].parent = op.parent
-      result.entities[op.handle].index = op.index
-    of opRemove: result.entities.del(op.handle)
-  for order in batch.finalOrders:
-    for i, h in order.children:
-      result.entities[h].parent = order.parent
-      result.entities[h].index = i
+  result = LayoutFrame(count: count, entities: entities, viewport: m.viewport())
   result.boxes = m.measureLayout(result,result.viewport)
 
 proc project(m: DomMount, boxes: seq[LayoutBox]) =
@@ -608,19 +976,199 @@ proc project(m: DomMount, boxes: seq[LayoutBox]) =
   # content gives the same intersection used by the shared layout's clip.
   var origins: Table[NodeHandle, tuple[x,y:float]]
   for box in boxes:
-    let live = m.nodes[box.handle]
+    let live = m.nodes.getOrDefault(box.handle)
+    if live == nil: continue
     let r = box.rect
     let parent = origins.getOrDefault(live.parent)
     live.slot.css("left", cstring(px(r.x-parent.x)))
     live.slot.css("top", cstring(px(r.y-parent.y)))
     live.slot.css("width", cstring(px(r.width)))
     live.slot.css("height", cstring(px(r.height)))
-    if live.kind in {column,row}:
+    if live.kind == virtualList:
+      origins[box.handle] = (0.0, 0.0)
+    elif live.kind in {column,row}:
       let x = live.layout.effectivePaddingX
       let y = live.layout.effectivePaddingY
       origins[box.handle] = (r.x+x,r.y+y)
       live.el.css("width", cstring(px(max(0,r.width-2*x))))
       live.el.css("height", cstring(px(max(0,r.height-2*y))))
+
+proc ensureListIndex(live: Live, width: float64) =
+  if live.list.isNone: return
+  let meta = live.list.get
+  if meta.heightMode == HostHeightMode.uniform:
+    if not live.listIndexValid or live.listIndexGeneration != meta.sourceGeneration or
+        live.listIndexMode != meta.heightMode:
+      live.listIndex = HeightIndex()
+      live.listIndexValid = true
+      live.listIndexGeneration = meta.sourceGeneration
+      live.listIndexMode = meta.heightMode
+      live.listIndexWidth = width
+    return
+  if live.listIndexValid and live.listIndexGeneration == meta.sourceGeneration and
+      live.listIndexMode == meta.heightMode and live.listIndex.len == meta.itemCount and
+      abs(live.listIndexWidth - width) < 0.01:
+    return
+  live.listIndex = initHeightIndex(meta.itemCount, meta.estimate)
+  live.listIndexValid = true
+  live.listIndexGeneration = meta.sourceGeneration
+  live.listIndexMode = meta.heightMode
+  live.listIndexWidth = width
+
+proc listTotalHeight(live: Live): float =
+  if live.list.isNone: return 0.0
+  let meta = live.list.get
+  if meta.heightMode == HostHeightMode.uniform:
+    return meta.rowHeight * float(meta.itemCount)
+  if live.listIndexValid and live.listIndex.len == meta.itemCount:
+    return live.listIndex.total
+  meta.estimate * float(meta.itemCount)
+
+proc placeListRow(live: Live, top, height: float) =
+  live.slot.css("left", "0px")
+  live.slot.css("top", cstring(px(top)))
+  live.slot.css("width", "100%")
+  live.slot.css("height", cstring(px(max(1.0, height))))
+
+proc setListContentHeight(live: Live, total: float) =
+  if live.listContent == nil: return
+  live.listContent.css("height", cstring(px(max(0.0, total))))
+  let viewport = max(0.0, clientHeight(live.el))
+  let limit = max(0.0, total - viewport)
+  if scrollTop(live.el) > limit: live.el.scrollTop = limit
+  if scrollTop(live.el) < 0.0: live.el.scrollTop = 0.0
+
+proc positionUnboundedLists(m: DomMount) =
+  if m.bounded: return
+  var wake = false
+  var handles: seq[NodeHandle]
+  for h in m.nodes.keys: handles.add(h)
+  for h in handles:
+    let live = m.nodes.getOrDefault(h)
+    if live == nil or live.kind != virtualList or live.list.isNone: continue
+    let meta = live.list.get
+    let width = max(0.0, clientWidth(live.el))
+    ensureListIndex(live, width)
+    var changed = false
+    if meta.heightMode == HostHeightMode.variable and live.listIndexValid:
+      var rowHandles: seq[NodeHandle]
+      for rh in m.nodes.keys: rowHandles.add(rh)
+      for rh in rowHandles:
+        let rowLive = m.nodes.getOrDefault(rh)
+        if rowLive == nil or rowLive.parent != h or rowLive.row.isNone: continue
+        let binding = rowLive.row.get
+        if binding.sourceGeneration != meta.sourceGeneration or
+            binding.itemIndex < 0 or binding.itemIndex >= meta.itemCount: continue
+        if not isConnected(rowLive.el): continue
+        let measured = clamp(ceil(rectHeight(rowLive.el)), 1.0, MaxListDimension)
+        if abs(live.listIndex.height(binding.itemIndex) - measured) > 0.001:
+          live.listIndex.measure(binding.itemIndex, measured)
+          changed = true
+    var rowHandles: seq[NodeHandle]
+    for rh in m.nodes.keys: rowHandles.add(rh)
+    for rh in rowHandles:
+      let rowLive = m.nodes.getOrDefault(rh)
+      if rowLive == nil or rowLive.parent != h or rowLive.row.isNone: continue
+      let binding = rowLive.row.get
+      if binding.sourceGeneration != meta.sourceGeneration or
+          binding.itemIndex < 0 or binding.itemIndex >= meta.itemCount: continue
+      var top, rowH: float
+      if meta.heightMode == HostHeightMode.uniform:
+        top = meta.rowHeight * float(binding.itemIndex)
+        rowH = meta.rowHeight
+      elif live.listIndexValid and live.listIndex.len == meta.itemCount:
+        top = live.listIndex.prefix(binding.itemIndex)
+        rowH = live.listIndex.height(binding.itemIndex)
+      else:
+        top = meta.estimate * float(binding.itemIndex)
+        rowH = meta.estimate
+      placeListRow(rowLive, top, rowH)
+    let total = if meta.heightMode == HostHeightMode.variable and
+        live.listIndexValid and live.listIndex.len == meta.itemCount:
+      live.listIndex.total
+    else:
+      listTotalHeight(live)
+    setListContentHeight(live, total)
+    if changed: wake = true
+  if wake: m.scheduleRowTurn()
+
+proc applyListGeometry(m: DomMount, frame: LayoutFrame) =
+  if frame == nil: return
+  for handle, index in frame.listHeights:
+    let live = m.nodes.getOrDefault(handle)
+    if live == nil or live.kind != virtualList or live.list.isNone: continue
+    let meta = live.list.get
+    if meta.heightMode == HostHeightMode.variable:
+      live.listIndex = cloneHeightIndex(index)
+    else:
+      live.listIndex = HeightIndex()
+    live.listIndexValid = true
+    live.listIndexGeneration = meta.sourceGeneration
+    live.listIndexMode = meta.heightMode
+    live.listIndexWidth = frame.listWidths.getOrDefault(handle)
+    setListContentHeight(live, frame.listTotals.getOrDefault(handle))
+  if frame.listHeights.len > 0: m.scheduleRowTurn()
+
+proc syncListRequests(m: DomMount) =
+  if m == nil or m.closed or m.owner == nil: return
+  if m.owner.faulted or m.owner.closing or m.owner.disposed: return
+  var queued = false
+  var handles: seq[NodeHandle]
+  for h in m.nodes.keys: handles.add(h)
+  for h in handles:
+    let live = m.nodes.getOrDefault(h)
+    if live == nil or live.kind != virtualList or live.list.isNone: continue
+    let meta = live.list.get
+    let viewport = max(0.0, clientHeight(live.el))
+    let width = if m.bounded and live.listIndexValid:
+      live.listIndexWidth
+    else:
+      max(0.0, clientWidth(live.el))
+    ensureListIndex(live, width)
+    var first = 0
+    var finish = 0
+    if meta.itemCount > 0 and viewport > 0.0:
+      let offset = max(0.0, scrollTop(live.el))
+      if meta.heightMode == HostHeightMode.uniform:
+        first = int(floor(offset / meta.rowHeight))
+        finish = int(ceil((offset + viewport) / meta.rowHeight))
+        if first < 0: first = 0
+        if first > meta.itemCount: first = meta.itemCount
+        if finish < first: finish = first
+        if finish > meta.itemCount: finish = meta.itemCount
+      elif live.listIndexValid and live.listIndex.len == meta.itemCount:
+        let range = live.listIndex.visible(offset, viewport, 0)
+        first = range.first
+        finish = range.finish
+    if live.listRequested.valid and
+        live.listRequested.generation == meta.sourceGeneration and
+        live.listRequested.first == first and live.listRequested.finish == finish:
+      continue
+    let request = RowViewportRequest(sessionId: m.owner.sessionId,
+      mountGeneration: m.owner.mountGeneration, listHandle: h,
+      sourceGeneration: meta.sourceGeneration, first: first, finish: finish,
+      protected: @[])
+    if m.owner.queueRows(request):
+      live.listRequested = (true, meta.sourceGeneration, first, finish)
+      queued = true
+  if queued:
+    try:
+      discard m.owner.drainRowRequests()
+    except CatchableError as error:
+      if not m.closed and m.owner != nil and m.owner.ownsBackend(m.backend):
+        m.owner.faultBackendEffects(m.backend, "DOM list viewport failed: " & error.msg)
+      else: raise
+
+proc scheduleRowTurn(m: DomMount) =
+  if m == nil or m.closed or m.rowWakeQueued: return
+  if m.owner == nil or m.owner.faulted or m.owner.closing or m.owner.disposed: return
+  m.rowWakeQueued = true
+  microtask(proc() =
+    m.rowWakeQueued = false
+    if m.closed or m.owner == nil: return
+    if m.owner.faulted or m.owner.closing or m.owner.disposed: return
+    domBoundary:
+      m.syncListRequests())
 
 proc watchLayout(host, surface: Element, notify: proc(font: bool)): proc() =
   {.emit: """
@@ -687,6 +1235,7 @@ proc queueLayout(m: DomMount, font: bool, epoch: uint64) =
         m.project(boxes)
         frame.boxes = boxes
         frame.viewport = area
+        m.applyListGeometry(frame)
     except CatchableError as error:
       var reason = error.msg
       if projecting:
@@ -712,6 +1261,26 @@ proc setLayoutMode(m: DomMount, on: bool) =
     let epoch = m.layoutEpoch
     m.unwatch = watchLayout(m.host,m.surface,proc(font: bool) = m.queueLayout(font,epoch))
 
+proc layoutBoundCount(m: DomMount, batch: UpdateBatch): int =
+  result = if m.accepted == nil: 0 else: m.accepted.count
+  for op in batch.ops:
+    if op.kind in {opUpdate, opRemove} and m.nodes[op.handle].layout.hasBounds: dec result
+    if op.kind in {opCreate, opUpdate} and op.props.layout.hasBounds: inc result
+
+proc touchesScrollOrList(m: DomMount, batch: UpdateBatch): bool =
+  for op in batch.ops:
+    if op.kind in {opCreate, opUpdate}:
+      if op.nodeKind == virtualList: return true
+      if op.props.standardUi.isSome and
+          op.props.standardUi.get.role in {UiRole.scrollArea, UiRole.scrollAreaContent}:
+        return true
+    if op.kind != opUpdate:
+      if m.scrollRoleCount > 0 or m.listCount > 0: return true
+    else:
+      let live = m.nodes.getOrDefault(op.handle)
+      if live != nil and (live.kind == virtualList or live.scrollRole): return true
+  false
+
 proc driver(m: DomMount): Backend =
   result = Backend(capabilities:caps)
   result.prepare = proc(batch: UpdateBatch) =
@@ -721,7 +1290,17 @@ proc driver(m: DomMount): Backend =
       if op.kind==opUpdate and op.nodeKind==input and
           m.nodes[op.handle].multiline!=op.props.control.multiline.get(false):
         fail("changing input multiline mode requires a new key")
-    domBoundary: m.prepared = m.prepareLayout(batch)
+    let bounds = m.layoutBoundCount(batch)
+    let needValidate = m.touchesScrollOrList(batch)
+    var entities: Table[NodeHandle, MountedEntity]
+    if bounds > 0 or needValidate:
+      entities = m.candidateEntities(batch)
+    if needValidate: validateStructure(entities)
+    domBoundary:
+      if bounds > 0:
+        m.prepared = m.prepareLayout(batch, entities)
+      else:
+        m.prepared = nil
   result.discardPrepared = proc() = m.prepared = nil
   result.acceptedDelta = proc(delta: HostAcceptedDelta) {.raises:[].} =
     m.accepted = m.prepared
@@ -741,9 +1320,17 @@ proc driver(m: DomMount): Backend =
           m.sizeIn(op)
           if op.parent == NoHandle: m.surface.appendChild(m.nodes[op.handle].slot)
         of opUpdate:
-          m.nodes[op.handle].properties(op,batch.revision)
+          let live = m.nodes[op.handle]
+          let oldScroll = live.scrollRole
+          live.properties(op,batch.revision)
+          if oldScroll != live.scrollRole:
+            if live.scrollRole: inc m.scrollRoleCount else: dec m.scrollRoleCount
+          if live.kind == virtualList or op.row.isSome or
+              (m.listCount > 0 and m.underList(op.handle)):
+            m.listDirty = true
           m.sizeIn(op)
         of opMove:
+          if op.row.isSome: m.listDirty = true
           m.sizeIn(op)
           let slot = m.nodes[op.handle].slot
           if op.parent == NoHandle and slot.parentNode != m.surface: m.surface.appendChild(slot)
@@ -761,6 +1348,13 @@ proc driver(m: DomMount): Backend =
           before = el
       if m.prepared != nil: m.project(m.prepared.boxes)
       if m.surface.parentNode == nil: m.host.appendChild(m.surface)
+      if m.prepared != nil:
+        if m.prepared.listHeights.len > 0:
+          m.applyListGeometry(m.prepared)
+      elif m.listCount > 0 and m.listDirty:
+        m.positionUnboundedLists()
+        m.scheduleRowTurn()
+      m.listDirty = false
       m.refocusCheck(restoreFocus)
       restoreFocus=NoHandle
   result.restore = proc(entities: Table[NodeHandle,MountedEntity]) =
@@ -775,7 +1369,14 @@ proc driver(m: DomMount): Backend =
       for e in order:
         m.sizeIn(e.toUpdateOp(opCreate))
         m.parent(e.parent).appendChild(m.nodes[e.handle].slot)
-      if m.accepted != nil: m.project(m.accepted.boxes)
+      if m.accepted != nil:
+        m.project(m.accepted.boxes)
+        if m.accepted.listHeights.len > 0:
+          m.applyListGeometry(m.accepted)
+      elif m.listCount > 0:
+        m.positionUnboundedLists()
+      if m.listCount > 0: m.scheduleRowTurn()
+      m.listDirty = false
       m.refocusCheck(restoreFocus)
       restoreFocus=NoHandle
   result.rebind = proc(id, generation: uint64) =
@@ -793,6 +1394,7 @@ proc driver(m: DomMount): Backend =
         if live.afterChange!=nil:live.afterChange(s.sequence)
   result.dispose = proc() =
     m.closed = true
+    m.rowWakeQueued = false
     domBoundary:
       m.stopWatching()
       m.accepted = nil
