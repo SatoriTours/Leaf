@@ -348,6 +348,18 @@ suite "Relocated SDK real path boundaries":
     else:createSymlink(sdk,alias)
     check within(sdk/"toolchain"/"nim",alias)
     check within(alias/"toolchain"/"nim",sdk)
+    let entry = sdk / "developer's commands" / "leaf.cmd"
+    createDir(entry.parentDir)
+    writeFile(entry, "installed")
+    let expected = alias / "developer's commands" / "leaf.cmd"
+    let instructions = "Command: " & entry & "\r\n$leaf = '" & entry.replace("'", "''") &
+      "'\r\n& $leaf doctor --json\r\n& $leaf init my-app\r\n    & $leaf run\r\n"
+    verifyPowerShellInstructions(instructions, expected)
+    for invalid in [instructions.replace("developer''s", "developer's"),
+                    instructions.replace("& $leaf run", "& $leaf runner")]:
+      expect ValueError: verifyPowerShellInstructions(invalid, expected)
+    writeFile(sibling / "leaf.cmd", "installed")
+    expect ValueError: verifyPowerShellInstructions(instructions, sibling / "leaf.cmd")
   test "real directory link escape and outside files remain rejected":
     let escaped=sdk/"escaped-directory"
     defer:

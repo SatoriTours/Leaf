@@ -12,6 +12,20 @@ proc fileUrl*(path: string): string =
   if not value.startsWith('/'): value = "/" & value
   "file://" & encodeUrl(value, usePlus = false).replace("%2F", "/").replace("%3A", ":")
 
+proc verifyPowerShellInstructions*(instructions, entry: string) =
+  # PowerShell may expand the runner's 8.3 TEMP path to its long spelling.
+  var lines = instructions.splitLines()
+  var reported = ""
+  for line in lines.mitems:
+    line = line.strip()
+    if line.startsWith("Command: "): reported = line["Command: ".len..^1]
+  if not reported.isAbsolute or not fileExists(reported) or not sameFile(reported, entry):
+    raise newException(ValueError, "unexpected installed command: " & reported & "; expected " & entry)
+  let assignment = "$leaf = '" & reported.replace("'", "''") & "'"
+  for step in [assignment, "& $leaf doctor --json", "& $leaf init my-app", "& $leaf run"]:
+    if step notin lines:
+      raise newException(ValueError, "missing PowerShell first-run command: " & step)
+
 proc verifySdkInstall*(options: VerifyOptions) =
   let root = if options.root.len > 0: options.root else: RepositoryRoot
   let base = createTempDir("leaf install ", "")
@@ -40,10 +54,7 @@ proc verifySdkInstall*(options: VerifyOptions) =
   let instructions = checkedCommand(command, arguments)
   stdout.write(instructions)
   when defined(windows):
-    let assignment = "$leaf = '" & entry.replace("'", "''") & "'"
-    for step in [assignment, "& $leaf doctor --json", "& $leaf init my-app", "& $leaf run"]:
-      if step notin instructions:
-        raise newException(ValueError, "missing PowerShell first-run command: " & step)
+    verifyPowerShellInstructions(instructions, entry)
   let output = checkedCommand(entry, @["--version"])
   if options.version notin output or options.channel notin output:
     raise newException(ValueError, "installed version/channel mismatch: " & output)
