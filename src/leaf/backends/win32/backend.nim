@@ -5088,8 +5088,9 @@ proc captureControl(win: Win32Backend, control: NativeControl, message: UINT,
           if control.entity.kind == NodeKind.input and
               control.entity.props.control.multiline.get(false):
             return win.calls.defaultSubclass(control.window, message, wp, lp)
-          scroll.noteWheel(float64(cast[int16](uint16(wp shr 16))) / 120.0)
-          if win.calls.postMessage(win.host.windowHandle, WM_HOST_TICK, 0, 0) == 0:
+          let delta = cast[int16](uint16((wp shr 16) and 0xffff))
+          if scroll.noteWheel(float64(delta) / 120.0) and
+              win.calls.postMessage(win.host.windowHandle, WM_HOST_TICK, 0, 0) == 0:
             nativeError("PostMessageW scroll area wake")
           return 0
         if rootWindow and message == WM_GETDLGCODE:

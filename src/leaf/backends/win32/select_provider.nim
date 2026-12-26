@@ -5,10 +5,10 @@
 ## bounded request. Publishing and retiring happen in an ordinary native turn,
 ## never inside a window callback, so business code is never called from COM.
 when not defined(windows): {.error:"Native select semantics require Windows".}
-import std/[os, strutils, unicode]
+import std/[strutils, unicode]
 import ../../core
 import ./api
-const Header=(currentSourcePath.parentDir/"select_provider.h").replace('\\','/')
+const Header="select_provider.h"
 {.compile:"select_provider.c".}
 {.passL:"-lole32 -loleaut32".}
 when defined(leafProtocolProbes):

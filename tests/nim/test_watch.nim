@@ -64,6 +64,8 @@ proc watchRecords(log: string): seq[string] =
   for line in lines(log):
     let record = parseJson(line)
     if record["phase"].getStr == "watch":
+      if record["status"].getStr == "ready":
+        check record["details"]{"elapsed_ms"}.getInt(-1) > 0
       result.add(record["status"].getStr & ":" & $record["details"]["generation"].getInt)
 
 suite "Nim development watch":
@@ -96,6 +98,72 @@ suite "Nim development watch":
     check not isReady(path, "token", 21)
     writeFile(path, $(%*{"version": 2, "token": "token", "pid": 20}))
     check not isReady(path, "token", 20)
+  test "dev retries the first broken build only after a save; watch still fails fast":
+    let directory = root / "dev"
+    createDir(directory)
+    let entry = directory / "main.nim"
+    writeFile(entry, "this is invalid Nim !!!")
+    for retry in [false, true]:
+      let s = newWatchSupervisor(readProject(entry), scanIntervalMs = 0, debounceMs = 0,
+        headlessOnly = true, retryInitial = retry)
+      defer: s.close()
+      s.waitFor(proc(): bool = s.message.len > 0)
+      check "Error:" in s.message
+      check s.current == nil and s.candidate == nil
+      if retry:
+        check not s.finished
+        for i in 0..<5: s.step()
+        check s.generation == 1 and s.buildJob == nil
+        writeFile(entry, readyProgram("recovered"))
+        s.waitFor(proc(): bool = s.current != nil)
+        check s.generation == 2 and s.message.len == 0
+        check not s.current.poll()
+      else:
+        check s.finished and s.exitCode == 1
+
+  test "dev can recover the nearest broken manifest":
+    let directory = root / "manifest"
+    initProject(directory)
+    let config = directory / "leaf.json"
+    let saved = readFile(config)
+    writeFile(config, "{}")
+    writeFile(directory / "src/main.nim", readyProgram("repaired"))
+    let s = newWatchSupervisor(Project(root: directory, configFile: config),
+      scanIntervalMs = 0, debounceMs = 0, headlessOnly = true, retryInitial = true)
+    defer: s.close()
+    s.step()
+    check "missing or invalid project field" in s.message
+    check not s.finished and s.buildJob == nil
+    writeFile(config, saved)
+    s.waitFor(proc(): bool = s.current != nil)
+    check s.generation == 2 and s.message.len == 0
+
+  test "debounce rechecks for a second save before starting a build":
+    let directory = root / "debounce"
+    createDir(directory)
+    let entry = directory / "main.nim"
+    writeFile(entry, "invalid !!!")
+    var scans = 0
+    let scanner: FileScanner = proc(path: string): FileSnapshot =
+      inc scans
+      scanFiles(path)
+    let s = newWatchSupervisor(readProject(entry), scanIntervalMs = 1000,
+      debounceMs = 100, scanner = scanner, headlessOnly = true, retryInitial = true)
+    defer: s.close()
+    s.step()
+    require s.generation == 1
+    s.waitFor(proc(): bool = s.message.len > 0)
+    let before = scans
+    writeFile(entry, "more invalid !!!")
+    s.waitFor(proc(): bool = scans > before)
+    writeFile(entry, readyProgram("settled"))
+    sleep(120)
+    s.step()
+    check scans >= before + 2
+    check s.generation == 1 and s.buildJob == nil
+    s.waitFor(proc(): bool = s.current != nil)
+    check s.generation == 2
+
   test "real compiled candidates preserve old process across compile and startup failures":
     let environmentKeys = ["NIM", "LEAF_TEST_WATCH_COMPILER", "LEAF_TEST_WATCH_BARRIER"]
     var previousEnvironment: seq[tuple[key: string, present: bool, value: string]]

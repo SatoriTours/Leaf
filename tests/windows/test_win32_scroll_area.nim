@@ -327,6 +327,80 @@ suite "native vertical scroll area":
     check SendMessageW(edit, 0x00c7, 0, 0) != 0 # EM_UNDO
     check readText(edit) == ""
 
+  test "wheel settings and burst input preserve scroll order and EDIT identity":
+    var calls = systemWin32Calls()
+    let read = calls.systemParameters
+    let post = calls.postMessage
+    var lines = 1'u32
+    var available = true
+    var wakes = 0
+    calls.systemParameters = proc(action, param: UINT, value: pointer, flags, dpi: UINT): BOOL =
+      if action != SPI_GETWHEELSCROLLLINES: return read(action, param, value, flags, dpi)
+      if not available: return 0
+      cast[ptr UINT](value)[] = lines
+      1
+    calls.postMessage = proc(window: HWND, message: UINT, wp: WPARAM, lp: LPARAM): BOOL =
+      if message == WM_HOST_TICK: inc wakes
+      post(window, message, wp, lp)
+    let state = ScrollState()
+    let f = mounted(state, calls = calls)
+    defer: close(f)
+    settle(f)
+    let view = f.windowOf("sa")
+    let content = f.windowOf("sa-content")
+    let edit = f.windowOf("sa-field-1")
+    let start = frameOf(content).top
+    let renders = state.renders
+    proc wheel(delta: int16) =
+      discard SendMessageW(edit, WM_MOUSEWHEEL, WPARAM(cast[uint16](delta)) shl 16, 0)
+    proc reset() =
+      discard SendMessageW(view, WM_VSCROLL, SB_TOP, 0)
+      f.win.safeListTurn()
+    discard SendMessageW(view, WM_VSCROLL, SB_LINEDOWN, 0)
+    f.win.safeListTurn()
+    let line = start - frameOf(content).top
+    require line > 0
+    reset()
+    lines = 0
+    wakes = 0
+    wheel(-120)
+    check wakes == 0
+    f.win.safeListTurn()
+    check frameOf(content).top == start
+    lines = 1
+    wakes = 0
+    for i in 1..512: wheel(1) # At top, then reverse direction.
+    for i in 1..120: wheel(-1)
+    check wakes == 1
+    check frameOf(content).top == start
+    f.win.safeListTurn()
+    check start - frameOf(content).top == line
+    discard SendMessageW(view, WM_VSCROLL, SB_BOTTOM, 0)
+    wheel(-120)
+    wheel(120)
+    f.win.safeListTurn()
+    let afterReverse = frameOf(content).top
+    discard SendMessageW(view, WM_VSCROLL, SB_BOTTOM, 0)
+    f.win.safeListTurn()
+    check abs(afterReverse - frameOf(content).top - line) <= 1
+    reset()
+    lines = high(UINT)
+    wheel(-120)
+    f.win.safeListTurn()
+    let pageTop = frameOf(content).top
+    check pageTop < start - line
+    reset()
+    discard SendMessageW(view, WM_VSCROLL, SB_PAGEDOWN, 0)
+    f.win.safeListTurn()
+    check frameOf(content).top == pageTop
+    reset()
+    available = false
+    wheel(-120)
+    f.win.safeListTurn()
+    check abs(start - frameOf(content).top - 3 * line) <= 2
+    check f.windowOf("sa-field-1") == edit
+    check state.renders == renders
+
   test "real mouse wheel input reaches the viewport through the production pump":
     let state = ScrollState()
     let f = mounted(state)
@@ -345,7 +419,12 @@ suite "native vertical scroll area":
       sleep(20)
       discard f.h.pumpQueued()
       f.win.safeListTurn()
-    check frameOf(f.windowOf("sa-content")).top < frame.top
+    var lines: UINT
+    require SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, addr lines, 0) != 0
+    if lines == 0:
+      check frameOf(f.windowOf("sa-content")).top == frame.top
+    else:
+      check frameOf(f.windowOf("sa-content")).top < frame.top
 
   test "Tab through the production pump reveals successive offscreen fields":
     let state = ScrollState()

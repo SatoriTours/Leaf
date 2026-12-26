@@ -1,9 +1,9 @@
 ## Owned system RichEdit and a small typed C bridge (no stream/RTF ingestion).
-import std/[os,strutils,widestrs,unicode]
+import std/[strutils,widestrs,unicode]
 import ../../[core,gallery_document_protocol,native_theme]
 import ./[api,measure,skin,gallery_tabs]
 
-const RichHeader=(currentSourcePath.parentDir/"gallery_richedit.h").replace('\\','/')
+const RichHeader="gallery_richedit.h"
 {.compile:"gallery_richedit.c".}
 {.passL:"-lgdi32 -luser32".}
 

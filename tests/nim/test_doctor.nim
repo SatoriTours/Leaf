@@ -10,6 +10,7 @@ if commandLineParams() == @["--version"]:
     echo getEnv("DOCTOR_NIM_BANNER")
     quit(parseInt(getEnv("DOCTOR_NIM_EXIT")))
   echo "tool fixture: " & getAppFilename().parentDir.extractFilename
+  if fixture == getEnv("DOCTOR_FAIL_TOOL"): quit(7)
   quit(0)
 
 proc tool(directory, name: string) =
@@ -23,7 +24,7 @@ proc withTools(body: proc(root: string)) =
   let root = createTempDir("leaf doctor 中文 $ ", "")
   var saved: seq[(string, string, bool)]
   for key in ["PATH", "NIM", "LEAF_LIBRARY", "DOCTOR_NIM_BANNER", "DOCTOR_NIM_EXIT",
-              "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_NDK_HOME", "JAVA_HOME", "GRADLE_HOME"]:
+              "DOCTOR_FAIL_TOOL", "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_NDK_HOME", "JAVA_HOME", "GRADLE_HOME"]:
     saved.add((key, getEnv(key), existsEnv(key)))
   defer:
     for (key, value, present) in saved:
@@ -31,6 +32,7 @@ proc withTools(body: proc(root: string)) =
       else: delEnv(key)
     removeDir(root)
   tool(root / "compiler", "gcc")
+  delEnv("DOCTOR_FAIL_TOOL")
   putEnv("NIM", getAppFilename())
   putEnv("PATH", root / "compiler" & PathSep & root / "resources")
   body(root)
@@ -39,8 +41,9 @@ suite "doctor resource compiler discovery":
   test "windres on PATH is reported when GCC has no sibling tool":
     withTools(proc(root: string) =
       tool(root / "resources", "windres")
-      let report = doctorReport()
+      let report = doctorReport(some(resolveBuild(backendNative, "windows")))
       check report["cc"].getStr == root / "compiler" / "gcc".addFileExt(ExeExt)
+      check report{"windres"}.getStr == root / "resources" / "windres".addFileExt(ExeExt)
       check report["tools"]["windres"].getStr.strip == "tool fixture: resources"
     )
 
@@ -50,15 +53,55 @@ suite "doctor resource compiler discovery":
       tool(root / "compiler", "windres")
       # Put the unrelated tool first so a PATH-first lookup would fail here.
       putEnv("PATH", root / "resources" & PathSep & root / "compiler")
-      let report = doctorReport()
+      let report = doctorReport(some(resolveBuild(backendNative, "windows")))
+      check report{"windres"}.getStr == root / "compiler" / "windres".addFileExt(ExeExt)
       check report["tools"]["windres"].getStr.strip == "tool fixture: compiler"
     )
 
   test "missing windres stays explicitly absent":
     withTools(proc(root: string) =
-      let report = doctorReport()
+      let report = doctorReport(some(resolveBuild(backendNative, "windows")))
+      check report["windres"].getStr == ""
       check report["tools"]["windres"].kind == JNull
     )
+
+  test "Windows reports failed MinGW probes even when they print a version":
+    withTools(proc(root: string) =
+      tool(root / "resources", "windres")
+      check not desktopCompilerReport("windows").hasKey("host_error")
+      for broken in ["gcc", "windres"]:
+        putEnv("DOCTOR_FAIL_TOOL", broken)
+        let report = desktopCompilerReport("windows")
+        check broken & " --version failed" in report["host_error"].getStr
+        check report[if broken == "gcc": "cc" else: "windres"].getStr in report["host_error"].getStr
+        check not desktopCompilerReport("linux").hasKey("host_error")
+    )
+
+  test "missing MinGW tools identify the executable and how to fix PATH":
+    withTools(proc(root: string) =
+      for missing in ["windres", "gcc"]:
+        if missing == "gcc": removeFile(root / "compiler" / "gcc".addFileExt(ExeExt))
+        let report = desktopCompilerReport("windows")
+        check missing & ".exe not found" in report["host_error"].getStr
+        check "PATH" in report["host_error"].getStr
+    )
+
+  when defined(windows):
+    test "GUI and headless Windows builds both require working manifest tools":
+      withTools(proc(root: string) =
+        tool(root / "compiler", "nim")
+        putEnv("NIM", root / "compiler/nim.exe")
+        putEnv("DOCTOR_NIM_BANNER", "Nim Compiler Version 2.2.6")
+        putEnv("DOCTOR_NIM_EXIT", "0")
+        tool(root / "resources", "windres")
+        for headless in [false, true]:
+          let selection = some(resolveBuild(backendNative, headlessOnly = headless))
+          for broken in ["", "gcc", "windres"]:
+            putEnv("DOCTOR_FAIL_TOOL", broken)
+            let report = doctorReport(selection)
+            check report["host_available"].getBool == (broken == "")
+            if broken.len > 0: check broken in report["host_error"].getStr
+      )
 
 when defined(linux):
   suite "Linux SDK compiler preflight":
@@ -80,6 +123,7 @@ when defined(linux):
       )
 
 template checkNativeTools(root: string, selection: BuildSelection) =
+  when defined(windows): tool(root / "compiler", "windres")
   let nim = root / "compiler" / "nim".addFileExt(ExeExt)
   tool(root / "compiler", "nim")
   putEnv("NIM", nim)

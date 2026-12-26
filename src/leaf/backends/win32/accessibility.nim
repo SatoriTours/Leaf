@@ -1,10 +1,10 @@
 ## Owned Dynamic Annotation service and receipts. No new HWND, subclass or UIA
 ## provider; the stock Windows proxy continues to own all native patterns.
-import std/[os,strutils,tables]
+import std/[strutils,tables]
 import ../../[core,backend]
 import ../../ui/fields
 import ./[api,measure]
-const BridgeHeader=(currentSourcePath.parentDir/"accessibility_bridge.h").replace('\\','/')
+const BridgeHeader="accessibility_bridge.h"
 {.compile:"accessibility_bridge.c".}
 {.passL:"-lole32 -loleaut32".}
 type

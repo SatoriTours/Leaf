@@ -14,10 +14,10 @@
 ## * a re-entrant drain/close (for example from a provider callback) is refused
 ##   with E_UNEXPECTED rather than walking the queue twice.
 when not defined(windows): {.error:"Native live semantics require Windows".}
-import std/[os,strutils]
+import std/strutils
 import ../../core
 import ./[api,measure]
-const Header=(currentSourcePath.parentDir/"live_provider.h").replace('\\','/')
+const Header="live_provider.h"
 {.compile:"live_provider.c".}
 {.passL:"-lole32 -loleaut32".}
 when defined(leafProtocolProbes):

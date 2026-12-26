@@ -1,7 +1,7 @@
 ## UI-owned Direct2D/DirectWrite resources. Preparation can fail; publication
 ## only moves prepared pointers and values. Painting never invokes application code.
 when not defined(windows): {.error: "Direct2D Canvas requires Windows".}
-import std/[os, strutils, options, unicode]
+import std/[strutils, options, unicode]
 import ../../[core, graphics, canvas_hit, canvas_input, canvas_bindings]
 import ./api
 when defined(leafCanvasMeasure): import std/[monotimes, times]
@@ -9,7 +9,7 @@ when defined(leafCanvasFixedDiagnostic):
   import ./canvas_cpu_probe
   {.passC:"-DLEAF_CANVAS_CYCLE_PROBE".}
 
-const BridgeHeader = (currentSourcePath.parentDir / "canvas_bridge.h").replace('\\', '/')
+const BridgeHeader = "canvas_bridge.h"
 {.compile: "canvas_bridge.c".}
 {.passL: "-ld2d1 -ldwrite -lole32 -luuid".}
 

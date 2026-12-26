@@ -25,11 +25,11 @@ proc mountApp(a:Application,width=850.0,height=720.0,nativeCalls=systemWin32Call
   w.safeListTurn()
   (h,w,s,rt)
 
-proc mountPage(id:string):Fixture =
+proc mountPage(id:string,nativeCalls=systemWin32Calls()):Fixture =
   var m=initialModel().selectDemo(id)
   for item in componentCatalog:
     if item.id==id:m.category=item.category
-  mountApp(galleryApplication(m))
+  mountApp(galleryApplication(m),nativeCalls=nativeCalls)
 
 proc close(f:Fixture) =
   f.h.destroyHost()
@@ -110,7 +110,15 @@ suite "P8b native Chart and Carousel":
     finally:f.close()
 
   test "Narrow production Chart exposes the data and the complete plotted frame through its viewport":
-    let f=mountPage("chart")
+    # Exercise 12 real wheel messages at two lines per notch, independently
+    # of the desktop's configured distance (including disabled scrolling).
+    var native=systemWin32Calls()
+    let original=native.systemParameters
+    native.systemParameters=proc(action,param:UINT,value:pointer,flags,dpi:UINT):BOOL =
+      if action!=SPI_GETWHEELSCROLLLINES:return original(action,param,value,flags,dpi)
+      cast[ptr UINT](value)[]=2
+      1
+    let f=mountPage("chart",native)
     try:
       let h=f.h.windowHandle
       require SetWindowPos(h,nil,0,0,575,590,0x16)!=0

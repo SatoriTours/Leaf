@@ -39,6 +39,25 @@ proc supportedNimBanner(output: string): bool =
     except ValueError: return false
   (numbers[0], numbers[1], numbers[2]) >= (2, 2, 6) # leaf.nimble minimum, not an SDK pin
 
+proc desktopCompilerReport*(target: string): JsonNode =
+  ## Probe the local tools independently of the host/target compatibility check.
+  let bundled = sdkGcc()
+  let gcc = if bundled.len > 0: bundled else: findExe("gcc")
+  let windres = findWindres(gcc)
+  var gccRan, windresRan: bool
+  result = %*{"cc": gcc, "tools": {"cc": version(gcc, @["--version"], gccRan),
+    "windres": version(windres, @["--version"], windresRan)}}
+  if target != "windows": return
+  result["windres"] = %windres
+  # startBuild embeds the manifest for headless Windows applications too.
+  if not gccRan or not windresRan:
+    let tool = if not gccRan: "gcc" else: "windres"
+    let path = if not gccRan: gcc else: windres
+    let problem = if path.len == 0: tool & ".exe not found"
+      else: tool & " --version failed (" & path & ")"
+    result["host_error"] = %(problem &
+      "; add the MinGW-w64 bin directory containing gcc.exe and windres.exe to PATH or reinstall the Leaf SDK")
+
 proc doctorReport*(selection: Option[BuildSelection] = none(BuildSelection)): JsonNode =
   var nim, nimError: string
   try: nim = compiler()
@@ -73,21 +92,24 @@ proc doctorReport*(selection: Option[BuildSelection] = none(BuildSelection)): Js
     result["nim_version"] = nimVersion
     if not result["host_available"].getBool: return
   else:
-    let bundled = sdkGcc()
-    let gcc = if bundled.len > 0: bundled else: findExe("gcc")
-    let windres = findWindres(gcc)
-    result = %*{"implementation": "nim", "nim": nim, "cc": gcc,
-      "platform": hostTarget(), "target": selected.target, "architecture": hostCPU,
-      "desktop_backend": (if selected.headlessOnly: "headless" else: "native"),
-      "tools": {"nim": nimVersion, "cc": version(gcc, @["--version"]),
-        "windres": version(windres, @["--version"])}}
+    result = desktopCompilerReport(selected.target)
+    result["implementation"] = %"nim"
+    result["nim"] = %nim
+    result["tools"]["nim"] = nimVersion
+    result["platform"] = %hostTarget()
+    result["target"] = %selected.target
+    result["architecture"] = %hostCPU
+    result["desktop_backend"] = %(if selected.headlessOnly: "headless" else: "native")
     if libraryError.len > 0: result["library_error"] = %libraryError
     else: result["library"] = %sources
     try:
       selected.validateHost()
+      if result.hasKey("host_error"):
+        result["host_available"] = %false
+        return
       if selected.target == "linux" and not selected.headlessOnly:
         result["tools"]["gtk4"] = version(findExe("pkg-config"), @["--modversion", "gtk4"])
-        if gcc.len == 0:
+        if result["cc"].getStr.len == 0:
           result["host_available"] = %false
           result["host_error"] = %"Linux GTK4 build requires GCC"
           return

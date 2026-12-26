@@ -34,7 +34,8 @@ const HelpText = """Leaf Nim developer tools
   leaf --headless [EVENTS] [DIAGNOSTICS] [--stats]
                                    Compile and run ordered events
   leaf                             Compile and open the native desktop window
-  leaf --watch [DIAGNOSTICS]       Rebuild and replace the ready Windows x64 native window
+  leaf dev [DIAGNOSTICS]           Watch Windows x64 app; retry on save even after first build fails
+  leaf --watch [DIAGNOSTICS]       Like dev, but exit on initial build or startup failure
   leaf --watch --target web [--no-open]
                                    Rebuild offline pages; request the browser only once
   leaf db init [--dry-run]         Install database configuration and catalog
@@ -139,13 +140,18 @@ proc main*(args: seq[string]): int =
       if command.target == "web":
         return watchWeb(requireProjectDirectory(), command.noOpen)
       when defined(windows) and defined(amd64):
-        let project = requireCurrentProject()
+        # dev can wait for the nearest manifest to be fixed. Resolve its
+        # directory first so diagnostics are still checked against that root.
+        let project = if command.retryInitial:
+            let root = realPath(requireProjectDirectory())
+            Project(root: root, configFile: root / "leaf.json")
+          else: requireCurrentProject()
         let options = parseDeveloperOptions(@["--watch"] & command.runArgs, project.root)
         let diagnostics = options.diagnostics()
         defer: diagnostics.close()
-        return runWatch(project, diagnostics)
+        return runWatch(project, diagnostics, command.retryInitial)
       else:
-        fail("--watch requires a Windows x64 host and the native desktop backend")
+        fail(args[0] & " requires a Windows x64 host and the native desktop backend")
     of ccRun:
       if command.target == "web":
         return runWeb(requireCurrentProject(), command.noOpen)

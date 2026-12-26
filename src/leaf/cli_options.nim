@@ -24,7 +24,7 @@ type
     runArgs*, sdkArgs*: seq[string]
     ## `db init` is not a migration direction, so it is tracked separately.
     databaseInit*: bool
-    watching*, noOpen*, headlessOnly*: bool
+    watching*, retryInitial*, noOpen*, headlessOnly*: bool
 
 proc parseDecimal(raw, option: string): int64 =
   if raw.len == 0: fail("missing value for " & option)
@@ -47,7 +47,7 @@ proc parseRunArgs(args: seq[string]): CliCommand =
   ## Validate event arity before interpreting flags, so event text that happens
   ## to look like an option is preserved in order instead of being parsed.
   let explicitRun = args[0] == "run"
-  let forWatch = args[0] == "--watch"
+  let forWatch = args[0] in ["--watch", "dev"]
   var selectors = @["run"]
   var runArgs: seq[string]
   var events = 0
@@ -65,7 +65,7 @@ proc parseRunArgs(args: seq[string]): CliCommand =
         inc i
         selectors.add(args[i])
     of "--headless", "--check":
-      if forWatch: fail("--watch cannot be combined with headless or event commands")
+      if forWatch: fail(args[0] & " cannot be combined with headless or event commands")
       if flag in seen: fail("duplicated option: " & flag)
       if explicitRun and headless: fail("run cannot combine --headless and --check")
       seen.add(flag)
@@ -90,7 +90,7 @@ proc parseRunArgs(args: seq[string]): CliCommand =
       runArgs.add(args[i + 1])
       inc i
     of "--click", "--change", "--submit", "--toggle", "--list":
-      if forWatch: fail("--watch cannot be combined with headless or event commands")
+      if forWatch: fail(args[0] & " cannot be combined with headless or event commands")
       let count = case flag
         of "--click": 1
         of "--change", "--submit", "--toggle": 2
@@ -125,6 +125,7 @@ proc parseRunArgs(args: seq[string]): CliCommand =
   else:
     result.kind = if forWatch: ccDeveloper else: ccRun
     result.watching = forWatch
+    result.retryInitial = args[0] == "dev"
   result.runArgs = runArgs
   result.headlessOnly = headless
 
@@ -366,7 +367,7 @@ proc parseCli*(args: seq[string]): CliCommand =
     else: fail("usage: leaf g scaffold|migration ...")
   of "build", "doctor":
     result = parseBuildCommand(args)
-  of "run":
+  of "run", "dev":
     result = parseRunArgs(args)
   of "pack":
     result = parsePack(args)

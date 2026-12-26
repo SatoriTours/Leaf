@@ -16,7 +16,7 @@
 import std/[options, tables, algorithm, math]
 import ../../[core, styles, backend, backend_session, native_layout, native_list_layout,
   height_index]
-import ./[api, calls]
+import ./[api, calls, wheel]
 
 const
   MaxScrollUnits* = 1_073_741_824'i64
@@ -515,26 +515,18 @@ proc handleScrollCode*(list: Win32ListHost, code: int): bool =
   else: false
 
 proc systemWheelLines*(list: Win32ListHost, dpi: int): float64 =
-  ## Read the user's system policy; never hard-code a line count in the product.
-  var lines: UINT = 3
-  if list.calls.systemParameters(SPI_GETWHEELSCROLLLINES, 0, addr lines, 0,
-      UINT(max(96, dpi))) == 0:
-    return 3.0
-  if int32(lines) == WHEEL_PAGESCROLL:
-    return max(1.0, list.viewport / list.rowHeight) - 1.0
-  float64(lines)
+  let lines = list.calls.wheelScrollLines(UINT(max(96, dpi)))
+  wheelStep(lines, 1.0, list.viewport / list.rowHeight - 1.0)
 
 proc handleWheel*(list: Win32ListHost, delta: int32, dpi: int) =
   ## High-precision wheels deliver partial deltas: accumulate them so a
   ## -40/-80 pair scrolls exactly as much as one full notch, and never drop it.
   list.wheelRemainder += int(delta)
   let notch = int(WheelNotch)
-  while list.wheelRemainder <= -notch:
-    list.wheelRemainder += notch
-    list.scrollLines(list.systemWheelLines(dpi))
-  while list.wheelRemainder >= notch:
-    list.wheelRemainder -= notch
-    list.scrollLines(-list.systemWheelLines(dpi))
+  let count = list.wheelRemainder div notch
+  if count != 0:
+    list.wheelRemainder = list.wheelRemainder mod notch
+    list.scrollLines(-float64(count) * list.systemWheelLines(dpi))
 
 proc visibleRange*(list: Win32ListHost): VisibleRange =
   list.heights[].visible(list.appliedOffset, list.viewport, overscan = 0)

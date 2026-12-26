@@ -31,6 +31,7 @@ suite "explicit backend and headless toolchain selection":
       check cli.main(@["--watch", "--headless"]) == 1
     else:
       check cli.main(@["--watch"]) == 1
+      check cli.main(@["dev"]) == 1
     check not fileExists(root / "target/nim/leaf_gpui.dll")
     check not fileExists(root / "target/nim/libleaf_gpui.so")
 

@@ -5,7 +5,7 @@ import ./[project, build, process_io, diagnostics, watch_files, watch_ipc, targe
 type FileScanner* = proc(root: string): FileSnapshot {.closure.}
 type WatchSupervisor* = ref object
   project: Project
-  headlessOnly: bool
+  headlessOnly, retryInitial: bool
   diagnostics: Diagnostics
   sessionDir*, message*: string
   current*, candidate*: ManagedProcess
@@ -14,7 +14,7 @@ type WatchSupervisor* = ref object
   finished*, disposed: bool
   snapshot: FileSnapshot
   dirty: bool
-  lastScan, lastChange, startupDeadline: MonoTime
+  lastScan, lastChange, buildStarted, startupDeadline: MonoTime
   scanInterval, debounce, startupTimeout: Duration
   revision: int
   candidateDir, activeDir, token: string
@@ -25,13 +25,21 @@ type WatchSupervisor* = ref object
 proc scan(s: WatchSupervisor): FileSnapshot =
   if s.scanner == nil: scanFiles(s.project.root) else: s.scanner(s.project.root)
 
+proc prefix(s: WatchSupervisor): string =
+  if s.retryInitial: "leaf dev: " else: "leaf watch: "
+
+proc progress(s: WatchSupervisor, message: string) =
+  # --trace uses stderr for JSONL. Keep human progress out of this stream.
+  if s.diagnostics != nil and s.diagnostics.trace: return
+  stderr.writeLine(s.prefix & message)
+
 proc status(s: WatchSupervisor, message: string) =
   if s.revision > 0 and s.message == message: return
   s.message = message
   inc s.revision
   writeStatus(s.sessionDir / "status.json", s.revision, message)
   if message.len > 0:
-    stderr.writeLine("leaf watch: " & message)
+    stderr.writeLine(s.prefix & message)
     s.diagnostics.record("watch", "error", %*{"generation": s.generation, "message": message})
 
 proc forward(s: WatchSupervisor, p: ManagedProcess, final = false) =
@@ -75,9 +83,9 @@ proc publishDump(s: WatchSupervisor) =
     s.diagnostics.record("diagnostic", "error", %*{"message": error.msg})
 
 proc newWatchSupervisor*(project: Project, diagnostics: Diagnostics = nil,
-                         scanIntervalMs = 500, debounceMs = 200,
+                         scanIntervalMs = 250, debounceMs = 120,
                          startupTimeoutMs = 10_000, scanner: FileScanner = nil,
-                         headlessOnly = false): WatchSupervisor =
+                         headlessOnly = false, retryInitial = false): WatchSupervisor =
   if scanIntervalMs < 0 or debounceMs < 0 or startupTimeoutMs <= 0:
     raise newException(ValueError, "invalid watch intervals")
   createDir(project.root / "target" / "nim")
@@ -85,7 +93,9 @@ proc newWatchSupervisor*(project: Project, diagnostics: Diagnostics = nil,
     scanInterval: initDuration(milliseconds = scanIntervalMs),
     debounce: initDuration(milliseconds = debounceMs),
     startupTimeout: initDuration(milliseconds = startupTimeoutMs), dirty: true,
-    scanner: scanner, lastScan: getMonoTime(), lastChange: getMonoTime())
+    scanner: scanner, retryInitial: retryInitial, lastScan: getMonoTime())
+  # Start immediately. Only edits observed after the initial snapshot need settling.
+  result.lastChange = result.lastScan - result.debounce
   result.snapshot = result.scan()
   result.sessionDir = createTempDir("watch-", "", project.root / "target" / "nim")
   result.status("")
@@ -95,10 +105,14 @@ proc reject(s: WatchSupervisor, message: string) =
     s.outputLines.del(s.candidate.pid)
     s.candidate.close()
     s.candidate = nil
+  let changed = s.message != message
   s.status(message)
-  if s.current == nil:
+  if s.current == nil and not s.retryInitial:
     s.finished = true
     s.exitCode = 1
+  elif changed:
+    s.progress((if s.current != nil: "Previous window still running. " else: "") &
+      "Save changes to retry, or press Ctrl+C to stop.")
 
 proc rejectExited(s: WatchSupervisor, reason: string) =
   s.forward(s.candidate, final = true)
@@ -134,6 +148,7 @@ proc promoteReady(s: WatchSupervisor) =
   let previousDir = s.activeDir
   s.current = s.candidate
   s.candidate = nil
+  let elapsed = (getMonoTime() - s.buildStarted).inMilliseconds
   defer:
     if previous != nil:
       s.outputLines.del(previous.pid)
@@ -142,20 +157,26 @@ proc promoteReady(s: WatchSupervisor) =
   s.activeDir = s.candidateDir
   s.dumpStamp = default(FileStamp)
   s.publishDump()
-  s.diagnostics.record("watch", "ready", %*{"generation": s.generation, "pid": s.current.pid})
+  s.diagnostics.record("watch", "ready", %*{"generation": s.generation,
+    "pid": s.current.pid, "elapsed_ms": elapsed})
+  s.progress("Window ready in " & $elapsed & " ms. Watching for changes (Ctrl+C to stop).")
 
 proc stepImpl(s: WatchSupervisor) =
   if s.disposed or s.finished: return
   let now = getMonoTime()
   s.forward(s.current)
   if s.stopIfRequested(): return
-  if now - s.lastScan >= s.scanInterval:
+  # A second save can fall between the ordinary scan and the end of the
+  # debounce interval. Check once at that boundary, not on every tick.
+  let canBuild = s.dirty and s.buildJob == nil and
+    s.candidate == nil and now - s.lastChange >= s.debounce
+  if (canBuild and s.generation > 0) or now - s.lastScan >= s.scanInterval:
     let next = s.scan()
-    s.lastScan = now
+    s.lastScan = getMonoTime()
     if next != s.snapshot:
       s.snapshot = next
       s.dirty = true
-      s.lastChange = now
+      s.lastChange = s.lastScan
   if s.buildJob != nil and s.buildJob.pollBuild():
     let job = s.buildJob
     s.buildJob = nil
@@ -194,16 +215,19 @@ proc stepImpl(s: WatchSupervisor) =
       else: s.promoteReady()
   if s.finished: return
   s.publishDump()
-  if s.dirty and s.buildJob == nil and s.candidate == nil and now - s.lastChange >= s.debounce:
+  if canBuild and now - s.lastChange >= s.debounce:
     s.dirty = false
-    s.project = readProject(if s.project.configFile.len > 0: s.project.configFile else: s.project.entry)
     inc s.generation
+    s.buildStarted = getMonoTime()
+    s.progress("Building #" & $s.generation & "...")
+    s.status("")
+    s.project = readProject(if s.project.configFile.len == 0: s.project.entry
+                            elif s.retryInitial: s.project.root
+                            else: s.project.configFile)
     if s.candidateDir.len > 0 and s.candidateDir != s.activeDir and dirExists(s.candidateDir): removeDir(s.candidateDir)
     s.candidateDir = s.sessionDir / $s.generation
     createDir(s.candidateDir)
     s.token = s.sessionDir.extractFilename & "-" & $s.generation
-    s.status("")
-    s.dirty = false
     s.buildJob = startBuild(s.project, s.candidateDir / "app".addFileExt(ExeExt),
       selection = some(resolveBuild(s.project.backend, headlessOnly = s.headlessOnly)))
     s.diagnostics.record("build", "start", %*{"generation": s.generation})
@@ -215,6 +239,7 @@ proc step*(s: WatchSupervisor) =
   except CatchableError as error:
     if s.stopIfRequested(): return
     s.lastScan = getMonoTime()
+    if s.dirty: s.lastChange = s.lastScan
     s.reject(error.msg)
 
 proc close*(s: WatchSupervisor) =
@@ -225,10 +250,10 @@ proc close*(s: WatchSupervisor) =
   s.disposed = true
   if dirExists(s.sessionDir): removeDir(s.sessionDir)
 
-proc runWatch*(project: Project, diagnostics: Diagnostics): int =
+proc runWatch*(project: Project, diagnostics: Diagnostics, retryInitial = false): int =
   beginInterruptHandling()
   defer: endInterruptHandling()
-  let supervisor = newWatchSupervisor(project, diagnostics)
+  let supervisor = newWatchSupervisor(project, diagnostics, retryInitial = retryInitial)
   defer: supervisor.close()
   while not supervisor.finished:
     supervisor.step()

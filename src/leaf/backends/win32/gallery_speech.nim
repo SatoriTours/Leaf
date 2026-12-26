@@ -1,9 +1,9 @@
 ## Only this adapter crosses the SAPI C ABI. No native input is opened by probe.
-import std/[os,strutils,options,unicode]
+import std/[options,unicode]
 import ../../[core,gallery_speech_protocol]
 import ./[api,measure]
 
-const header=(currentSourcePath.parentDir/"gallery_speech.h").replace('\\','/')
+const header="gallery_speech.h"
 {.compile:"gallery_speech.c".}
 {.passL:"-lole32 -lwinmm".}
 

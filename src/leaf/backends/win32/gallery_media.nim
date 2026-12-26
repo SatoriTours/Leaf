@@ -1,9 +1,9 @@
 ## The native bridge owns WIC interfaces for one synchronous decode.
-import std/[options, os, strutils]
+import std/options
 import ../../image_protocol
 import ./api
 
-const Header=(currentSourcePath.parentDir/"gallery_media.h").replace('\\','/')
+const Header="gallery_media.h"
 {.compile:"gallery_media.c".}
 {.passL:"-lole32 -lmsimg32 -lgdi32".}
 

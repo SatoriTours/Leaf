@@ -36,11 +36,12 @@ list shelf.matchingBooks, key = "books", rowHeight = 58,
 ~~~powershell
 nim c -d:release --out:target/nim/leaf.exe src/leaf_cli.nim
 cd examples/bookshelf
-..\..\target\nim\leaf.exe build --output target\LeafBookshelf.exe
-.\target\LeafBookshelf.exe
+..\..\target\nim\leaf.exe run
 ~~~
 
-在窗口的“搜索书名”输入框试试 `设计`，再清空它。示例不需要数据库；在最后一条命令末尾加 `--dark` 可用深色主题启动。[工具链与 SDK](docs/installation.md) · [截图采集说明](docs/screenshots/README.md#书架截图)
+在“搜索书名”中输入 `设计`，再清空它。示例无需数据库。关闭窗口后，运行 `.\target\nim\app.exe --dark` 试用深色主题。
+
+想边改边看，把最后一条命令的 `run` 换成 [`dev`](docs/development.md#windows-开发监听)，保存 `main.nim` 后窗口会自动更新。若构建失败，先看[工具链诊断](docs/installation.md#windows-源码运行)。[截图采集说明](docs/screenshots/README.md#书架截图)
 
 ## 更完整的应用示例
 

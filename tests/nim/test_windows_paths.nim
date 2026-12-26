@@ -3,7 +3,7 @@
 ## Two contracts stay separate on purpose:
 ##  * addressable: whatever spelling windows_paths.compilerPath returns must resolve
 ##    to the same file, because that is the only thing this function owns;
-##  * 8.3 alias: a short ASCII alias is a *volume* capability. When generation is
+##  * 8.3 alias: a short alias can still contain Chinese characters. When generation is
 ##    disabled GetShortPathNameW returns nothing and compilerPath deliberately keeps
 ##    the original spelling, so the alias assertion is reported as NotRun instead of
 ##    passing silently. This test never changes volume or system settings.
@@ -68,17 +68,15 @@ when defined(windows):
       createDir(nested)
       let file = nested / "leaf 应用.c"
       writeFile(file, "int main(void){return 0;}\n")
-      let alias = shortAlias(nested)
+      let alias = shortAlias(file)
       if alias.len == 0:
-        echo "NotRun: this volume has no 8.3 alias for the directory; " &
+        echo "NotRun: this volume has no 8.3 alias for the file; " &
           "compilerPath must fall back to the Unicode spelling"
         skip()
       else:
-        let aliased = compilerPath(nested / "leaf 应用.c")
-        check aliased != file
-        for character in aliased:
-          check ord(character) < 128
-        check fileExists(aliased)
+        let aliased = compilerPath(file)
+        check aliased == alias
+        check sameFile(aliased, file)
 
     test "child argv preserves 中文, spaces and a literal dollar":
       let base = createTempDir("leaf argv 中文 `$` ", "")

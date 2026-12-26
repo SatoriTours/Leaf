@@ -100,6 +100,18 @@ class Processes:
         self.k.CloseHandle.argtypes = [wintypes.HANDLE]
 
     def pin(self, pid, expected):
+        return self.pin_unique([pid], expected)
+
+    def pin_unique(self, pids, expected):
+        matches = []
+        for pid in pids:
+            h = self.open_matching(pid, expected)
+            if h is not None:
+                matches.append(h)
+        assert len(matches) == 1, f"expected one live {expected} among {pids}, found {len(matches)}"
+        return matches[0]
+
+    def open_matching(self, pid, expected):
         h = self.k.OpenProcess(0x101000, False, pid)  # QUERY_LIMITED_INFORMATION | SYNCHRONIZE
         if not h:
             raise ctypes.WinError(ctypes.get_last_error())
@@ -108,7 +120,8 @@ class Processes:
         image = ctypes.create_unicode_buffer(size.value)
         if not self.k.QueryFullProcessImageNameW(h, 0, image, ctypes.byref(size)):
             raise ctypes.WinError(ctypes.get_last_error())
-        assert expected.samefile(image.value), (pid, expected, image.value)
+        if not expected.samefile(image.value):
+            return None
         assert self.k.WaitForSingleObject(h, 0) == 258, f"process {pid} not live"
         self.handles[h] = pid
         return h
@@ -146,8 +159,9 @@ def exercise(cli, root):
     project = root / "WatchDemo"
     subprocess.run([cli, "init", project], check=True, timeout=remaining(deadline, 30))
     if os.name != "nt":
-        result = subprocess.run([cli, "--watch"], cwd=project, capture_output=True, timeout=remaining(deadline, 15))
-        assert result.returncode != 0 and b"Windows x64" in result.stderr, result.stderr
+        for command in ("dev", "--watch"):
+            result = subprocess.run([cli, command], cwd=project, capture_output=True, timeout=remaining(deadline, 15))
+            assert result.returncode != 0 and b"Windows x64" in result.stderr, result.stderr
         assert not (project / "target").exists()
         print("Unsupported host rejected; Windows window tests NOT RUN")
         return 2
@@ -155,10 +169,17 @@ def exercise(cli, root):
     if ctypes.sizeof(ctypes.c_void_p) != 8:
         raise RuntimeError("use 64-bit Python on the Windows x64 acceptance host")
     forbidden = project / "assets/watch.jsonl"
-    refused = subprocess.run([cli, "--watch", "--log-file", forbidden], cwd=project,
-                             capture_output=True, timeout=remaining(deadline, 15))
-    assert refused.returncode != 0 and b"assets" in refused.stderr and not forbidden.exists()
+    for command in ("dev", "--watch"):
+        refused = subprocess.run([cli, command, "--log-file", forbidden], cwd=project,
+                                 capture_output=True, timeout=remaining(deadline, 15))
+        assert refused.returncode != 0 and b"assets" in refused.stderr and not forbidden.exists()
     main = project / "src/main.nim"
+    manifest = project / "leaf.json"
+    original_manifest = manifest.read_bytes()
+    main.write_text("invalid Nim !!!", encoding="utf-8")
+    failed = subprocess.run([cli, "--watch"], cwd=project, capture_output=True, timeout=remaining(deadline, 90))
+    assert failed.returncode == 1 and b"Error:" in failed.stderr
+    assert not list((project / "target/nim").glob("watch-*"))
     first, second = root.name + "-old", root.name + "-new"
     main.write_text(entry(first), encoding="utf-8")
     doctor = subprocess.run([cli, "doctor", "--json"], cwd=project, capture_output=True,
@@ -166,27 +187,38 @@ def exercise(cli, root):
     compiler = Path(json.loads(doctor.stdout)["nim"])
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     for interrupt in (False, True):
-        log, tree = root / f"events-{interrupt}.jsonl", root / "tree.json"
+        log, tree = root / f"events-{interrupt}.jsonl", root / f"tree-{interrupt}.json"
         capture = root / "cli.txt"
         compile_pid = root / "compile.pid"
         env = dict(os.environ, LEAF_WATCH_TEST_MARKER=str(compile_pid))
+        command = "dev" if interrupt else "--watch"
         if interrupt:
-            main.write_text(entry(second), encoding="utf-8")
+            manifest.write_bytes(b"{}")
+            main.write_text("this is invalid Nim !!!", encoding="utf-8")
         with ExitStack() as stack:
             owned = Processes(stack)
             remaining(deadline, 1)
             # Scope any generated Ctrl+C to a private console, never the caller's.
             with capture.open("wb") as out:
-                proc = subprocess.Popen([cli, "--watch", "--log-file", log, "--dump-tree", tree],
+                proc = subprocess.Popen([cli, command, "--log-file", log, "--dump-tree", tree],
                                         cwd=main.parent, stdout=out, stderr=out, env=env,
                                         creationflags=subprocess.CREATE_NEW_CONSOLE)
             until = partial(wait, proc, deadline)
             try:
-                pid = until(lambda: event(log, "ready", 1), "initial ready")["pid"]
+                if interrupt:
+                    error = until(lambda: event(log, "error", 1), "initial manifest error")
+                    assert "project field" in error["message"]
+                    manifest.write_bytes(original_manifest)
+                    error = until(lambda: event(log, "error", 2), "initial compiler error")
+                    assert "Error:" in error["message"]
+                    main.write_text(entry(first), encoding="utf-8")
+                generation = 3 if interrupt else 1
+                pid = until(lambda: event(log, "ready", generation), "initial ready")["pid"]
                 session, = (project / "target/nim").glob("watch-*")
-                old = owned.pin(pid, session / "1/app.exe")
-                title = second if interrupt else first
-                assert window(title, pid), f"no visible {title} window for PID {pid}"
+                old = owned.pin(pid, session / str(generation) / "app.exe")
+                assert window(first, pid), f"no visible {first} window for PID {pid}"
+                original_tree = read_bounded(tree, 1024 * 1024)
+                assert json.loads(original_tree)["title"] == first
 
                 def start_gated(label, generation, setup=""):
                     main.write_text(entry(second, gate(label), setup), encoding="utf-8")
@@ -195,6 +227,22 @@ def exercise(cli, root):
                     return owned.pin(int(read_bounded(marker, 32)), session / str(generation) / "app.exe")
 
                 if interrupt:
+                    # Measure an ordinary edit without the deliberate startup gates below.
+                    main.write_text(entry(second), encoding="utf-8")
+                    saved = time.monotonic()
+                    ready = until(lambda: event(log, "ready", 4), "dev replacement ready")
+                    elapsed_ms = (time.monotonic() - saved) * 1000
+                    new_pid = ready["pid"]
+                    build_ms = ready["elapsed_ms"]
+                    assert type(build_ms) is int and build_ms > 0
+                    assert new_pid != pid
+                    new = owned.pin(new_pid, session / "4" / "app.exe")
+                    assert window(second, new_pid), f"no visible {second} window for PID {new_pid}"
+                    assert json.loads(read_bounded(tree, 1024 * 1024))["title"] == second
+                    owned.require_exit(old, remaining(deadline, 8))
+                    print(f"leaf dev save to observed ready: {elapsed_ms:.0f} ms, "
+                          f"build to ready: {build_ms} ms", flush=True)
+
                     # Keep a real Nim compiler (discovery or compile) and its child
                     # alive across Ctrl+C. The child exits itself if teardown fails.
                     main.write_text('''static:
@@ -202,14 +250,13 @@ def exercise(cli, root):
 ''', encoding="utf-8")
                     until(compile_pid.exists, "compiler fence")
                     helper = owned.pin(int(read_bounded(compile_pid, 32)), powershell)
-                    # Read only direct children of this test's CLI. The remaining
-                    # child must be the exact compiler reported by this CLI's doctor.
+                    # The private console can add another direct child alongside Nim.
                     query = (f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={proc.pid}' "
-                             f"-Property ProcessId | Where-Object {{$_.ProcessId -ne {pid}}} "
+                             f"-Property ProcessId | Where-Object {{$_.ProcessId -ne {new_pid}}} "
                              "| ForEach-Object {$_.ProcessId}")
                     result = subprocess.check_output([powershell, "-NoProfile", "-NonInteractive",
                                                       "-Command", query], timeout=remaining(deadline, 10))
-                    compiling = owned.pin(int(result.strip()), compiler)
+                    compiling = owned.pin_unique([int(line) for line in result.splitlines()], compiler)
                     subprocess.run([sys.executable, "-c", """
 import ctypes, sys, time
 k = ctypes.windll.kernel32
@@ -220,11 +267,9 @@ time.sleep(0.25)
 """, str(proc.pid)], creationflags=subprocess.DETACHED_PROCESS, check=True,
                                    timeout=remaining(deadline, 10))
                     assert proc.wait(timeout=remaining(deadline, 20)) == 130
-                    for handle in (old, compiling, helper):
+                    for handle in (new, compiling, helper):
                         owned.require_exit(handle, remaining(deadline, 8))
                 else:
-                    original_tree = read_bounded(tree, 1024 * 1024)
-                    assert json.loads(original_tree)["title"] == first
                     main.write_text("this is invalid Nim !!!", encoding="utf-8")
                     error = until(lambda: event(log, "error", 2), "compiler error")
                     assert "Error:" in error["message"] and window(first, pid)
@@ -252,6 +297,13 @@ time.sleep(0.25)
                     assert hwnd and ctypes.windll.user32.PostMessageW(wintypes.HWND(hwnd), 0x10, 0, 0)
                     assert proc.wait(timeout=remaining(deadline, 20)) == 0
                     owned.require_exit(new, remaining(deadline, 8))
+                output = read_bounded(capture, 4 * 1024 * 1024)
+                assert b"Building #1" in output and b"Window ready in " in output and b" ms." in output
+                assert b"Save changes to retry" in output
+                if interrupt:
+                    assert f"Window ready in {build_ms} ms.".encode() in output
+                else:
+                    assert b"Previous window still running" in output
                 assert not list((project / "target/nim").glob("watch-*")), "leaked watch session"
                 remaining(deadline, 1)  # do not report late checks as success
             except BaseException:

@@ -17,9 +17,10 @@ import std/[math]
 import ../../core
 import ../../[scroll_area_protocol,gallery_message_protocol]
 import ../../overlay_geometry
-import ./[api, calls]
+import ./[api, calls, wheel]
 
 const
+  LineDip = 24.0
   SbVert = 1
   SbLineUp = 0
   SbLineDown = 1
@@ -37,12 +38,13 @@ const
 
 type
   ScrollIntentKind = enum
-    siNone, siDelta, siTop, siBottom, siAbsolute, siReveal
+    siNone, siDelta, siTop, siBottom, siAbsolute, siReveal, siWheel
 
   ScrollIntent = object
     kind: ScrollIntentKind
     delta, absolute: float64
     top, bottom: float64
+    motion: WheelRun
 
   MessageScrollReceipt* = object
     rows*:seq[MessageBox]
@@ -196,14 +198,17 @@ proc enqueue(host: Win32ScrollArea, intent: ScrollIntent) =
     host.intentFailure = true # surfaced in an ordinary turn, never through WndProc
   else: host.intents.add(intent)
 
+func pageDip(host: Win32ScrollArea): float64 =
+  max(LineDip, host.viewportHeight * 0.85)
+
 proc noteCommand*(host: Win32ScrollArea, code: int) =
   if host == nil or not host.attached: return
   var intent: ScrollIntent
   case code
-  of SB_LINEUP: intent = ScrollIntent(kind: siDelta, delta: -24.0)
-  of SB_LINEDOWN: intent = ScrollIntent(kind: siDelta, delta: 24.0)
-  of SB_PAGEUP: intent = ScrollIntent(kind: siDelta, delta: -max(24.0, host.viewportHeight * 0.85))
-  of SB_PAGEDOWN: intent = ScrollIntent(kind: siDelta, delta: max(24.0, host.viewportHeight * 0.85))
+  of SB_LINEUP: intent = ScrollIntent(kind: siDelta, delta: -LineDip)
+  of SB_LINEDOWN: intent = ScrollIntent(kind: siDelta, delta: LineDip)
+  of SB_PAGEUP: intent = ScrollIntent(kind: siDelta, delta: -host.pageDip)
+  of SB_PAGEDOWN: intent = ScrollIntent(kind: siDelta, delta: host.pageDip)
   of SB_TOP: intent = ScrollIntent(kind: siTop)
   of SB_BOTTOM: intent = ScrollIntent(kind: siBottom)
   of SB_THUMBPOSITION, SB_THUMBTRACK:
@@ -214,9 +219,19 @@ proc noteCommand*(host: Win32ScrollArea, code: int) =
   else: discard
   host.enqueue(intent)
 
-proc noteWheel*(host: Win32ScrollArea, delta: float64) =
-  if host == nil or not host.attached: return
-  host.enqueue(ScrollIntent(kind: siDelta, delta: -delta * 48.0))
+proc noteWheel*(host: Win32ScrollArea, notches: float64): bool =
+  ## Only the first packet of a burst needs a queue slot and a wake.
+  if not host.attached or notches == 0 or host.range <= 0: return false
+  let lines = host.calls.wheelScrollLines(UINT(round(host.scale * 96)))
+  if lines == 0: return false
+  let delta = -notches * wheelStep(lines, LineDip, host.pageDip)
+  if host.intents.len > 0 and host.intents[^1].kind == siWheel:
+    host.intents[^1].motion.addWheelDelta(delta, host.range)
+    return false
+  var motion = startWheelRun(host.range)
+  motion.addWheelDelta(delta, host.range)
+  host.enqueue(ScrollIntent(kind: siWheel, motion: motion))
+  true
 
 proc noteReveal*(host: Win32ScrollArea, top, bottom: float64) =
   if host == nil or not host.attached: return
@@ -236,6 +251,7 @@ proc applyIntent*(host: Win32ScrollArea, intent: ScrollIntent)
     {.raises: [CatchableError].} =
   ## Ordinary-turn application of one collected intent.
   case intent.kind
+  of siWheel: host.scrollTo(intent.motion.wheelTarget(host.offset))
   of siDelta: host.scrollBy(intent.delta)
   of siTop: host.scrollTo(0.0)
   of siBottom: host.scrollTo(host.range)

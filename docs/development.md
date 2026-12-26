@@ -49,11 +49,13 @@ leaf pack --target windows
 
 ## Windows 开发监听
 
-在 Windows x64 应用目录或其子目录运行 `leaf --watch`。CLI 首次编译并打开原生窗口；之后修改项目中的 Nim 源码、配置或 `assets/` 资源会触发重新编译。新进程的原生窗口可见且初始控件树已挂载后，才终止旧进程。**这是进程替换，不迁移内存状态**；已写入文件或数据库的数据不受替换影响。
+在 Windows x64 上，进入应用目录或子目录，用当前源码构建的 CLI 运行 `leaf dev`。终端会显示构建轮次和从开始构建到窗口就绪的耗时。编辑 Nim 源码、配置或 `assets/` 资源并保存，CLI 会合并连续保存并自动重建。
 
-首次构建或启动失败时，CLI 输出原因并以非零状态退出。后续编译错误、候选进程提前退出或窗口就绪超时不会关闭旧窗口；修正源码即可再次尝试。关闭当前窗口可正常结束，终端按 Ctrl+C 会停止监听及其子进程。Linux、macOS、移动端、浏览器及 headless 模式均不支持这项原生窗口监听。
+即使最近的 `leaf.json` 内容有误，或第一次编译、启动失败，`leaf dev` 也会报告错误并等待下一次保存。找不到项目或诊断参数无效时会直接退出。如果需要首次失败就以非零状态退出，使用 `leaf --watch`。
 
-可用 `leaf --watch --log-file watch.jsonl --dump-tree tree.json` 记录诊断；公共树快照只从已接管的窗口发布。输出文件不要放进 `assets/`。
+两种命令都在新窗口可见且初始控件树已挂载后才关闭旧进程。后续编译错误、启动失败或就绪超时会保留旧窗口。**替换进程会重置内存状态**，要保留的数据请先保存到文件或数据库。关闭当前窗口或按 Ctrl+C 结束监听。该功能仅支持 Windows x64 原生窗口。
+
+两种命令都支持诊断选项，例如 `leaf dev --log-file watch.jsonl --dump-tree tree.json`。树快照只从已接管的窗口发布，输出文件不要放进 `assets/`。使用 `--trace` 时会隐藏文字进度。`--trace` 和 `--log-file` 的 `watch` 阶段 `ready` 事件都用 `details.elapsed_ms` 记录从构建开始到窗口就绪的毫秒数。
 
 ## Web 开发监听（离线）
 
@@ -73,6 +75,7 @@ nim c -r scripts/test.nim --database-only
 nim c -r --out:target/nim/test_win32 scripts/test_win32.nim
 # 在获准使用的空闲 Windows x64 交互桌面，使用匹配源码的 CLI、Nim/MinGW、64 位 Python 3
 # 与系统 Windows PowerShell/CIM。运行总预算 10 分钟，失败清理另限 20 秒。
+# 测试会记录 leaf dev 从保存源码到读到新窗口就绪事件的耗时，含文件扫描、去抖和日志采样。
 python tests/windows/watch_cli.py target/nim/leaf.exe
 # Linux：使用已构建的 CLI、Nim、Node 和带沙箱的 Chromium；不启动本地服务器或打开桌面
 python3 tests/js/test_web_run_watch.py target/nim/leaf /path/to/nim

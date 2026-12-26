@@ -12,6 +12,17 @@ type BuildJob* = ref object
   ios: IosBuild
   web: WebBuild
   process*: ManagedProcess
+  when defined(windows):
+    linkScript, responseFile: string
+
+when defined(windows):
+  proc prepareWindowsLink(job: BuildJob, args: var seq[string], cache, binary: string) =
+    # Short paths can still contain non-ASCII characters on a localized volume.
+    for c in cache & binary:
+      if ord(c) > 127:
+        args.add("--noLinking")
+        job.linkScript = cache / binary.extractFilename.changeFileExt("json")
+        return
 
 proc libraryPath*(): string =
   let installed = sdkRoot()
@@ -82,10 +93,11 @@ proc startBuild*(project: Project, output = "", cacheDirectory = "", isolatedCon
       let path=compilerPath(gcc).replace("$", "$$")
       args.add(@["--cc:gcc", "--gcc.exe:" & path, "--gcc.linkerexe:" & path])
     else:
-      # Ask Nim to generate its real project commands with its existing configs.
-      # This does not compile/link C or replace the project's chosen toolchain.
-      var discoverArgs=args
-      discoverArgs.add(@["--compileOnly",entry])
+      # --compileOnly omits C command headers. Keep its output out of the
+      # real cache or every probe makes unchanged modules look modified.
+      let probeCache = cache / "probe"
+      var discoverArgs = args
+      discoverArgs.add(@["--nimcache:" & probeCache.replace("$", "$$"), "--compileOnly", entry])
       let discover=startManaged(executable,discoverArgs,project.root)
       var retained = false
       try:
@@ -98,12 +110,13 @@ proc startBuild*(project: Project, output = "", cacheDirectory = "", isolatedCon
           result.process = discover
           retained = true
           return
-        gcc=gccFromBuildScript(cache / binary.extractFilename.changeFileExt("json"))
+        gcc = gccFromBuildScript(probeCache / binary.extractFilename.changeFileExt("json"))
       finally:
         if not retained: discover.close()
     let objectPath = compileWindowsManifest(sources, cache, gcc)
     # --passL is opaque to Nim; unlike path switches it does not expand dollars.
     args.add("--passL:" & quoteShell(compilerPath(objectPath)))
+    result.prepareWindowsLink(args, cache, binary)
   args.add(entry)
   result.process = startManaged(executable, args, project.root)
 
@@ -131,6 +144,7 @@ proc startHeadlessBuild*(project: Project, entry, output, cacheDirectory: string
     if bundledGcc.len > 0:
       let path = compilerPath(bundledGcc).replace("$", "$$")
       args.add(@["--cc:gcc", "--gcc.exe:" & path, "--gcc.linkerexe:" & path])
+    result.prepareWindowsLink(args, cache, binary)
   args.add(target)
   result.process = startManaged(executable, args, project.root)
 
@@ -138,7 +152,21 @@ proc pollBuild*(job: BuildJob): bool =
   if job.ios != nil: job.ios.poll()
   elif job.web != nil: job.web.poll()
   elif job.android != nil: job.android.pollAndroid()
-  else: job.process.poll()
+  else:
+    if not job.process.poll(): return false
+    when defined(windows):
+      if job.linkScript.len > 0 and job.process.code == 0:
+        let compiled = job.process
+        compiled.close()
+        let script = move(job.linkScript)
+        try:
+          job.process = startWindowsLink(script, job.responseFile)
+          job.process.output = compiled.output
+          return false
+        except CatchableError as error:
+          compiled.code = 1
+          compiled.output.add("\nWindows link failed: " & error.msg)
+    true
 proc code*(job: BuildJob): int =
   if job.ios != nil: job.ios.process.code
   elif job.android != nil: job.android.code else: job.process.code
@@ -150,7 +178,13 @@ proc close*(job: BuildJob) =
     if job.ios != nil: job.ios.close()
     elif job.web != nil: job.web.close()
     elif job.android != nil: job.android.close()
-    else: job.process.close()
+    else:
+      job.process.close()
+      when defined(windows):
+        job.linkScript.setLen(0)
+        if job.responseFile.len > 0:
+          removeFile(job.responseFile)
+          job.responseFile.setLen(0)
 
 proc build*(project: Project, output = "", selection: Option[BuildSelection] = none(BuildSelection)): string =
   beginInterruptHandling()

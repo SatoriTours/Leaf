@@ -26,7 +26,7 @@ when not defined(windows):
 import std/[unittest, strutils, algorithm, widestrs, math, tables]
 import ../fixture_app
 import leaf/[core, widgets, backend, backend_session, native_layout, ui_thread]
-import leaf/backends/win32/[api, host, backend, calls]
+import leaf/backends/win32/[api, host, backend, calls, list_host]
 
 const
   ItemCount = 120                     ## > 100: a real scroll range either way
@@ -231,11 +231,10 @@ proc expectedNotchDip(policy: tuple[queried: bool, lines: UINT]): float64 =
   ## environment block, never as a passing expectation, and there is no fallback
   ## to the product's documented default.
   if not policy.queried: return 0.0
-  if cast[uint32](int32(policy.lines)) == cast[uint32](WHEEL_PAGESCROLL):
+  if policy.lines == cast[UINT](WHEEL_PAGESCROLL):
     return clamp(ViewportDip - RowHeight, RowHeight, reachDip())
-  let count = int32(policy.lines)
-  if count <= 0: return 0.0
-  clamp(float64(count) * RowHeight, RowHeight, reachDip())
+  if policy.lines == 0: return 0.0
+  clamp(float64(policy.lines) * RowHeight, RowHeight, reachDip())
 
 proc firstRowAt(offsetDip: float64): int =
   ## The only row index a correct frame can start at, from geometry alone.
@@ -497,6 +496,33 @@ suite "T2 list wheel routing":
         "applied after B notch")
       echo "case wheel: notch=", notchDips, " final nPos A=", finalA.nPos,
         " B=", finalB.nPos, " want=", int32(round(notch / BarUnit)))
+
+  test "a page advances at least one row even in a short viewport":
+    var calls = systemWin32Calls()
+    var lines = high(UINT)
+    var queries = 0
+    calls.systemParameters = proc(action, param: UINT, value: pointer, flags, dpi: UINT): BOOL =
+      inc queries
+      cast[ptr UINT](value)[] = lines
+      1
+    let props = HostListProps(heightMode: HostHeightMode.uniform, itemCount: 120,
+      rowHeight: RowHeight, sourceGeneration: 1)
+    let list = newListHost(NodeHandle(2), nil, props, calls)
+    list.viewport = RowHeight
+    list.handleWheel(-40, 96)
+    check list.desiredOffset == 0
+    list.handleWheel(-80, 96)
+    check list.desiredOffset == RowHeight
+    list.viewport = RowHeight / 2
+    list.handleWheel(-240, 96)
+    check list.desiredOffset == 3 * RowHeight
+    check queries == 2
+    list.viewport = ViewportDip
+    list.handleWheel(-120, 96)
+    check list.desiredOffset == 7 * RowHeight
+    lines = 0
+    list.handleWheel(120, 96)
+    check list.desiredOffset == 7 * RowHeight
 
   test "wheel policy query succeeds and matches independent read":
     ## F1: the product's `systemWin32Calls().systemParameters` routes every action

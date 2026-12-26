@@ -18,15 +18,30 @@
 
 ```powershell
 nim c -d:release --out:target/nim/leaf.exe src/leaf_cli.nim
-.\target\nim\leaf.exe doctor --json
-.\target\nim\leaf.exe init my-app
-cd my-app
-..\target\nim\leaf.exe run
+if ($LASTEXITCODE -ne 0) { throw 'CLI build failed' }
+$leaf = (Resolve-Path .\target\nim\leaf.exe).Path
+$report = & $leaf doctor --json | ConvertFrom-Json
+if (-not $report.host_available) { throw "Check the toolchain. $($report.host_error)" }
+& $leaf init my-app
+if ($LASTEXITCODE -eq 0) {
+    Set-Location -LiteralPath my-app -ErrorAction Stop
+    & $leaf dev
+}
 ```
 
-检查 `doctor` 的 `host_available`、Nim、C 编译器及 windres。可通过 `NIM` 指定编译器、`LEAF_LIBRARY` 指向当前 `src`；通常无需覆盖。当前工作区修复支持相对路径：两者均相对于执行 `leaf` 时所在目录解析，再固定为绝对路径，避免从项目子目录运行时因编译进程切换目录而失效；此修复尚未发布。
+打开窗口后，改动 `src/app.nim` 并保存即可[重新编译和替换窗口](development.md#windows-开发监听)。只启动一次用 `& $leaf run`。本节使用当前源码，已发布的 beta 请用下一节的安装流程。
 
-当前工作区的 `doctor` 与 Windows 构建共用资源编译器查找规则：优先使用 GCC 同目录的 `windres`，不存在时再查 `PATH`。因此将资源编译器单独加入 `PATH` 后，诊断也能显示其版本；确实找不到时 `tools.windres` 为 `null`。版本探测不代表应用构建已经通过，此修复尚未发布。
+`doctor` 退出 0 表示报告生成成功。若 `host_available` 为 `false`，按 `host_error` 排查。运行 `& $leaf doctor --json` 可查看完整报告。
+
+| 报告字段 | 检查与修复 |
+| --- | --- |
+| `nim`、`library` | 核对 Nim 和 Leaf 源码目录。可用 `NIM` 和 `LEAF_LIBRARY` 覆盖，后者指向包含 `leaf.nim` 的目录。相对路径按运行 CLI 时的目录解析。 |
+| `cc`、`windres` | 核对 GCC 和资源编译器路径。将包含两者的 MinGW-w64 `bin` 目录加入 `PATH`。优先在 GCC 旁查找 `windres.exe`，再查 `PATH`。 |
+| `tools` | 查看各工具的版本输出，缺失时为 `null`。Windows 应用即使使用 `--headless` 也要嵌入清单，GCC 和 windres 的 `--version` 均需成功。 |
+
+预检不编译应用。项目的 Nim 配置可能另选 GCC，请同时核对实际构建日志。
+
+若构建时报 `MinGW cannot represent these linker paths`，请将项目或输出目录改到当前 Windows ANSI 代码页能表示的路径（如 `C:\work\my-app`）后重新构建。
 
 ## 安装 Windows beta
 
@@ -38,7 +53,9 @@ cd my-app
 
 只有对应正式版本已存在时才使用 `-Channel release` 或 `-Version vX.Y.Z`；上述命令安装 Windows beta，使用前请核对本页已知限制和包内提交。默认 SDK 位于 `%LOCALAPPDATA%\Leaf\versions`，入口为 `%LOCALAPPDATA%\Leaf\bin\leaf.cmd`。支持 `-Prefix`、`-BinDir`、`-NoPath`、`-DownloadBase`。
 
-安装器经 HTTPS 下载并核对同一 Release 的 SHA256，再核对原生 SDK 元数据；失败不切换已有入口。校验和检测损坏，来源信任仍依赖 GitHub 仓库与 HTTPS。
+安装器经 HTTPS 下载并核对同一 Release 的 SHA256，再核对原生 SDK 元数据。仓库内的安装器还会在切换入口前检查应用清单，并直接运行新 SDK 的 Nim、GCC 和 windres 版本命令。上述检查失败会保留旧入口。校验和检测损坏，来源信任仍依赖 GitHub 仓库与 HTTPS。
+
+安装成功后，可复制安装器打印的 PowerShell 命令检查环境、创建 `my-app` 并启动窗口。示例直接引用本次安装的 `leaf.cmd`，使用 `-NoPath` 也适用。请选择可写且不存在同名项目的目录。
 
 依赖：Windows x64、PowerShell 5.1+、可写的用户目录，以及到 `raw.githubusercontent.com`、GitHub Release 下载地址和 `nim-lang.org` 的 HTTPS。SDK 自带 Nim 2.2.6 与标准库，安装器另行下载并校验 MinGW-w64 与独立的 `7zr.exe`；公开安装不要求预装 Nim、MinGW、7-Zip 或 Rust。`-NoPath` 不改用户 PATH，入口是 `-BinDir`（默认 `<Prefix>\bin`）下的 `leaf.cmd`，它直接调用本次安装的 `versions\<channel>-<id>\bin\leaf.exe`。
 

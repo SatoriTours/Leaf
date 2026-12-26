@@ -1,13 +1,14 @@
 ## Main executable resource, relative to the selected (possibly moved) SDK.
 import std/[os, json, strutils]
 import ./process_io
-when defined(windows): import ./windows_paths
+when defined(windows):
+  import std/[encodings, tempfiles]
+  import ./windows_paths
 
 const WindowsHeaderCompilerArgs* = [
   "--passC:-D_WIN32_WINNT=0x0A00", "--passC:-DWINVER=0x0A00"]
 
-proc gccFromBuildScript*(path:string):string =
-  let script=parseFile(path)
+proc gccFromBuildScript(script: JsonNode, path: string): string =
   proc executable(command:string):string =
     let argv=parseCmdLine(command)
     if argv.len==0:raise newException(IOError,"Nim produced an empty compiler command")
@@ -25,6 +26,30 @@ proc gccFromBuildScript*(path:string):string =
   for compilation in script["compile"]:
     if executable(compilation[1].getStr) != result:
       raise newException(IOError,"DPI manifest requires the same GCC for compilation and linking")
+
+proc gccFromBuildScript*(path: string): string =
+  gccFromBuildScript(parseFile(path), path)
+
+when defined(windows):
+  proc startWindowsLink*(path: string, response: var string): ManagedProcess =
+    # Nim 2.2 writes UTF-8 response files, but MinGW reads them in the Windows
+    # ANSI code page. Use the same linker and arguments as the actual build.
+    let script = parseFile(path)
+    let gcc = gccFromBuildScript(script, path)
+    let command = script["linkcmd"].getStr
+    let prefix = quoteShell(parseCmdLine(command)[0]) & " "
+    if not command.startsWith(prefix) or script["extraCmds"].len != 0:
+      raise newException(IOError, "Unsupported Nim linker command")
+    let args = command[prefix.len..^1].replace('\\', '/')
+    let encoding = getCurrentEncoding(uiApp = true)
+    let bytes = convert(args, encoding, "UTF-8")
+    if convert(bytes, "UTF-8", encoding) != args:
+      raise newException(IOError, "MinGW cannot represent these linker paths in " & encoding)
+    let (file, name) = createTempFile("leaf-link-", ".rsp", path.parentDir)
+    response = name
+    try: file.write(bytes)
+    finally: file.close()
+    startManaged(gcc, @["@" & name], script["currentDir"].getStr)
 
 proc findWindres*(gccPath: string): string =
   ## Keep environment diagnostics and actual manifest builds on the same lookup.

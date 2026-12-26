@@ -85,6 +85,11 @@ type Win32Calls* = object
   setProp*: proc(window: HWND, name: WidePtr, data: HANDLE): BOOL
     {.closure, raises: [CatchableError].}
 
+proc wheelScrollLines*(calls: Win32Calls, dpi: UINT): UINT =
+  ## Query on input so changes in Windows Settings take effect immediately.
+  if calls.systemParameters(SPI_GETWHEELSCROLLLINES, 0, addr result, 0, dpi) == 0:
+    result = 3
+
 proc systemWin32Calls*(): Win32Calls =
   result.registerClass = proc(windowClass: ptr WNDCLASSEXW): ATOM = RegisterClassExW(windowClass)
   result.unregisterClass = proc(name: WidePtr, instance: HINSTANCE): BOOL = UnregisterClassW(name, instance)

@@ -107,6 +107,16 @@ suite "CLI option parsing":
     check parseCli(@["--watch"]).watching
     check parseCli(@["--watch"]).kind == ccDeveloper
 
+  test "dev shares native watch diagnostics and keeps listening on initial failure":
+    let dev = parseCli(@["dev", "--trace", "--log-file", "dev.jsonl", "--dump-tree", "tree.json"])
+    check dev.kind == ccDeveloper and dev.watching and dev.retryInitial
+    check dev.runArgs == @["--trace", "--log-file", "dev.jsonl", "--dump-tree", "tree.json"]
+    check not parseCli(@["--watch"]).retryInitial
+    for args in [@["dev", "--target", "web"], @["dev", "--no-open"], @["dev", "--check"],
+        @["dev", "--headless"], @["dev", "--click", "button"], @["dev", "--stats"],
+        @["dev", "--trace", "--trace"], @["dev", "--log-file"], @["dev", "project"]]:
+      expect UiError: discard parseCli(args)
+
   test "database commands and version semantics":
     check parseCli(@["db", "init"]).databaseInit
     check parseCli(@["db", "init", "--dry-run"]).dryRun

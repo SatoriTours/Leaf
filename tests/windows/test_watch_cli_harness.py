@@ -1,6 +1,8 @@
 """Portable control-flow tests; these do not exercise Win32."""
-from contextlib import redirect_stderr
+from contextlib import ExitStack, redirect_stderr
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -8,6 +10,39 @@ import watch_cli as watch
 
 
 class Harness(unittest.TestCase):
+    def test_pin_unique_matches_the_doctor_image_and_rejects_ambiguity(self):
+        with TemporaryDirectory() as directory, ExitStack() as stack:
+            compiler = Path(directory) / "nim.exe"
+            unrelated = Path(directory) / "other" / "nim.exe"
+            unrelated.parent.mkdir()
+            compiler.touch()
+            unrelated.touch()
+            images = {10148: unrelated, 9628: compiler, 42: compiler}
+            def query(handle, flags, image, size):
+                image.value = str(images[handle])
+                return True
+            owned = watch.Processes.__new__(watch.Processes)
+            owned.stack, owned.handles = stack, {}
+            owned.k = SimpleNamespace(OpenProcess=lambda access, inherit, pid: pid,
+                                      QueryFullProcessImageNameW=query, CloseHandle=lambda h: None,
+                                      WaitForSingleObject=lambda h, timeout: 258)
+            self.assertEqual(owned.pin_unique([10148, 9628], compiler), 9628)
+            self.assertEqual(owned.handles, {9628: 9628})
+            for candidates in ([], [10148], [9628, 42]):
+                with self.assertRaises(AssertionError):
+                    owned.pin_unique(candidates, compiler)
+
+    def test_replacement_waits_for_its_complete_ready_record(self):
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / "events.jsonl"
+            log.write_bytes(
+                b'{"phase":"watch","status":"ready","details":{"generation":3,"pid":31}}\n'
+                b'{"phase":"watch","status":"ready","details":{"generation":4,')
+            self.assertIsNone(watch.event(log, "ready", 4))
+            with log.open("ab") as stream:
+                stream.write(b'"pid":42}}\n')
+            self.assertEqual(watch.event(log, "ready", 4)["pid"], 42)
+
     def test_condition_must_complete_before_deadline(self):
         clock = SimpleNamespace(now=0.0)
         def condition():

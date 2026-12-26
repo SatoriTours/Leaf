@@ -126,7 +126,7 @@ proc systemWheelLines*(host: Win32Host): int =
   if SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0'u32, addr lines,
       0'u32) == 0:
     return 3
-  if int32(lines) == WHEEL_PAGESCROLL: return -1   # page scroll policy
+  if lines == cast[UINT](WHEEL_PAGESCROLL): return -1   # page scroll policy
   int(lines)
 
 type

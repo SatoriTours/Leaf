@@ -1,6 +1,7 @@
 ## CI: run the platform's actual installer, relocated SDK smoke and failed update.
 import std/[os, tempfiles, strutils, uri, parseopt, tables]
 import ./[package_sdk, smoke_sdk]
+when defined(windows): import ../src/leaf/checksum
 
 type VerifyOptions* = object
   target*, channel*, version*, root*: string
@@ -19,7 +20,7 @@ proc verifySdkInstall*(options: VerifyOptions) =
   let location = mirror / "releases" / (if options.channel == "beta": "download/beta" else: "latest/download")
   copyDir(root / "dist/sdk", location)
   let prefix = base / "SDK 中文 with spaces"
-  let binDir = base / "commands"
+  let binDir = base / (when defined(windows): "developer's commands" else: "commands")
   var command, entry: string
   var arguments: seq[string]
   when defined(windows):
@@ -36,7 +37,13 @@ proc verifySdkInstall*(options: VerifyOptions) =
     arguments = @[root / "install.sh", "--channel", options.channel, "--prefix", prefix,
       "--bin-dir", binDir, "--download-base", fileUrl(mirror), "--no-path"]
     entry = binDir / "leaf"
-  stdout.write(checkedCommand(command, arguments))
+  let instructions = checkedCommand(command, arguments)
+  stdout.write(instructions)
+  when defined(windows):
+    let assignment = "$leaf = '" & entry.replace("'", "''") & "'"
+    for step in [assignment, "& $leaf doctor --json", "& $leaf init my-app", "& $leaf run"]:
+      if step notin instructions:
+        raise newException(ValueError, "missing PowerShell first-run command: " & step)
   let output = checkedCommand(entry, @["--version"])
   if options.version notin output or options.channel notin output:
     raise newException(ValueError, "installed version/channel mismatch: " & output)
@@ -58,6 +65,20 @@ proc verifySdkInstall*(options: VerifyOptions) =
     if rejected.exitCode == 0 or before != readFile(entry):
       raise newException(ValueError, "corrupt extractor changed the previous installation")
     writeFile(extractor, original)
+    # Even a checksummed toolchain must include its own resource compiler.
+    let incomplete = base / "incomplete"
+    createDir(incomplete / "mingw64/bin")
+    copyFile(sdk / "toolchain/mingw/bin/gcc.exe", incomplete / "mingw64/bin/gcc.exe")
+    let archive = mirror / "toolchains/mingw64.7z"
+    let originalHash = readFile(archive & ".sha256")
+    moveFile(archive, base / "original.7z")
+    discard checkedCommand("7z", @["a", "-mx=0", archive, "mingw64"], incomplete)
+    writeFile(archive & ".sha256", sha256File(archive))
+    let missing = runCommand(command, arguments)
+    if missing.exitCode == 0 or "windres.exe" notin missing.output or before != readFile(entry):
+      raise newException(ValueError, "missing windres update was not rejected safely: " & missing.output)
+    moveFile(base / "original.7z", archive)
+    writeFile(archive & ".sha256", originalHash)
   let extension = when defined(windows): ".zip" else: ".tar.gz"
   writeFile(location / ("leaf-sdk-" & options.target & extension), "broken update")
   let failed = runCommand(command, arguments)

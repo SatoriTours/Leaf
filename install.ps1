@@ -57,7 +57,7 @@ try {
     } finally { $zip.Dispose() }
     Expand-Archive -LiteralPath $archive -DestinationPath $staging
     $sdk = Join-Path $staging 'leaf-sdk'
-    foreach ($file in @('bin/leaf.exe', 'src/leaf.nim', 'sdk.json',
+    foreach ($file in @('bin/leaf.exe', 'src/leaf.nim', 'src/leaf/resources/windows/leaf_app.manifest', 'sdk.json',
                        'toolchain/nim/bin/nim.exe', 'toolchain/nim/lib/system.nim')) {
         if (-not (Test-Path -LiteralPath (Join-Path $sdk $file) -PathType Leaf)) { throw "SDK file missing: $file" }
     }
@@ -92,8 +92,17 @@ try {
     & $extractor x $ccArchive "-o$ccExtract" -y
     if ($LASTEXITCODE -ne 0) { throw 'MinGW extraction failed.' }
     $ccRoot = Join-Path $ccExtract 'mingw64'
-    if (-not (Test-Path -LiteralPath (Join-Path $ccRoot 'bin/gcc.exe'))) { throw 'MinGW compiler missing.' }
+    foreach ($tool in @('gcc.exe', 'windres.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $ccRoot "bin/$tool") -PathType Leaf)) {
+            throw "MinGW tool missing: $tool. Existing installation kept."
+        }
+    }
     Move-Item -LiteralPath $ccRoot -Destination (Join-Path $sdk 'toolchain/mingw')
+    # Probe the staged tools directly. PATH and NIM may still point to an old SDK.
+    foreach ($tool in @('nim/bin/nim.exe', 'mingw/bin/gcc.exe', 'mingw/bin/windres.exe')) {
+        & (Join-Path $sdk "toolchain/$tool") --version | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "$tool --version failed. Existing installation kept." }
+    }
     $installed = Join-Path $versions ($Channel + '-' + $id)
     Move-Item -LiteralPath $sdk -Destination $installed
     $entryTemp = Join-Path $BinDir ('.leaf-' + $id + '.cmd')
@@ -118,6 +127,15 @@ try {
     }
     Write-Host "Installed $Channel SDK: $installed"
     Write-Host "Command: $entryPath"
+    Write-Host 'Try these commands in PowerShell from a writable folder without a my-app directory:'
+    $quotedEntry = $entryPath.Replace("'", "''")
+    Write-Host "`$leaf = '$quotedEntry'"
+    Write-Host '& $leaf doctor --json'
+    Write-Host '& $leaf init my-app'
+    Write-Host 'if ($LASTEXITCODE -eq 0) {'
+    Write-Host '    Set-Location -LiteralPath my-app -ErrorAction Stop'
+    Write-Host '    & $leaf run'
+    Write-Host '}'
 } finally {
     if ($entryTemp -and (Test-Path -LiteralPath $entryTemp)) { Remove-Item -LiteralPath $entryTemp -Force }
     if ($staging -and (Test-Path -LiteralPath $staging)) { Remove-Item -LiteralPath $staging -Recurse -Force }

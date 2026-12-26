@@ -1,9 +1,12 @@
 ## Internal Unicode Win32 ABI. No C shim, toolkit, Runtime or business callbacks.
 when not defined(windows): {.error: "Win32 API requires Windows".}
 import std/winlean as lean
-import std/[os, strutils]
+import std/os
 
-const CommonControlsHeader* = (currentSourcePath.parentDir / "common_controls.h").replace('\\','/')
+# Even a Windows short path can contain Chinese characters. Pass it on the
+# compiler command line, not as UTF-8 bytes in generated C #include directives.
+{.passC: "-iquote" & quoteShell(currentSourcePath.parentDir).}
+const CommonControlsHeader* = "common_controls.h"
 
 type
   HWNDTag {.importc: "struct HWND__", header: "<windows.h>", incompleteStruct.} = object

@@ -197,6 +197,8 @@ Win32 下，`column`／`row` 默认继承父容器，`variant="primary"` 为内�
 
 固定行高使用 `rowHeight > 0`；变高列表以估计高度起步，再由宿主测量。列表最多十万项；离屏行只有**有限暖缓存**，淘汰或 source generation 更换会销毁旧 State。编辑状态保留和 source 替换的细则见上方进阶说明。
 
+Windows 上，虚拟列表和 [ScrollArea](ui/README.md#scrollarea纵向有限视口首片) 遵循系统滚轮设置。选“每次滚动一屏”时，每格与 PageUp 或 PageDown 移动相同距离，列表至少尝试移动一行。设置为 0 行时，滚轮不移动内容。高精度滚轮的小增量在列表中累计到一格后移动，在滚动区中按比例移动。
+
 ## 组件页面路由
 
 `newComponentRouter` 在初始化中创建，`renderPage(ctx, router)` 在 render 中输出页面。

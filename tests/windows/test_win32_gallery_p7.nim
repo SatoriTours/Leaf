@@ -4,17 +4,17 @@ import std/[math,options,strutils,unittest,widestrs]
 import leaf
 import leaf/[ui_thread,native_layout,backend_session,native_theme,styles]
 import leaf/backend as protocol
-import leaf/backends/win32/[api,host,backend]
+import leaf/backends/win32/[api,host,backend,calls]
 import ../../examples/component_gallery/[main,model,catalog]
 
 type Fixture=tuple[h:Win32Host,w:Win32Backend,s:BackendSession,rt:Runtime]
 
-proc mountApp(a:Application,width=850.0,height=720.0):Fixture =
+proc mountApp(a:Application,width=850.0,height=720.0,nativeCalls=systemWin32Calls()):Fixture =
   let activity=newUiScopeActivity()
   let rt=newRuntime(guardUiApplication(a,proc():uint64=uint64(GetCurrentThreadId()),activity))
   let h=createHost(a.title,DipSize(width:width,height:height),theme=galleryLight)
   h.setStartupScope(proc():bool=activity.busy or rt.installingUpdate or rt.installingHook)
-  let w=newWin32Backend(h)
+  let w=newWin32Backend(h,nativeCalls)
   let s=w.attachWin32Backend(rt,protocol.strict)
   w.bindSession(s)
   h.bindSession(s,proc():bool=activity.busy)
@@ -22,11 +22,11 @@ proc mountApp(a:Application,width=850.0,height=720.0):Fixture =
   w.safeListTurn()
   (h,w,s,rt)
 
-proc mountPage(id:string):Fixture =
+proc mountPage(id:string,nativeCalls=systemWin32Calls()):Fixture =
   var m=initialModel().selectDemo(id)
   for item in componentCatalog:
     if item.id==id:m.category=item.category
-  mountApp(galleryApplication(m))
+  mountApp(galleryApplication(m),nativeCalls=nativeCalls)
 
 proc close(f:Fixture) =
   f.h.destroyHost()
@@ -110,7 +110,14 @@ suite "P7 target windows and controlled events":
     finally:m.close()
 
   test "MessageScroller uses real scrollbar position, preserves a measured row, follows only the tail":
-    let f=mountPage("message-scroller")
+    # One notch followed by Up must leave the first row partially visible.
+    var native=systemWin32Calls()
+    let original=native.systemParameters
+    native.systemParameters=proc(action,param:UINT,value:pointer,flags,dpi:UINT):BOOL =
+      if action!=SPI_GETWHEELSCROLLLINES:return original(action,param,value,flags,dpi)
+      cast[ptr UINT](value)[]=2
+      1
+    let f=mountPage("message-scroller",native)
     try:
       let port=f.hwnd("viewport")
       f.hwnd("p7-batch").click()

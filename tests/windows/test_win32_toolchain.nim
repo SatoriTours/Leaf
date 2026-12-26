@@ -108,6 +108,16 @@ suite "real Cargo-free Win32 application builds":
     let repaired = build(project, output = root / "candidate.exe")
     check fileExists(repaired)
     check readFile(previous) == "previous executable"
+    # A watch edit changes the output directory but keeps the project cache.
+    let script = root / "target/nim/cache/candidate.json"
+    let cold = parseFile(script)["compile"].len
+    createDir(root / "next")
+    writeFile(entry, readFile(entry).replace("repaired", "edited"))
+    let next = build(project, output = root / "next/candidate.exe")
+    let warm = parseFile(script)["compile"].len
+    check warm > 0 and warm < cold
+    let run = execCmdEx(quoteShell(next))
+    check run.exitCode == 0 and run.output.strip == "edited"
 
   test "native and headless applications compile from a Unicode space dollar path":
     let root = createTempDir("leaf 原生 $ tools-", "")
@@ -153,11 +163,16 @@ suite "real Cargo-free Win32 application builds":
     var generated = ""
     for c in walkFiles(binary.parentDir / "cache" / "*.c"):
       generated.add(readFile(c))
+    # Also catch absolute includes on hosts whose short aliases happen to be ASCII.
+    check "#include \"canvas_bridge.h\"" in generated
     check "leaf_gpui_abi_version" notin generated
     check "gpui_bridge.nim" notin generated
     let headless = build(project, root / "headless.exe",
       some(resolveBuild(backendNative, headlessOnly=true)))
     check execCmdEx(quoteShell(headless) & " --check").exitCode == 0
+    for path in walkFiles(binary.parentDir / "cache" / "leaf-link-*.rsp"):
+      checkpoint "linker response file was not removed: " & path
+      fail()
 
   test "the acceptance form compiles and opens using its native project setting":
     let directory = createTempDir("leaf-form-sample-", "")

@@ -83,11 +83,13 @@ suite "T2 batch 1: native list viewport and scroll":
       let perNotch =
         if lines < 0: int(viewportDips / RowHeight) - 1
         else: lines
-      check perNotch >= 1
+      let beforeNotch = orderedRowTexts(port)
+      if lines != 0: check perNotch >= 1
       discard SendMessageW(port, WM_MOUSEWHEEL, WPARAM(0xFF88'u32 shl 16), 0)
       f.settle()
       let afterNotch = orderedRowTexts(port)
       check afterNotch.len >= 1
+      if lines == 0: check afterNotch == beforeNotch
       let expected = "item " & $perNotch
       if perNotch < int(ItemCount): check afterNotch[0] == expected
       # Partial deltas accumulate: nothing moves until the notch is completed.
