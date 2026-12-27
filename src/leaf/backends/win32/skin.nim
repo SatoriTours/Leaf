@@ -1951,12 +1951,15 @@ proc workbenchSeparatorMessage*(theme: NativeTheme, window: HWND, message: UINT,
   ## paint an etched frame on the non-client path independently of WM_PAINT.
   if not theme.buttonPresentation or
       message notin [0x000f'u32, 0x0318'u32]: return false
+  let highContrast = highContrastActive()
+  if theme.isShadcn and not highContrast and standardRole(window) == some(UiRole.separator):
+    return false # Standard separators composite the border over their parent.
   var paint: PaintStruct
   let dc = if message == 0x0318: cast[HDC](wp) else: BeginPaint(window, addr paint)
   if dc == nil: return false
   var bounds: RECT
   if GetClientRect(window, addr bounds) != 0:
-    let line = if highContrastActive(): GetSysColor(8) # COLOR_WINDOWTEXT
+    let line = if highContrast: GetSysColor(8) # COLOR_WINDOWTEXT
       else: colorRef(palette(theme).line)
     let previous = SetDCBrushColor(dc, line)
     discard FillRect(dc, addr bounds, cast[HBRUSH](GetStockObject(18)))
