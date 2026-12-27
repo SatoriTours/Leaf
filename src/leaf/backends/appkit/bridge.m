@@ -1,8 +1,22 @@
 #import <AppKit/AppKit.h>
+#include <math.h>
 #include <pthread.h>
 #include "bridge.h"
 
-@interface LeafClipView : NSView
+typedef struct {
+    uint32_t ink, accent, pressed, onAccent;
+    CGFloat font, height, radius;
+} LeafNeutral;
+
+static NSColor *rgb(uint32_t color) {
+    return [NSColor colorWithSRGBRed:((color >> 16) & 255) / 255.0
+        green:((color >> 8) & 255) / 255.0 blue:(color & 255) / 255.0 alpha:1];
+}
+
+@interface LeafClipView : NSView {
+@public
+    LeafNeutral neutral;
+}
 @end
 @implementation LeafClipView
 - (BOOL)isFlipped { return YES; }
@@ -11,9 +25,33 @@
 @interface LeafPushButton : NSButton {
 @public
     uint64_t handle, binding;
+    BOOL primary;
+    LeafNeutral style;
 }
 @end
 @implementation LeafPushButton
+- (void)drawRect:(NSRect)dirtyRect {
+    if (!style.font || !primary) {
+        [super drawRect:dirtyRect];
+        return;
+    }
+    // Keep NSButton tracking, keyboard activation and accessibility.
+    NSButtonCell *cell = (NSButtonCell *)self.cell;
+    NSColor *fill = rgb([cell isHighlighted] ? style.pressed : style.accent);
+    [[fill colorWithAlphaComponent:self.enabled ? 1 : 0.5] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds
+        xRadius:style.radius yRadius:style.radius] fill];
+    NSMutableParagraphStyle *paragraph = [[[NSMutableParagraphStyle alloc] init] autorelease];
+    paragraph.alignment = NSTextAlignmentCenter;
+    paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSDictionary *attributes = @{NSFontAttributeName: self.font,
+        NSForegroundColorAttributeName: rgb(style.onAccent), NSParagraphStyleAttributeName: paragraph};
+    CGFloat height = [self.title sizeWithAttributes:attributes].height;
+    NSRect line = NSInsetRect(self.bounds, 4, 0);
+    line.origin.y = NSMidY(self.bounds) - height / 2;
+    line.size.height = height;
+    [self.title drawInRect:line withAttributes:attributes];
+}
 @end
 
 typedef struct {
@@ -106,6 +144,19 @@ void *leaf_appkit_open(const char *title, size_t length, double width, double he
     }
 }
 
+void leaf_appkit_neutral(void *raw, int dark, uint32_t canvas, uint32_t ink,
+                         uint32_t accent, uint32_t pressed, uint32_t on_accent,
+                         double font, double height, double radius) {
+    @autoreleasepool {
+        if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) return;
+        LeafAppKitWindow *owner = raw;
+        owner->window.appearance = [NSAppearance appearanceNamed:
+            dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        owner->window.backgroundColor = rgb(canvas);
+        owner->content->neutral = (LeafNeutral){ink, accent, pressed, on_accent, font, height, radius};
+    }
+}
+
 void leaf_appkit_content(void *raw, double *width, double *height, double *scale) {
     @autoreleasepool {
         LeafAppKitWindow *owner = raw;
@@ -174,6 +225,7 @@ void *leaf_appkit_create(void *raw, int button, uint64_t handle, uint64_t bindin
         LeafAppKitWindow *owner = raw;
         LeafClipView *wrapper = clipView();
         if (!wrapper) return NULL;
+        wrapper->neutral = owner->content->neutral;
         NSControl *control;
         if (button) {
             LeafPushButton *push = [[LeafPushButton alloc] initWithFrame:NSZeroRect];
@@ -205,14 +257,20 @@ int leaf_appkit_write(void *raw, const char *text, size_t length, double font,
             encoding:NSUTF8StringEncoding] autorelease];
         if (!caption) return 0;
         NSControl *control = controlFor(raw);
-        control.font = [NSFont systemFontOfSize:font > 0 ? font : [NSFont systemFontSize]];
+        LeafNeutral style = ((LeafClipView *)raw)->neutral;
+        CGFloat size = font > 0 ? font : (style.font > 0 ? style.font : [NSFont systemFontSize]);
+        control.font = [NSFont systemFontOfSize:size];
         if ([control isKindOfClass:[LeafPushButton class]]) {
-            NSButton *button = (NSButton *)control;
+            LeafPushButton *button = (LeafPushButton *)control;
+            button->style = style;
+            button->primary = primary != 0;
+            if (style.font) button.font = [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
             button.title = caption;
             button.enabled = enabled != 0;
             button.bezelColor = primary ? NSColor.controlAccentColor : nil;
         } else {
             NSTextField *label = (NSTextField *)control;
+            if (style.font) label.textColor = rgb(style.ink);
             label.stringValue = caption;
             label.cell.usesSingleLineMode = single_line != 0;
             label.cell.wraps = single_line == 0;
@@ -227,6 +285,11 @@ void leaf_appkit_measure(void *raw, double available_width, double *width, doubl
         NSControl *control = controlFor(raw);
         NSCell *cell = control.cell;
         NSSize size = cell.cellSize;
+        LeafNeutral style = ((LeafClipView *)raw)->neutral;
+        if (style.font && [control isKindOfClass:[LeafPushButton class]]) {
+            NSSize title = [((LeafPushButton *)control).title sizeWithAttributes:@{NSFontAttributeName:control.font}];
+            size = NSMakeSize(ceil(title.width) + 32, MAX(style.height, ceil(title.height) + 8));
+        }
         if ([control isKindOfClass:[NSTextField class]] && cell.wraps && size.width > available_width) {
             CGFloat limit = MAX(1.0, available_width);
             size = [cell cellSizeForBounds:NSMakeRect(0, 0, limit, CGFLOAT_MAX)];

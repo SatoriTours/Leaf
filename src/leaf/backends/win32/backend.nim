@@ -117,6 +117,7 @@ type
     mediaPixels: Option[GalleryImagePixels]
     appliedPosition: Option[tuple[x, y, width, height: int]]
     pendingReflowPaint: bool
+    refreshingEditPaint: bool
     appliedContainer: ContainerFrame
     uncertainBars: set[bool] ## A write may have succeeded even when its readback failed.
     appliedClip: Option[PixelBox]
@@ -512,19 +513,20 @@ proc fontRole(win: Win32Backend, entity: MountedEntity): NativeFontRole =
   of ReadingRole.messageCaption: return captionFont
   of ReadingRole.paragraph, ReadingRole.listItem, ReadingRole.quote: return readingFont
   of ReadingRole.none: discard
-  if (win.theme.isPinePaper or win.theme.isWorkbench) and entity.kind == NodeKind.input and
+  if (win.theme.modernGeometry or win.theme.isWorkbench) and entity.kind == NodeKind.input and
       entity.props.control.multiline.get(false):
     return readingFont
   if win.theme.isWorkbench:
     if entity.kind == NodeKind.button: return defaultFont
     if entity.kind == NodeKind.text and entity.props.control.variant.get(variantDefault) == variantPrimary:
       return cardTitleFont
-  if win.theme.isPinePaper and entity.kind == NodeKind.button: return controlFont
+  if win.theme.modernGeometry and entity.kind == NodeKind.button: return controlFont
+  if win.theme.isShadcn and entity.kind in {NodeKind.checkbox, NodeKind.toggle}: return labelFont
   if win.theme != systemTheme and entity.kind == NodeKind.button: return captionFont
   if win.theme != systemTheme and entity.kind in {NodeKind.text, NodeKind.input}:
     case entity.props.control.variant.get(variantDefault)
     of variantPrimary: return headingFont
-    of variantSecondary: return captionFont
+    of variantSecondary: return if win.theme.modernGeometry: hintFont else: captionFont
     else: discard
   defaultFont
 
@@ -4826,8 +4828,8 @@ proc captureControl(win: Win32Backend, control: NativeControl, message: UINT,
         discard PostMessageW(win.host.windowHandle,WM_HOST_TICK,0,0)
     if win.hasWorkspace and control.armed and control.setterDepth==0 and
         (message==BM_CLICK or (entity.kind==NodeKind.input and
-          message in [WM_CHAR,WM_KEYDOWN,WM_SETTEXT,0x00c2'u32,0x00c7'u32,
-            0x0300'u32,0x0302'u32,0x0303'u32,0x0304'u32,WM_IME_STARTCOMPOSITION])) and
+          message in [WM_CHAR,WM_KEYDOWN,WM_SETTEXT,0x00c2'u32,EM_UNDO,
+            0x0300'u32,0x0302'u32,0x0303'u32,WM_UNDO,WM_IME_STARTCOMPOSITION])) and
         not win.session.workspaceInputEligible(control.handle):
       # Do not let an addressed hidden HWND start new input or replace native
       # content/Undo. IMM completion, focus and framework setters still run.
@@ -5249,15 +5251,34 @@ proc captureControl(win: Win32Backend, control: NativeControl, message: UINT,
       discard PostMessageW(win.host.windowHandle,WM_HOST_TICK,0,0)
     if message == 0x0007: win.syncFocusedListTraversal(control.window) # WM_SETFOCUS
     elif message == 0x0008: win.syncFocusedListTraversal(cast[HWND](wp)) # WM_KILLFOCUS
-    if control.entity.kind == NodeKind.text and readingTextMessage(win.theme,
-        control.window, message, wp, control.entity.props.control.readingRole): return 0
+    if control.entity.kind == NodeKind.text:
+      let role = control.entity.props.control.readingRole
+      if role != ReadingRole.none:
+        if readingTextMessage(win.theme, control.window, message, wp, role): return 0
+      elif labelMessage(win.theme, control.window, message, wp): return 0
     if control.entity.kind == NodeKind.separator and
         workbenchSeparatorMessage(win.theme, control.window, message, wp): return 0
     var paintReply: LRESULT
     if control.entity.props.standardUi.isSome and
         galleryMediaMessage(win.theme,control.window,message,wp,control.entity.props.standardUi.get,control.mediaPixels):
       return 0
-    if skinMessage(win.theme, control.window, message, wp, lp, paintReply): return paintReply
+    let composing = control.entity.kind == NodeKind.input and
+      control.editor.phase in {compositionStart, compositionUpdate, compositionResult}
+    let nativeEditPaint = composing and message in [0x000f'u32, 0x0318'u32]
+    if not nativeEditPaint and skinMessage(win.theme, control.window, message, wp, lp, paintReply):
+      return paintReply
+    let updateEditPaint = win.theme.isShadcn and control.entity.kind == NodeKind.input and
+      control.entity.document.isNone and not control.refreshingEditPaint and
+      (not composing or message in [WM_IME_STARTCOMPOSITION, WM_IME_ENDCOMPOSITION])
+    let editPaint = if updateEditPaint: captureEditPaint(control.window, message, wp)
+      else: EditPaintRefresh()
+    if editPaint.active: control.refreshingEditPaint = true
+    defer:
+      if editPaint.active:
+        try: refreshEditPaint(control.window, editPaint)
+        finally: control.refreshingEditPaint = false
+      elif updateEditPaint:
+        invalidateEditText(control.window, message)
     if win.captureNavigation(message, wp, lp):
       return if message == BackAppCommand: 1 else: 0
     if message == WM_COMMAND and win.command(control.window, wp, lp): return 0
@@ -5669,7 +5690,7 @@ const SingleLineLabel = 0x0c'u32 or 0x0200'u32 or 0x4000'u32
   # SS_LEFTNOWORDWRAP | SS_CENTERIMAGE | SS_ENDELLIPSIS.
 
 proc usesPresentation(win: Win32Backend, entity: MountedEntity): bool =
-  ((win.theme.isWorkbench or win.theme.isUnifiedTheme) and entity.kind == NodeKind.button) or
+  ((win.theme.buttonPresentation) and entity.kind == NodeKind.button) or
     (win.theme.hasRuntimeUiTheme and entity.props.standardUi.isSome and
       entity.props.standardUi.get.role in {UiRole.button, UiRole.galleryIcon, UiRole.galleryAvatar,
         UiRole.galleryMenuTrigger,UiRole.galleryTooltip,UiRole.galleryCommandItem,UiRole.galleryToastClose,
@@ -5733,7 +5754,7 @@ proc makeControl(win: Win32Backend, entity: MountedEntity): NativeControl =
   of NodeKind.progress: className = "msctls_progress32"
   of NodeKind.spinner: className = "msctls_progress32"; style = style or PBS_MARQUEE
   of NodeKind.separator:
-    if entity.props.standardUi.isNone and not (win.theme.isWorkbench or win.theme.isUnifiedTheme): style = style or SS_ETCHEDHOR
+    if entity.props.standardUi.isNone and not (win.theme.buttonPresentation): style = style or SS_ETCHEDHOR
   if entity.document.isSome:
     if win.richModule==nil:
       win.richModule=loadRichEdit()
@@ -5989,10 +6010,15 @@ proc properties(win: Win32Backend, control: NativeControl, entity: MountedEntity
   if old.props.control.readingRole != entity.props.control.readingRole:
     win.installFont(control, entity, 0)
     discard refreshSkin(control.window)
+  # Reuse only the standard paint metadata. The stock BUTTON, its command
+  # routing and the application's original node stay unchanged.
+  let visual = if win.theme.isShadcn and entity.props.standardUi.isNone and
+      entity.kind in {NodeKind.checkbox, NodeKind.toggle}:
+      some(StandardUiProps(role: if entity.kind == NodeKind.checkbox: UiRole.checkbox else: UiRole.switch))
+    else: entity.props.standardUi
   if old.props.standardUi != entity.props.standardUi or
-      standardRole(control.window) != (if entity.props.standardUi.isSome:
-        some(entity.props.standardUi.get.role) else: none(UiRole)):
-    if setStandardUi(control.window,entity.props.standardUi)==0:
+      standardRole(control.window) != (if visual.isSome: some(visual.get.role) else: none(UiRole)):
+    if setStandardUi(control.window,visual)==0:
       nativeError("SetPropW standard UI metadata")
     let pulseOnly=old.props.standardUi.isSome and entity.props.standardUi.isSome and
       old.props.standardUi.get.role==entity.props.standardUi.get.role and
@@ -6006,10 +6032,10 @@ proc properties(win: Win32Backend, control: NativeControl, entity: MountedEntity
       let group=inputGroupOf(control.window)
       if group!=nil and invalidateInputGroup(group)==0:nativeError("InvalidateRect input group")
   if win.theme != systemTheme and entity.kind in {NodeKind.checkbox, NodeKind.toggle} and
-      not checkColorsPrepared(control.window,entity.kind==NodeKind.checkbox and entity.props.standardUi.isNone and
+      not checkColorsPrepared(control.window,entity.kind==NodeKind.checkbox and visual.isNone and
         (d.fontSize.isSome or d.weight.isSome)):
     if entity.kind == NodeKind.toggle or
-        (entity.props.standardUi.isSome and entity.props.standardUi.get.role in
+        (visual.isSome and visual.get.role in
           {UiRole.checkbox, UiRole.radioGroupItem, UiRole.galleryToggle,UiRole.galleryDisclosureTrigger}):
       # Standard checkbox and switch both need v6 NM_CUSTOMDRAW.
       # Keep v6 theming enabled: classic BUTTON does not send NM_CUSTOMDRAW.
@@ -6228,9 +6254,9 @@ proc measureControl*(win: Win32Backend, entity: MountedEntity, available: DipSiz
       let height = if win.theme.isGallery or win.theme.isUnifiedTheme:
           galleryControlHeight(props.size)
         else: controlHeight(props.size)
-      if (win.theme.isGallery or win.theme.isUnifiedTheme) and
+      if (win.theme.isGallery or win.theme.isUnifiedTheme or win.theme.isShadcn) and
           entity.props.control.buttonIcon != ButtonIcon.none:
-        result.width += GalleryButtonIconSize + GalleryButtonIconGap
+        result.width += (if win.theme.modernGeometry: NativeButtonIconSize else: GalleryButtonIconSize) + GalleryButtonIconGap
       result.height=max(height,result.height+8)
       if props.size.iconOnly: result.width=height
       # Command rows fill the bounded viewport; their native painter ellipsizes.
@@ -6254,7 +6280,7 @@ proc measureControl*(win: Win32Backend, entity: MountedEntity, available: DipSiz
   let hint = entity.props.control.placeholder.get("")
   let checked = entity.props.control.checked.get(false)
   let enabled = entity.props.control.enabled.get(true)
-  let hasIcon = (win.theme.isWorkbench or win.theme.isUnifiedTheme) and
+  let hasIcon = (win.theme.buttonPresentation) and
     entity.props.control.buttonIcon != ButtonIcon.none
   let singleLine = entity.props.control.singleLine
   let multiline = entity.kind == NodeKind.input and entity.props.control.multiline.get(false)
@@ -6287,7 +6313,14 @@ proc measureControl*(win: Win32Backend, entity: MountedEntity, available: DipSiz
     result = win.measurement.measureInput(label, hint,
       (if control == nil: nil else: control.window), selected=font, editStyle=editStyle)
   of NodeKind.checkbox, NodeKind.toggle:
-    result = win.measurement.measureCheckbox(label, checked, not enabled, font)
+    if win.theme.isShadcn:
+      let role = if entity.kind == NodeKind.checkbox: UiRole.checkbox else: UiRole.switch
+      let glyph = checkMetrics(role, UiSize.normal)
+      result = win.measurement.measureText(label, role=fontKey.role, font=font)
+      result.width += glyph.width + (if label.len > 0: 8.0 else: 0.0)
+      result.height = max(20.0, result.height)
+    else:
+      result = win.measurement.measureCheckbox(label, checked, not enabled, font)
     if win.theme != systemTheme and entity.kind == NodeKind.toggle:
       let caption = win.measurement.measureText(label)
       result.width = max(result.width, caption.width + 48)
@@ -6303,8 +6336,7 @@ proc measureControl*(win: Win32Backend, entity: MountedEntity, available: DipSiz
       result = win.measurement.measureText(label, role=fontKey.role, font=font)
       result.width += 2 * NativeButtonInset + 2
       if hasIcon:
-        result.width += (if win.theme.isPinePaper: GalleryButtonIconSize + GalleryButtonIconGap
-          else: NativeButtonIconSize + NativeButtonIconGap)
+        result.width += NativeButtonIconSize + (if win.theme.modernGeometry: GalleryButtonIconGap else: NativeButtonIconGap)
       result.height = max(NativeButtonHeight, result.height + 8)
   else:
     result = win.measurement.measureText(if label.len == 0: "Mg" else: label,
@@ -6461,7 +6493,7 @@ proc placeControl(win: Win32Backend, control: NativeControl,
       let previous = control.appliedPosition.get
       let widthChanged = previous.width != position.width
       let reflow = reading or (control.entity.kind == NodeKind.text and control.entity.props.control.singleLine)
-      let rounded = win.theme.isPinePaper and
+      let rounded = win.theme.modernGeometry and
         (control.entity.kind == NodeKind.button or control.entity.props.control.variant == some(variantSelected))
       if (reflow and widthChanged) or (rounded and (widthChanged or previous.height != position.height)):
         control.pendingReflowPaint = true
@@ -8763,6 +8795,7 @@ proc dispose(win: Win32Backend) =
       " controls after release")
   if win.carouselHosts.len!=0:fail("native Gallery timer host still owned after release")
   if win.speechHolder!=nil or win.speeches.len!=0:fail("Speech resources still owned after release")
+  releaseCaptions()
   win.closed = true
 proc newWin32Backend*(host: Win32Host, calls: Win32Calls = systemWin32Calls(),
     renderer = CanvasRenderer.hardware): Win32Backend =
@@ -8873,6 +8906,7 @@ proc newWin32Backend*(host: Win32Host, calls: Win32Calls = systemWin32Calls(),
       if win.session != nil: win.session.dispose()
       elif not win.closed and win.rebound: fail("NeedsContext: unobserved retained Session cannot release startup owner")
       else: win.dispose()))
+  retainCaptions()
   var common = INITCOMMONCONTROLSEX(dwSize: DWORD(sizeof(INITCOMMONCONTROLSEX)), dwICC: ICC_PROGRESS_CLASS or 0x0f'u32) # ICC_BAR_CLASSES includes trackbar
   if initControls(addr common) == 0: nativeError("InitCommonControlsEx")
   win

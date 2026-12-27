@@ -168,13 +168,17 @@ let FormPage = defineComponent[int, State[Form]]("FormPage",
 
 验证入口见 [验证范围](verification.md#web-虚拟列表与-scrollarea)；`tests/js/fixtures/docs_scroll_app.nim` 将上述两个片段组合为可构建页面，由回归脚本实际构建、挂载、点击列表按钮并编辑滚动区输入框。
 
+### 桌面主题
+
+桌面 `app(...)` 默认使用 [shadcn/ui New York · Neutral](ui/README.md) 浅色（`shadcnLight`），已有应用重新编译时也会生效。深色用 `.withNativeTheme(shadcnDark)`，系统外观用 `.withNativeTheme(systemTheme)`。显式指定的主题优先。Win32 高对比模式使用系统绘制。各平台支持的控件不同，详见 [macOS 验收范围](native-macos-validation.md)。
+
 ### 松石主题
 
-用 `app.withTheme(pinePaperTheme())` 选择暖白浅色，传入 `ThemeMode.dark` 选择石墨深色；对应的原生枚举是 `leafLight`、`leafDark`。未选择主题的应用仍用系统外观，旧的 `matsuLight`／`matsuDark` 和 `workbenchLight`／`workbenchDark` 仍可显式选择。Win32 高对比模式使用系统绘制。
+用 `app.withTheme(pinePaperTheme())` 选择暖白浅色，传入 `ThemeMode.dark` 选择石墨深色；对应的原生枚举是 `leafLight`、`leafDark`。旧的 `matsuLight`／`matsuDark` 和 `workbenchLight`／`workbenchDark` 仍可显式选择。
 
 组件渲染时可用 `ctx.applicationTheme` 读取当前应用最终配置的启动主题（与 `runtime.applicationTheme` 相同）。它反映创建 Runtime 前的 `withNativeTheme` 或 `withTheme` 覆盖，不跟踪窗口内的运行期明暗切换。
 
-Win32 下，`column`／`row` 默认继承父容器，`variant="primary"` 为内容表面，`"secondary"` 为面板，`"selected"` 标出选中行。松石用圆角底色标出选中行，键盘焦点另有描边。单个导航项可用铺满行的 `button(..., variant="ghost", leading=true)`；多行摘要可给容器留 6 DIP 上下内边距，让子控件避开圆角。按钮默认是主操作，次操作用 `"secondary"`，低频工具用 `"ghost"`。输入框的 `"primary"` 和 `"ghost"` 分别适合标题和正文，聚焦时显示边框；`"danger"` 用于校验错误，应同时提供错误说明。见 [Leaf Notes](../examples/native_notes/README.md)。
+Win32 下，`column`／`row` 默认继承父容器，`variant="primary"` 为内容表面，`"secondary"` 为面板，`"selected"` 标出选中行。松石用圆角底色标出选中行，键盘焦点另有描边。单个导航项可用铺满行的 `button(..., variant="ghost", leading=true)`；多行摘要可给容器留 8 DIP 上下内边距，让子控件避开圆角。按钮默认是主操作，次操作用 `"secondary"`，低频工具用 `"ghost"`。输入框的 `"primary"` 和 `"ghost"` 分别适合标题和正文，聚焦时显示边框；`"danger"` 用于校验错误，应同时提供错误说明。见 [Leaf Notes](../examples/native_notes/README.md)。
 
 <details>
 <summary>DSL、样式与容器组合规则</summary>

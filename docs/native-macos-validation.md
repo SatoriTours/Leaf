@@ -2,7 +2,7 @@
 
 仅支持普通 `column` / `row`、AppKit 标签和按钮。正式 `leaf init` 模板无需修改：
 标题的 `font_size: 26`、容器的 `padding: 24` / `gap: 12` 和 `Add` 的
-默认 `primary` 变体均在此范围内。此入口不是 iOS、主题或 Windows 控件的 macOS 移植。
+默认 `primary` 变体均在此范围内。默认使用[桌面主题](nim-api.md#桌面主题)，仅为这些控件提供 Neutral 浅深色。
 
 ## 在获准的 Mac 上验证
 
@@ -25,9 +25,10 @@ leaf run --target macos
 
 - 用 `file target/nim/app`、`otool -L target/nim/app` 确认真正的 Mach-O 及
   AppKit 链接。用鼠标点 `Add` 两次，看到 `Count: 0 → 1 → 2`。
-  检查标题为 26 点，中文资源没有乱码或遮挡，按钮使用原生外观，且同一个
+  检查标题为 26 点，中文资源没有乱码或遮挡，主按钮为黑底白字、圆角 6 点、高度至少 36 点，且同一个
   NSButton 在两次更新中仍有效。如需直接核对对象地址，用已获准的本地调试器
   观察两次 `recordClick:` 的 `sender`。
+- 分别用 `.withNativeTheme(shadcnDark)` 和 `.withNativeTheme(systemTheme)` 复验深色与系统外观。启动时已开启增强对比度的窗口应保留系统绘制。
 - 点窗口关闭按钮，进程应退出且不再投递输入；再启动应显示 `Count: 0`。
   运行下文的 typed 宿主测试补核进程内 Runtime 重挂与旧绑定拒绝。
 - 从另一个目录用绝对路径启动 `<project>/target/nim/app`，确认中文资源和窗口

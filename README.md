@@ -47,7 +47,7 @@ cd examples/bookshelf
 
 - [预约](examples/booking/README.md)：绑定姓名和日期，用可复用的步进器限制人数。
 - [读书清单](examples/reading_list.nim)：把列表和编辑器拆成可复用组件；编辑草稿，点保存才更新内存中的清单。
-- [Leaf Notes](examples/native_notes/README.md)：默认使用松石深色主题。左栏搜索、中栏浏览摘要和日期、右栏默认阅读，点“编辑”进入原生输入框；点保存才把正文和标题写入 SQLite。
+- [Leaf Notes](examples/native_notes/README.md)：默认使用 shadcn/ui Neutral 浅色主题。左栏搜索、中栏浏览摘要和日期、右栏默认阅读，点“编辑”进入原生输入框；点保存才把正文和标题写入 SQLite。
 
 <p align="center">
   <picture>

@@ -1,4 +1,4 @@
-## Run the generated artifact. A missing opt-in theme or unsupported inactive
+## Run the generated artifact. An incorrect default theme or unsupported inactive
 ## nav variant must not silently turn a newly scaffolded native app into stock UI.
 import ./[cleanup_support, migration_compile_support, scaffold_headless_support]
 import std/[unittest, os, tempfiles]
@@ -26,7 +26,7 @@ let db = database_config.openApplicationDatabase(":memory:")
 let app = createApplication(db)
 case paramStr(1)
 of "theme":
-  doAssert app.nativeTheme == matsuLight
+  doAssert app.nativeTheme == shadcnLight
 of "navigation":
   let rt = newRuntime(app)
   # Runtime is disposed below after the navigation checks.
@@ -35,7 +35,7 @@ of "navigation":
       let node = rt.find("nav_" & name).node
       let props = normalizeProps(node)
       doAssert checkTypedCapabilities(name, node.kind, props,
-        win32Capabilities(matsuLight), strict).len == 0
+        win32Capabilities(shadcnLight), strict).len == 0
       doAssert node.attributes["variant"] == (if name == active: "primary" else: "secondary")
   checkNav("home")
   doAssert rt.dispatch("nav_search", Event(kind: click))
@@ -69,7 +69,7 @@ suite "generated App theme and native navigation":
   setup:
     if compiled.code != 0: checkpoint compiled.output
     require compiled.code == 0
-  test "generated application opts in without changing the framework default":
+  test "generated application inherits the desktop Neutral default":
     let ran = runManagedBounded(compiled.binary, @["theme"], base, seconds=15)
     checkpoint ran.output
     check ran.code == 0

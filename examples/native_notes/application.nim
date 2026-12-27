@@ -207,9 +207,12 @@ let
   editorPane = style({"width":"278", "flex_grow":"0.607", "height":"full"})
   panelContent = style({"width":"full", "height":"full", "padding":"12", "gap":"4"})
 
-proc strip(items: seq[Node], key: string, inset = "6"): Node =
-  row(items, key=key, styles=style({"width":"full", "height":"48",
-    "px":inset, "py":"8", "gap":"4", "align":"center"}))
+proc usesRoundedLayout(theme: NativeTheme): bool = theme.isShadcn or theme.isPinePaper
+
+proc desktopToolbar(theme: NativeTheme, items: seq[Node], key: string, inset = "6"): Node =
+  row(items, key=key, styles=style({"width":"full",
+    "height":(if theme.usesRoundedLayout: "56" else: "48"),
+    "px":inset, "py":(if theme.usesRoundedLayout: "12" else: "8"), "gap":"4", "align":"center"}))
 
 proc mobileToolbar(items: seq[Node], key: string): Node =
   row(items, key=key, styles=style({"width":"full", "height":"52",
@@ -219,14 +222,14 @@ proc divider(key: string): Node =
   separator(key=key, styles=style({"width":"full", "height":"1"}))
 
 proc navigationStyle(theme: NativeTheme, selected = false): Styles =
-  if not theme.isPinePaper: return navigationControl
-  style({"width":"full", "height":"34", "font_size":"13",
+  if not theme.usesRoundedLayout: return navigationControl
+  style({"width":"full", "height":"36", "font_size":"14",
     "weight":(if selected: "semibold" else: "normal")})
 
 proc navigationItem(label, key: string, selected: bool, action: Callback,
                     theme: NativeTheme, icon: ButtonIcon): Node =
   let variant = if not selected: "default"
-    elif theme.isWorkbench or theme.isPinePaper: "selected"
+    elif theme.isWorkbench or theme.usesRoundedLayout: "selected"
     else: "primary"
   column(@[button(label, key=key, variant="ghost", styles=theme.navigationStyle(selected),
     onClick=action, icon=icon, leading=true)], key=key & "-surface", variant=variant,
@@ -234,11 +237,11 @@ proc navigationItem(label, key: string, selected: bool, action: Callback,
 
 proc noteCard(note: Note, selected: bool, isDirty: bool, theme: NativeTheme,
               desktop: bool, onSelect: Callback): Node =
-  let paper = desktop and theme.isPinePaper
+  let paper = desktop and theme.usesRoundedLayout
   let id = note.id
   let previewDate = if note.updated.len >= 10: note.updated[5 .. 9].replace("-", "/")
     else: note.updated
-  let titleStyle = if theme.isPinePaper:
+  let titleStyle = if theme.usesRoundedLayout:
       style({"width":"full", "height":"32", "font_size":(if paper: "15" else: "14"),
         "weight":(if selected: "semibold" else: "medium")})
     else: navigationControl
@@ -258,15 +261,15 @@ proc noteCard(note: Note, selected: bool, isDirty: bool, theme: NativeTheme,
           styles=style({"width":"40", "height":"18"}))],
         styles=style({"width":"full", "height":"18", "gap":"4"}))],
       key="details-" & $id,
-      styles=(if paper: style({"width":"full", "px":"8", "gap":"2"})
+      styles=(if paper: style({"width":"full", "px":"8", "gap":"4"})
               else: style({"width":"full", "px":"8", "py":"4", "gap":"4"})))],
     key="card-" & $id, variant=(if not selected: "secondary"
-    elif theme.isWorkbench or theme.isPinePaper: "selected" else: "primary"),
-    # Keep child HWNDs clear of the rounded corners without growing the row.
-    styles=(if paper: style({"width":"full", "height":"82", "py":"6"})
+    elif theme.isWorkbench or theme.usesRoundedLayout: "selected" else: "primary"),
+    # Keep the native title and metadata inside both rounded corners.
+    styles=(if paper: style({"width":"full", "height":"88", "py":"8"})
             else: style({"width":"full", "height":"80"})))
   column(@[card], key="row-" & $id, variant="secondary",
-    styles=(if paper: style({"width":"full", "height":"86", "px":"8", "py":"2"})
+    styles=(if paper: style({"width":"full", "height":"92", "px":"8", "py":"2"})
             else: style({"width":"full", "height":"86", "padding":"3"})))
 
 proc buildEditFields(note: Note, metadata: string, editorVersion: uint64,
@@ -377,9 +380,9 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
                 result.editing = false
                 result.status = ""
                 result.bumpEditorVersion())),
-      rowHeight=86, overscan=1,
+      rowHeight=(if theme.usesRoundedLayout: 92 else: 86), overscan=1,
       styles=style({"width":"full", "height":"full", "flex_grow":"1"}))
-    let listHeader = strip(@[
+    let listHeader = theme.desktopToolbar(@[
       text((if model.tag.len > 0: model.tag else: model.view.viewLabel),
         key="listHeading", variant="primary", styles=paneTitle, singleLine=true),
       text($shown.len & " 份笔记", key="resultCount", variant="secondary",
@@ -394,7 +397,7 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
     var editor: Node
     if currentIndex < 0:
       editor = column(@[
-        strip(@[text("笔记正文", variant="secondary", styles=navigationControl)], "editorToolbar"),
+        theme.desktopToolbar(@[text("笔记正文", variant="secondary", styles=navigationControl)], "editorToolbar"),
         divider("editorDivider"),
         column(@[text("未选择笔记", key="emptyEditor", variant="primary", styles=navigationControl),
         text("从列表选择笔记，或新建一份。", key="emptyHint", variant="secondary",
@@ -444,24 +447,25 @@ let NotebookView = defineComponent[NotesConfig, State[Notebook]]("LeafNotes",
           # Key the parent by document so a new note never inherits scroll offset.
           key="read-document-" & $note.id,
           styles=style({"width":"full", "height":"full",
-            "px":(if theme.isPinePaper: "23" else: "17"), "py":"20", "align":"center"}))
-      editor = column(@[strip(commands, "editorToolbar"), divider("editorDivider"), content,
+            "px":(if theme.usesRoundedLayout: "31" else: "17"),
+            "py":(if theme.usesRoundedLayout: "26" else: "20"), "align":"center"}))
+      editor = column(@[theme.desktopToolbar(commands, "editorToolbar"), divider("editorDivider"), content,
         divider("statusDivider"),
         row(@[text(status, key="saveStatus", variant=(if model.status.len > 0: "danger" else: "secondary"),
           singleLine=true, styles=style({"width":"full", "height":"18"}))],
           styles=style({"width":"full", "height":"32", "py":"6",
-            "px":(if theme.isPinePaper: "16" else: "6")}))],
+            "px":(if theme.usesRoundedLayout: "16" else: "6")}))],
         key="editor", variant="primary", styles=editorPane)
     var heading: seq[Node]
-    if theme.isPinePaper:
+    if theme.usesRoundedLayout:
       heading.add(icon(ButtonIcon.leaf, "叶", key="leafMark"))
     heading.add(text("笔记库", key="space", variant="primary", styles=paneTitle, singleLine=true))
     host(row(@[
       column(@[
-        strip(heading, "navigationHeader", if theme.isPinePaper: "12" else: "6"),
+        theme.desktopToolbar(heading, "navigationHeader", if theme.usesRoundedLayout: "12" else: "6"),
         divider("navigationDivider"),
-        column(navigation, styles=(if theme.isPinePaper:
-          style({"width":"full", "height":"full", "padding":"12", "gap":"8"})
+        column(navigation, styles=(if theme.usesRoundedLayout:
+          style({"width":"full", "height":"full", "padding":"12", "gap":"12"})
           else: panelContent))],
         key="navigation",
         styles=style({"width":"112", "flex_grow":"0.151", "height":"full"})),
@@ -733,7 +737,7 @@ let MobileNotebookView = defineComponent[NotesConfig, MobileNotebookModel]("Leaf
     holder.renderModel = ctx.value(holder.state)
     renderNavigation(ctx, holder.router, key = "navigation"))
 
-proc notesApp*(storage: NotesStore, theme = leafDark,
+proc notesApp*(storage: NotesStore, theme = shadcnLight,
                mobile = defined(android), persistDrafts = mobile,
                ownStorage = false): Application =
   let cfg = NotesConfig(storage: storage, mobileTheme: theme, mobile: mobile,

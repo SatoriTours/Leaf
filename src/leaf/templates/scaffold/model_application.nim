@@ -1,4 +1,5 @@
 import leaf
+when defined(android): import leaf/native_theme
 import leaf/app_resources
 import leaf/model
 import leaf/sqlite as storage
@@ -25,5 +26,6 @@ proc createApplication*(database: storage.Database = nil,
       ShellModel(router: newComponentRouter(ctx, applicationRoutes(), generatedPages())),
     proc(ctx: ComponentContext, p: int, model: ShellModel): UiDescription =
       renderShell(ctx, model.router))
-  app(shell, 0, title = ApplicationTitle, width = WindowWidth, height = WindowHeight,
-    executionScope = executionScope).withNativeTheme(matsuLight)
+  result = app(shell, 0, title = ApplicationTitle, width = WindowWidth, height = WindowHeight,
+    executionScope = executionScope)
+  when defined(android): result = result.withNativeTheme(matsuLight)

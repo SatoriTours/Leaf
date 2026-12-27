@@ -19,7 +19,7 @@ let settings = standard.card(@[
     standard.button("取消", variant=UiVariant.outline)])])
 ```
 
-Win32 下需显式选择非系统主题。上例可用 `.withNativeTheme(shadcnLight)` 或 `shadcnDark` 保持 Neutral 外观，也可用[松石 Pine Paper](../nim-api.md#松石主题)。未声明标准角色能力的后端会拒绝，而不是降级为旧样式。
+Win32 默认使用[桌面主题](../nim-api.md#桌面主题)，可直接运行上例。未声明标准角色能力的后端会拒绝，而不是降级为旧样式。
 
 Button 支持 default／destructive／outline／secondary／ghost／link、normal／xs／sm／lg 及 icon 尺寸。icon 尺寸只约束方形布局。独立矢量标记可用 `leaf/ui/icons` 的 `icon(ButtonIcon.leaf, "叶")`，文字提供可访问名称；link 仍是按钮，不承诺浏览器链接语义。loading 禁止激活，不自动增加动画。Input 继续使用系统 EDIT，支持 controlled onChange、invalid、resetToken；不是自绘输入实现。Textarea 明确使用 multiline EDIT、默认最小64 DIP，`height=96` 可指定本页高度；不是自动内容高度／可拖拽 CSS textarea。它保留原生换行、撤销及选区。Label／Field 提供垂直分组、邻接原生标签及字段消息；受限的原生文字可访问性见下文，不包含完整 orientation／fieldset／ARIA 关系。
 
@@ -57,7 +57,11 @@ Button／Input／Textarea 的 3 DIP 外侧焦点环使用单一 owned、非激�
 
 ## 本页视觉实现与限制
 
-标准主题显式请求 Windows `Microsoft YaHei UI` 无衬线字体，并设置每字体灰阶抗锯齿 quality（非强制子像素 ClearType）；标题／CardTitle 使用该 CJK 字体的实际 Bold700 字重（对认可稿的原生视觉适配，非上游600的逐字重等价）；测量和 HWND 共享同一 HFONT，不改系统字体／缩放设置或旧 system／matsu 字体。验收 VM 已核该字体存在，并在进程内核对实际实现字体与中文 glyph；其它机器的 GDI fallback 不保证与浏览器一致。Card／操作区采用本页获批稿的14 DIP圆角及细分区线；无CSS阴影等价实现。保留系统标题栏。
+Win32 的 Neutral 主题使用 `Microsoft YaHei UI`。标签、标题、按钮、复选框和提示文字优先使用 DirectWrite 灰阶抗锯齿。普通 Input、标准 Input 和 Textarea 使用原生 EDIT 的字符坐标与可视行绘制支持的文字，聚焦、失焦、选择及滚动时沿用同一套灰阶渲染。文字、光标及其闪烁、选区、输入法、撤销、滚动条和辅助功能仍由原生 EDIT 管理。
+
+输入法组合、高对比、显式系统主题、密码、复杂文字整形、替代字体及超出绘制限制的行使用系统绘制。带格式和链接的 RichEdit 文档视图保留其原生渲染。
+
+Neutral 多行 EDIT 的滚动条空间固定。内容未超出可视范围时，该区域延续编辑框背景。内容溢出后显示系统滚动条，可拖动和滚动。
 
 Windows 将单行 EDIT 暴露为 UIA `Edit + ValuePattern`，本页多行 EDIT 则是 `Document + TextPattern`（可编辑、非只读），不是 ValuePattern；使用系统 provider，不伪造同一种角色。实际 Name／LabeledBy／异步 SetFocus、按钮 Invoke／禁用已用独立编译 CLR 客户端在本次浅深构建自测。错误文案现可通过字段 HelpText 查询；完整关系型错误描述和读屏器现场仍未支持。
 
@@ -93,9 +97,7 @@ Windows Dynamic Annotation 为真实 HWND 的系统代理补充 Name／HelpText 
 ## 运行期窗口主题（shadcn 浅／深受限子集）
 
 `standard.theme(mode: UiColorMode, child: Node, key = "")` 是 Leaf 的显式窗口根配置辅助器，
-不是上游 registry 新增组件或局部 ThemeProvider。应用仍须先用
-`.withNativeTheme(shadcnLight)` 或 `.withNativeTheme(shadcnDark)` 选择标准组件窗口；
-默认 system／旧 matsu 不变，也不能借根声明跨主题族切换。
+不是上游 registry 新增组件或局部 ThemeProvider。桌面默认从 `shadcnLight` 启动，根声明只在同一主题族内切换明暗。
 
 ```nim
 # 在组件 render 中用 ctx.value(model).mode 代替这里的固定 dark；

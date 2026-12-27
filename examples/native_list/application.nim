@@ -2,6 +2,7 @@
 ## The database is borrowed; main owns it until run() has closed the Runtime.
 import std/strutils
 import leaf/[core, widgets, components, native_theme]
+from leaf/ui_contract import UiRole
 import ./store
 
 type
@@ -20,48 +21,54 @@ let ItemRow = defineComponent[RowProps, State[Draft]]("NativeListItem",
     let suffix = $props.id
     let failed = current.status.startsWith("保存失败")
     let pending = current.status == "未保存" or failed
+    let themed = ctx.applicationTheme != systemTheme
+    let setDone: Callback = proc(event: Event) =
+      discard state.update(proc(value: Draft): Draft =
+        result = value
+        result.item.done = event.checked
+        result.status = "未保存")
+    let completion = if themed:
+        # The standard checkbox role with a full-height clickable caption.
+        core.ui(NodeKind.checkbox, text = "完成", key = "done-" & suffix,
+          attributes = style({"ui_role": $UiRole.checkbox, "checked": $current.item.done}),
+          styles = style({"height": "36", "width": "60"}), onChange = setDone)
+      else:
+        checkbox("完成", current.item.done, key = "done-" & suffix, onChange = setDone,
+          styles = style({"height": "36", "width": "60"}))
+    let save = button("保存", key = "save-" & suffix,
+      variant = (if pending: "primary" else: "ghost"),
+      styles = style({"width": "68", "height": "36"}),
+      onClick = proc(event: Event) =
+        var status = "已保存"
+        try:
+          props.storage.saveItem(current.item)
+        except DatabaseError as error:
+          status = "保存失败：" & error.msg
+        let outcome = status
+        discard state.update(proc(value: Draft): Draft =
+          result = value
+          result.status = outcome))
+    let fields = row(@[
+      text("#" & align(suffix, 4, '0'), key = "title-" & suffix, singleLine = true,
+        variant = "secondary", styles = style({"width": "56", "height": "20", "font_size": "13"})),
+      input(current.item.note, key = "edit-" & suffix, placeholder = "添加备注",
+        variant = (if themed: "ghost" else: "default"),
+        styles = style({"width": "full", "height": "36"}),
+        onChange = proc(event: Event) =
+          discard state.update(proc(value: Draft): Draft =
+            result = value
+            result.item.note = event.value
+            result.status = "未保存")),
+      text(current.status, key = "status-" & suffix, singleLine = true,
+        variant = (if failed: "danger" else: "secondary"),
+        styles = style({"width": (if failed: "144" else: "60"), "height": "20", "font_size": "13"})),
+      completion, save],
+      key = "fields-" & suffix,
+      styles = style({"width": "full", "height": "59", "px": "12", "gap": "12", "align": "center"}))
     host(column(@[
-      row(@[
-        text("记录 " & suffix, key = "title-" & suffix, singleLine = true,
-          styles = style({"width": "96", "height": "20", "weight": "semibold"})),
-        text(current.status, key = "status-" & suffix, singleLine = true,
-          variant = (if failed: "danger" else: "secondary"),
-          styles = style({"width": "full", "height": "20"}))],
-        key = "label-" & suffix, styles = style({"width": "full", "gap": "8"})),
-      row(@[
-        input(current.item.note, key = "edit-" & suffix,
-          placeholder = "输入中文或 emoji，点击保存后才写入 SQLite",
-          styles = style({"width": "full", "height": "40"}),
-          onChange = proc(event: Event) =
-            discard state.update(proc(value: Draft): Draft =
-              result = value
-              result.item.note = event.value
-              result.status = "未保存")),
-        checkbox("完成", current.item.done, key = "done-" & suffix,
-          onChange = proc(event: Event) =
-            discard state.update(proc(value: Draft): Draft =
-              result = value
-              result.item.done = event.checked
-              result.status = "未保存")),
-        button("保存 " & suffix, key = "save-" & suffix,
-          variant = (if ctx.applicationTheme.isPinePaper and not pending: "secondary" else: "primary"),
-          styles = style({"width": "96", "height": "32"}),
-          onClick = proc(event: Event) =
-            var status = "已保存"
-            try:
-              props.storage.saveItem(current.item)
-            except DatabaseError as error:
-              status = "保存失败：" & error.msg
-            let outcome = status
-            discard state.update(proc(value: Draft): Draft =
-              result = value
-              result.status = outcome))],
-        key = "fields-" & suffix,
-        styles = style({"width": "full", "height": "40", "gap": "12", "align": "center"})),
-      text("保存后写入 SQLite。\n滚动不写数据库。",
-        key = "description-" & suffix, variant = "secondary",
-        styles = style({"width": "full", "height": "32"}))], key = "item-" & suffix,
-      styles = style({"height": "96", "width": "full", "gap": "2"}))))
+      fields,
+      separator(key = "divider-" & suffix, styles = style({"width": "full", "height": "1"}))],
+      key = "item-" & suffix, styles = style({"height": "60", "width": "full"}))))
 
 proc nativeListApp*(storage: ListStore): Application =
   var keys: seq[string]
@@ -69,12 +76,16 @@ proc nativeListApp*(storage: ListStore): Application =
   let rows = componentList("items", keys,
     proc(index: int): UiDescription = component(ItemRow,
       RowProps(storage: storage, id: index)),
-    rowHeight = 96, overscan = 1,
+    rowHeight = 60, overscan = 1,
     styles = style({"height": "480", "width": "full"}))
   let root = hostShell(column(@[], key = "root",
-    styles = style({"padding": "20", "gap": "10", "width": "full"})), @[
-      host(text("10k 原生复合行 · SQLite 保存与重开", key = "heading", variant = "primary",
-        styles = style({"font_size": "22", "weight": "semibold"}))),
-      host(text("未保存草稿仅在行 State 中保留；行被淘汰或关闭后会丢弃。",
-        key = "help", variant = "secondary")), rows])
-  app(root, title = "Leaf Native List", width = 1000, height = 620).withNativeTheme(leafLight)
+    styles = style({"padding": "24", "width": "full"})), @[
+      host(column(@[
+        text("记录簿", key = "heading", variant = "primary",
+          styles = style({"font_size": "26", "height": "36", "weight": "semibold"})),
+        text("共 10,000 条记录。滚动或关闭窗口前，请先保存更改。", key = "help",
+          variant = "secondary", styles = style({"width": "full", "height": "40"}))],
+        styles = style({"width": "full", "height": "91", "gap": "4"}))),
+      host(separator(key = "rule", styles = style({"width": "full", "height": "1"}))),
+      rows])
+  app(root, title = "Leaf Native List", width = 1000, height = 620)

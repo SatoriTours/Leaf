@@ -2,12 +2,13 @@ import std/unittest
 import leaf/[native_theme, core]
 
 suite "native theme tokens and compatibility":
-  test "existing applications retain system appearance":
+  test "desktop applications default to Neutral with explicit theme overrides":
     let app = Application(title: "Legacy", width: 640, height: 480)
-    check app.nativeTheme == systemTheme
+    check app.nativeTheme == shadcnLight
+    check app.withNativeTheme(systemTheme).nativeTheme == systemTheme
     let themed = app.withNativeTheme(matsuDark)
     check themed.nativeTheme == matsuDark
-    check app.nativeTheme == systemTheme
+    check app.nativeTheme == shadcnLight
     check themed.title == app.title
     check themed.width == app.width
 
@@ -54,7 +55,7 @@ suite "native theme tokens and compatibility":
     check not workbenchLight.isDarkTheme
     check workbenchDark.isDarkTheme
     check not workbenchLight.isShadcn
-    check Application().nativeTheme == systemTheme
+    check Application().nativeTheme == shadcnLight
 
   test "ghost controls distinguish hover and press on a selected workbench surface":
     for theme in [workbenchLight, workbenchDark]:
@@ -89,6 +90,20 @@ suite "native theme tokens and compatibility":
       check selected.text != ghostButtonColors(theme, p.panel).text
       check ghostButtonColors(theme, p.panel, hot=true).fill != selected.fill
       check ghostButtonColors(theme, p.accentSoft, disabled=true).text == p.muted
+
+  test "Neutral actions retain fine borders and distinguish press, hover and disabled":
+    for theme in [shadcnLight, shadcnDark]:
+      let p = theme.palette
+      check p.panel != p.accentSoft
+      check theme.buttonColors(hot=true).border == p.controlLine
+      for primary in [false, true]:
+        let hover = theme.buttonColors(primary, hot=true)
+        let pressed = theme.buttonColors(primary, pressed=true)
+        check hover.fill != pressed.fill
+        check hover.fill != theme.buttonColors(primary).fill
+      check theme.ghostButtonColors(p.accentSoft, hot=true).fill != p.accentSoft
+      check theme.ghostButtonColors(p.surface, hot=true, disabled=true).fill == p.surface
+      check not themeEnabled(theme, true)
 
   test "approved compact dimensions stay in DIP":
     check NativeButtonWidth == 96.0

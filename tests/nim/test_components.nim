@@ -41,6 +41,12 @@ suite "explicit managed component descriptions":
       proc(ctx: ComponentContext, props, model: int): UiDescription =
         host(text($ctx.applicationTheme, key="theme")))
     let app = componentApplication(component(themed, 0), "Theme probe")
+    let defaultRuntime = newRuntime(app)
+    defer: defaultRuntime.closeRuntime()
+    check defaultRuntime.find("theme").node.text == "shadcnLight"
+    let classic = newRuntime(app.withNativeTheme(systemTheme))
+    defer: classic.closeRuntime()
+    check classic.find("theme").node.text == "systemTheme"
     let dark = newRuntime(app.withTheme(pinePaperTheme(ThemeMode.system), systemDark=true))
     defer: dark.closeRuntime()
     let light = newRuntime(app.withNativeTheme(inkLight))

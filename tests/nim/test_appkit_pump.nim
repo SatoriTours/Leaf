@@ -9,7 +9,7 @@ when defined(linux):
 
   type
     Mode = enum Batch, CloseOnShow, CloseInStep, OverflowAndClose, WriteAndRestoreFail, OverflowDuringTurn
-    Counter = enum Steps, Imported, Views, Created, Dropped, Windows, Caption, WritesFailed, Shows
+    Counter = enum Steps, Imported, Views, Created, Dropped, Windows, Caption, WritesFailed, Shows, Neutral
 
   proc begin(mode: cint) {.cdecl, importc: "leaf_probe_begin".}
   proc count(key: cint): cint {.cdecl, importc: "leaf_probe_count".}
@@ -44,6 +44,15 @@ when defined(linux):
     check count(Created) == count(Dropped)
 
   suite "AppKit production pump with a C-ABI window":
+    test "Neutral tokens reach the native window before views unless explicitly overridden":
+      for theme in [shadcnLight, shadcnDark, systemTheme]:
+        begin(cint(CloseOnShow))
+        let app = Scenario().application
+        let selected = if theme == shadcnLight: app else: app.withNativeTheme(theme)
+        check runAppKit(selected) == 0
+        check count(Neutral) == (if theme == systemTheme: 0 elif theme == shadcnDark: 2 else: 1)
+        checkReleased()
+
     test "a close inside the first handler stops the already imported second click":
       begin(cint(Batch))
       let s = Scenario(closeAt: 1)

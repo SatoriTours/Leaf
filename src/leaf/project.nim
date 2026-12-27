@@ -17,6 +17,7 @@ const
   WebTemplate = staticRead("templates/web.nim")
   MobileTemplate = staticRead("templates/mobile.nim")
   LegacyMainTemplate = staticRead("templates/legacy_init/main.nim")
+  PineMainTemplate = LegacyMainTemplate.replace("projectDemoApp()", "projectDemoApp().withNativeTheme(leafLight)")
   LegacyAppTemplate = staticRead("templates/legacy_init/app.nim")
 
 type
@@ -243,16 +244,19 @@ proc matchesMinimalTemplate*(root: string): bool =
   for relative in ["leaf.json", "assets/message.txt", "src/main.nim", "src/app.nim"]:
     if not fileExists(root / relative): return false
   if readFile(root / "assets/message.txt") != "多文件应用 · 资源随发布包迁移\n": return false
+  let main = readFile(root / "src/main.nim")
   let legacy = readFile(root / "leaf.json") ==
     pretty(newProjectConfig(name, "src/main.nim", @["src", "assets"])) & "\n" and
-    readFile(root / "src/main.nim") == LegacyMainTemplate and
+    main == LegacyMainTemplate and
     readFile(root / "src/app.nim") == LegacyAppTemplate
   if legacy: return true
-  if readFile(root / "src/main.nim") != MainTemplate or not fileExists(root / "src/mobile.nim") or
+  if not fileExists(root / "src/mobile.nim") or
       readFile(root / "src/mobile.nim") != MobileTemplate: return false
   let manifest = readFile(root / "leaf.json")
   let app = readFile(root / "src/app.nim")
   let current = manifest == pretty(initConfig(name)) & "\n"
+  # Earlier init generations share the same unthemed desktop entry.
+  if main != MainTemplate and not (current and main == PineMainTemplate): return false
   if current or manifest == pretty(initConfig(name, false)) & "\n":
     if current and (not fileExists(root / "src/ios.nim") or
         readFile(root / "src/ios.nim") != IosTemplate): return false

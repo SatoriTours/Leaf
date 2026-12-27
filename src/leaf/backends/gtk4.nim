@@ -7,6 +7,7 @@ import ../[ui_contract,select_protocol,popover_protocol,overlay_protocol,gallery
 when defined(leafOfflineSpeechOptIn):
   import ../speech/[offline_host,pulse_capture,vosk_decoder]
 from ../ui/avatar import avatarInitials
+from ../ui/tokens import UiControlRadius, UiBodyFontSize, UiColorToken, rgb24
 import ./gtk4/[icons,chart,workspace]
 
 const Header = currentSourcePath.parentDir / "gtk4/views.h"
@@ -341,6 +342,11 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
     if e.kind != virtualList:
       var w,h: cint
       measure(s.live[e.handle], units(available.width), addr w, addr h)
+      # Natural size only. The layout engine applies explicit dimensions afterwards.
+      if (s.currentTheme.isPinePaper or s.currentTheme.isShadcn) and e.kind == NodeKind.button and
+          e.props.standardUi.isNone and e.props.control.variant.get(variantDefault) == variantPrimary:
+        w = max(w, NativeButtonWidth.cint)
+        h = max(h, NativeButtonHeight.cint)
       result = DipSize(width: min(w.float, available.width), height: h.float)
   var rects: Table[NodeHandle,DipRect]
   var lists: seq[NodeHandle]
@@ -604,6 +610,10 @@ proc write(s: GtkHost, e: MountedEntity) =
       label(v,title.cstring,cint(variant==variantPrimary or u.role in {UiRole.cardTitle,UiRole.alertTitle} or c.readingRole in {ReadingRole.title,ReadingRole.heading}),
         cint(variant==variantSecondary or u.role==UiRole.fieldDescription),cint(not c.singleLine))
       cssClass(v,"leaf-error",cint(u.role==UiRole.fieldError))
+      cssClass(v,"leaf-reading-title",cint(c.readingRole == ReadingRole.title))
+      cssClass(v,"leaf-reading-heading",cint(c.readingRole == ReadingRole.heading))
+      cssClass(v,"leaf-reading-body",cint(c.readingRole in {ReadingRole.paragraph, ReadingRole.listItem, ReadingRole.quote}))
+      cssClass(v,"leaf-quote",cint(c.readingRole == ReadingRole.quote))
   of checkbox,toggle:
     let state=c.checkState.get(if c.checked.get(false):CheckState.on else:CheckState.off)
     if u.role==UiRole.galleryDisclosureTrigger:
@@ -664,6 +674,7 @@ proc write(s: GtkHost, e: MountedEntity) =
         s.documents.del(e.handle)
       writeEditor(v,c)
     if not c.multiline.get(false):editMode(v,cint(u.editKeys),cint(u.readOnly))
+    cssClass(v,"leaf-ghost",cint(variant==variantGhost))
     invalid(v,cint(u.invalid))
   of NodeKind.button:
     historyButton(v,cint(u.historyGeneration.isSome),u.historyGeneration.get(0))
@@ -977,6 +988,8 @@ proc makeBackend(s: GtkHost): Backend =
   caps.kindVariants[NodeKind.text] = {variantPrimary,variantSecondary}
   for kind in [column,row]: caps.kindVariants[kind] = {variantPrimary,variantSecondary,variantSelected}
   caps.kindVariants[NodeKind.button] = {variantPrimary,variantGhost,variantSecondary}
+  if s.currentTheme.isShadcn:
+    caps.kindVariants[NodeKind.input] = {variantGhost}
   result = Backend(capabilities: caps,
     prepare: proc(b: UpdateBatch) = s.prepare(b),
     apply: proc(b: UpdateBatch) =
@@ -1266,7 +1279,7 @@ proc applyTheme(win: pointer, theme: NativeTheme) =
     styleWindow(win,scope.cstring,css.cstring)
     return
   let p = theme.palette
-  let css = """window.S { background-color: CANVAS; color: INK; }
+  var rules = """window.S { background-color: CANVAS; color: INK; }
 .S .leaf-scrim { background: rgba(0,0,0,0.42); }
 window.S.leaf-modal-window { background: SURFACE; }
 .S.leaf-modal-window { background-color: SURFACE; }
@@ -1326,7 +1339,65 @@ window.S.leaf-modal-window { background: SURFACE; }
 .S .leaf-work-grip:focus-visible { background: ACCENT; }
 .S separator, .S scrollbar slider { background-color: LINE; }
 .S scrollbar, .S scrollbar trough { background-color: PANEL; }
-""".multiReplace((".S", "." & scope), ("CANVAS", "#" & p.canvas.toHex(6)),
+"""
+  if theme.isPinePaper or theme.isShadcn:
+    rules.add """
+.S button, .S entry, .S .leaf-selected { border-radius: RADIUSpx; }
+.S separator { background-color: EDGE; }
+.S button.leaf-secondary:not(:disabled) { background-color: SURFACE; border-color: EDGE; }
+.S button.leaf-secondary:hover:not(:disabled) { background-color: HOVER; border-color: HOVEREDGE; }
+.S button.leaf-secondary:active:not(:disabled) { background-color: PRESS; border-color: LINE; }
+.S button.suggested-action:active:not(:disabled) { background-color: DOWN; border-color: DOWN; }
+.S button.flat:hover:not(:disabled) { background-color: alpha(ACCENT, 0.08); }
+.S button.flat:active:not(:disabled) { background-color: alpha(ACCENT, 0.15); }
+.S .leaf-selected button.flat:not(:disabled) { color: SELECTEDINK; font-weight: SELECTEDWEIGHT; }
+.S entry:focus-within:not(.leaf-invalid) { border-color: ACCENT; }
+.S .leaf-reading-title { font-size: 2em; }
+.S .leaf-reading-heading { font-size: 1.25em; }
+.S .leaf-reading-body { font-size: 1.14em; line-height: 1.3; }
+.S .leaf-quote { color: MUTED; border-left: 2px solid LINE; padding-left: 10px; }
+"""
+    let hover = theme.buttonColors(hot=true)
+    let radius = if theme.isShadcn: UiControlRadius.int else: PineControlRadius.int
+    rules = rules.multiReplace(("RADIUS", $radius), ("EDGE", "#" & p.line.toHex(6)),
+      ("SELECTEDWEIGHT", if theme.isShadcn: "500" else: "600"),
+      ("HOVEREDGE", "#" & hover.border.toHex(6)), ("HOVER", "#" & hover.fill.toHex(6)),
+      ("PRESS", "#" & theme.buttonColors(pressed=true).fill.toHex(6)),
+      ("DOWN", "#" & theme.buttonColors(primary=true, pressed=true).fill.toHex(6)),
+      ("SELECTEDINK", "#" & theme.ghostButtonColors(p.accentSoft).text.toHex(6)))
+  if theme.isShadcn:
+    rules.add """
+window.S { font-size: BODYpx; }
+.S .dim-label { font-size: 13px; }
+.S button, .S entry { border-width: 1px; box-shadow: none; }
+.S button { font-weight: 500; }
+.S button:not(.flat):not(.suggested-action):not(.destructive-action):hover:not(:disabled) {
+  background-color: SOFT; border-color: LINE; }
+.S button.flat:hover:not(:disabled) { background-color: SOFT; border-color: transparent; }
+.S button.flat:active:not(:disabled) { background-color: mix(SOFT, INK, 0.05); }
+.S entry.leaf-ghost:not(.leaf-invalid):not(:disabled):not(:focus-within):not(:hover),
+.S entry.leaf-ghost:not(.leaf-invalid):not(:disabled):not(:focus-within):not(:hover) text {
+  background-color: transparent; border-color: transparent; }
+.S entry:focus-within:not(.leaf-invalid) { border-color: RING; outline: 3px solid alpha(RING, 0.5); }
+.S checkbutton check, .S checkbutton radio {
+  background-image: none; box-shadow: none; border: 1px solid LINE; background-color: SURFACE; }
+.S checkbutton check { border-radius: 4px; }
+.S checkbutton check:checked, .S checkbutton check:indeterminate, .S checkbutton radio:checked {
+  background-color: ACCENT; color: ONACC; border-color: ACCENT; }
+.S checkbutton.leaf-invalid check { border-color: DANGER; }
+.S checkbutton:focus-visible check, .S checkbutton:focus-visible radio {
+  outline: 3px solid alpha(RING, 0.5); }
+.S checkbutton:focus-visible { outline: none; }
+.S switch, .S switch slider { background-image: none; border-color: LINE; box-shadow: none; }
+.S switch { background-color: SOFT; }
+.S switch slider { background-color: SURFACE; }
+.S switch:checked { background-color: ACCENT; border-color: ACCENT; }
+.S switch:checked slider { background-color: ONACC; border-color: ACCENT; }
+.S switch:focus-visible { outline: 3px solid alpha(RING, 0.5); }
+"""
+    rules = rules.multiReplace(("BODY", $UiBodyFontSize.int),
+      ("RING", "#" & rgb24(theme.uiPalette[UiColorToken.ring]).toHex(6)))
+  let css = rules.multiReplace((".S", "." & scope), ("CANVAS", "#" & p.canvas.toHex(6)),
     ("INK", "#" & p.ink.toHex(6)), ("MUTED", "#" & p.muted.toHex(6)),
     ("PANEL", "#" & p.panel.toHex(6)), ("SURFACE", "#" & p.surface.toHex(6)),
     ("SOFT", "#" & p.accentSoft.toHex(6)), ("LINE", "#" & p.controlLine.toHex(6)),

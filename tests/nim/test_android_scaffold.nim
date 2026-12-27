@@ -89,6 +89,26 @@ suite "generated Android project entries":
     initProject(root)
     runGenerated(root, InitProbe)
 
+  test "desktop init and its previous exact entry can upgrade without replacing custom themes":
+    let root = base / "pine-init"
+    initProject(root)
+    let entry = root / "src/main.nim"
+    let neutral = readFile(entry)
+    require neutral == OldMain
+    check matchesMinimalTemplate(root)
+    let pine = neutral.replace("projectDemoApp()", "projectDemoApp().withNativeTheme(leafLight)")
+    writeFile(entry, pine)
+    check matchesMinimalTemplate(root)
+    let custom = pine.replace("leafLight", "leafDark")
+    writeFile(entry, custom)
+    check not matchesMinimalTemplate(root)
+    expect UiError: discard generateScaffold(ScaffoldOptions(mode: smApplication), root)
+    check readFile(entry) == custom
+    writeFile(entry, pine)
+    check matchesMinimalTemplate(root)
+    discard generateScaffold(ScaffoldOptions(mode: smApplication), root)
+    check readFile(entry) == pine
+
   test "the exact legacy init still upgrades and retains its entry bytes":
     let root = base / "old-init"
     initProject(root)

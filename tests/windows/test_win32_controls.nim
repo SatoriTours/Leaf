@@ -698,10 +698,11 @@ proc currentObject(dc:HDC,kind:UINT): HGDIOBJ
 proc installedFont(w: HWND): HFONT =
   cast[HFONT](SendMessageW(w,WM_GETFONT,0,0))
 
-proc descriptor(w: HWND): LOGFONTW =
-  let font = installedFont(w)
+proc fontDescriptor(font: HFONT): LOGFONTW =
   require font != nil
   require GetObjectW(cast[HGDIOBJ](font),int32(sizeof(result)),addr result) == int32(sizeof(result))
+
+proc descriptor(w: HWND): LOGFONTW = fontDescriptor(installedFont(w))
 
 proc fontBox(w: HWND): tuple[width,height:int32] =
   var rect: RECT
@@ -973,6 +974,7 @@ suite "typed native control fonts":
         require w != nil and peer != nil
         let bound = installedFont(w)
         require bound != nil
+        let dpi = float64(GetDpiForWindow(w))
         let offered = DipSize(width:321,height:123)
         recording = true
         let measured = f.win.measureControl(body,offered)
@@ -998,21 +1000,31 @@ suite "typed native control fonts":
         check marginWindow != w and IsWindow(marginWindow) == 0
         check dcFont == bound and marginFont == bound and installedFont(w) == bound
         if theme == shadcnDark:
-          # Future primary variant uses a heading font; the live editor still
-          # belongs to the accepted default variant and must not be restyled.
+          # Neutral multiline EDIT uses the reading font for both variants.
           var candidate = body
           candidate.props.control.variant = some(variantPrimary)
           discard ShowWindow(f.h.windowHandle,SW_SHOW)
           discard SetFocus(w)
           require GetFocus() == w
           discard SendMessageW(w,EM_SETSEL,1,3)
-          let undo = SendMessageW(w,0x00c6,0,0) # EM_CANUNDO
+          let undo = SendMessageW(w,EM_CANUNDO,0,0)
           let before = f.win.diagnostics
-          discard f.win.measureControl(candidate,offered)
+          marginWindow = nil
+          check f.win.measureControl(candidate,offered) == measured
+          check marginWindow == w and dcFont == bound and marginFont == bound and created.len == 1
+          marginWindow = nil
+          check f.win.measureControl(candidate,offered) == measured
+          check marginWindow == nil and created.len == 1
+
+          # A distinct prospective font at the same key must miss the cache
+          # and use a detached EDIT while the accepted HWND stays focused.
+          candidate.props.decoration.fontSize = some(24.0)
+          check f.win.measureControl(candidate,offered).height > measured.height
           check created.len == 2 and created[1] == style
           check dcFont != bound and marginFont == dcFont and installedFont(w) == bound
-          check IsWindow(marginWindow) == 0 and nativeText(w) == "same"
-          check SendMessageW(w,0x00c6,0,0) == undo
+          check fontDescriptor(dcFont).lfHeight == -int32(round(24*dpi/96))
+          check marginWindow != nil and marginWindow != w and IsWindow(marginWindow) == 0
+          check nativeText(w) == "same" and SendMessageW(w,EM_CANUNDO,0,0) == undo
           check GetFocus() == w and SendMessageW(w,EM_GETSEL,0,0) == 0x00030001
           let after = f.win.diagnostics
           check (after.creates,after.setTexts,after.layouts) == (before.creates,before.setTexts,before.layouts)
@@ -1024,8 +1036,10 @@ suite "typed native control fonts":
         let fill = findText(f.h.windowHandle,"fill")
         require fixed != nil and fill != nil
         let baseline = (fontBox(w).height,fontBox(fixed).height,fontBox(fill).height)
-        let dpi = float64(GetDpiForWindow(w))
         if theme == workbenchDark: check base.lfHeight == -int32(round(16*dpi/96))
+        elif theme == shadcnDark:
+          check base.lfHeight == -int32(round(16*dpi/96))
+          check descriptor(peer).lfHeight == -int32(round(14*dpi/96))
         else: check base == descriptor(peer)
         check abs(float64(baseline[1]) - 42*dpi/96) <= 1
         check abs(float64(baseline[2]) - 75*dpi/96) <= 1

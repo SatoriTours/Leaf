@@ -1,5 +1,5 @@
-## Opt-in native appearance. Tokens are logical RGB/DIP, never OS resources.
-## The default deliberately remains the platform's system controls.
+## Native appearance. Desktop applications default to shadcnLight.
+## Tokens are logical RGB/DIP, never OS resources.
 import ./ui/[tokens, gallery_tokens, presets]
 export presets
 
@@ -42,6 +42,7 @@ const
   NativeButtonWidth* = 96.0
   NativeButtonHeight* = 32.0
   NativeButtonRadius* = 5.0
+  PineControlRadius* = 8
   NativeButtonInset* = 8.0
   NativeButtonIconSize* = 16.0
   NativeButtonIconGap* = 8.0
@@ -103,7 +104,7 @@ proc surface*(spec: ThemeSpec): SurfacePreset = surface(spec.preset)
 proc accent*(spec: ThemeSpec): AccentPreset = accent(spec.preset)
 
 proc defaultTheme*(): ThemeSpec =
-  ## A1 Pine Paper: the default modern Leaf aesthetic.
+  ## Preserve the explicit ThemeSpec preset. Application defaults are set in core.
   ThemeSpec(preset: ThemePreset.pinePaper, mode: ThemeMode.light,
     density: ThemeDensity.comfortable)
 
@@ -185,7 +186,8 @@ proc uiPalette*(theme: NativeTheme): UiPalette =
   case theme
   of systemTheme: neutralPalette(UiColorMode.light)
   of matsuLight, matsuDark: matsuUiPalette(theme.uiMode)
-  of shadcnLight, shadcnDark: neutralPalette(theme.uiMode)
+  of shadcnLight: static(neutralPalette(UiColorMode.light))
+  of shadcnDark: static(neutralPalette(UiColorMode.dark))
   of workbenchLight, workbenchDark: workbenchUiPalette(theme.uiMode)
   of galleryLight, galleryDark: galleryPalette(theme.uiMode)
   of leafLight: static(leafPalette(UiColorMode.light))
@@ -257,6 +259,22 @@ proc presetPalette(theme: NativeTheme): NativePalette =
     onAccent: rgb24(p[UiColorToken.primaryForeground]),
     danger: rgb24(p[UiColorToken.destructive]))
 
+proc componentPalette(theme: NativeTheme): NativePalette =
+  let p = theme.uiPalette
+  let surface = p[UiColorToken.card]
+  NativePalette(canvas: rgb24(p[UiColorToken.background]), surface: rgb24(surface),
+    panel: rgb24(p[if theme.isShadcn: UiColorToken.sidebar else: UiColorToken.muted]),
+    ink: rgb24(p[UiColorToken.foreground]),
+    muted: rgb24(p[UiColorToken.mutedForeground]),
+    line: rgb24(composite(p[UiColorToken.border], surface)),
+    controlLine: rgb24(composite(p[UiColorToken.input], surface)),
+    accent: rgb24(p[UiColorToken.primary]),
+    accentHover: rgb24(composite(srgb(p[UiColorToken.primary].r,
+      p[UiColorToken.primary].g, p[UiColorToken.primary].b, 0.9), surface)),
+    accentSoft: rgb24(p[UiColorToken.accent]),
+    onAccent: rgb24(p[UiColorToken.primaryForeground]),
+    danger: rgb24(p[UiColorToken.destructive]))
+
 proc palette*(theme: NativeTheme): NativePalette =
   case theme
   of systemTheme:
@@ -281,22 +299,11 @@ proc palette*(theme: NativeTheme): NativePalette =
       ink: 0xeeeeeb, muted: 0xafafaa, line: 0x353535, controlLine: 0x575757,
       accent: 0xe4e4df, accentHover: 0xf2f2ed, accentSoft: 0x363636,
       onAccent: 0x252524, danger: 0xffaaa4)
-  of shadcnLight, shadcnDark, galleryLight, galleryDark:
-    let p = theme.uiPalette
-    let surface = p[UiColorToken.card]
-    NativePalette(canvas: rgb24(p[UiColorToken.background]), surface: rgb24(surface),
-      panel: rgb24(p[UiColorToken.muted]), ink: rgb24(p[UiColorToken.foreground]),
-      muted: rgb24(p[UiColorToken.mutedForeground]),
-      line: rgb24(composite(p[UiColorToken.border], surface)),
-      controlLine: rgb24(composite(p[UiColorToken.input], surface)),
-      accent: rgb24(p[UiColorToken.primary]),
-      accentHover: rgb24(composite(srgb(p[UiColorToken.primary].r,
-        p[UiColorToken.primary].g, p[UiColorToken.primary].b, 0.9), surface)),
-      accentSoft: rgb24(p[UiColorToken.accent]),
-      onAccent: rgb24(p[UiColorToken.primaryForeground]),
-      danger: rgb24(p[UiColorToken.destructive]))
-  # Notes repaints many native children per resize. Resolve Pine's immutable
+  # Desktop repaints many native children per resize. Resolve immutable
   # tokens at compile time, not once per WM_CTLCOLOR / WM_ERASEBKGND.
+  of shadcnLight: static(componentPalette(shadcnLight))
+  of shadcnDark: static(componentPalette(shadcnDark))
+  of galleryLight, galleryDark: componentPalette(theme)
   of leafLight: static(presetPalette(leafLight))
   of leafDark: static(presetPalette(leafDark))
   of inkLight..cobaltDark: presetPalette(theme)
@@ -313,17 +320,23 @@ proc buttonColors*(theme: NativeTheme, primary=false, hot=false,
   if disabled:
     return NativeButtonColors(fill: p.panel, border: p.line, text: p.muted)
   if primary:
-    let fill = if pressed and theme.isPinePaper:
+    let fill = if pressed and (theme.isPinePaper or theme.isShadcn):
         blendRgb(p.accentHover, (if theme.isDarkTheme: 0xFFFFFF'u32 else: 0'u32), 16)
       elif hot or pressed: p.accentHover
       else: p.accent
     return NativeButtonColors(fill: fill, border: fill, text: p.onAccent)
+  if theme.isShadcn:
+    # Outline stays quiet on hover. Focus is painted separately.
+    let fill = if pressed: blendRgb(p.accentSoft, p.ink, 6)
+      elif hot: p.accentSoft
+      else: p.surface
+    return NativeButtonColors(fill: fill, border: p.controlLine, text: p.ink)
   if theme.isPinePaper:
     # A resting action is not an empty field. Reserve the input line for press.
-    let fill = if hot or pressed: blendRgb(p.surface, p.ink, if pressed: 10 else: 5)
+    let fill = if hot or pressed: blendRgb(p.surface, p.accent, if pressed: 13 else: 7)
       else: p.surface
     let edge = if pressed: p.controlLine
-      elif hot: blendRgb(p.line, p.controlLine, 50)
+      elif hot: blendRgb(p.line, p.accent, 35)
       else: p.line
     return NativeButtonColors(fill: fill, border: edge, text: p.ink)
   NativeButtonColors(fill: (if hot or pressed: p.accentSoft else: p.surface),
@@ -335,12 +348,12 @@ proc ghostButtonColors*(theme: NativeTheme, surface: uint32,
   if theme.isPinePaper:
     let selected = surface == p.accentSoft
     let fill = if disabled or not (hot or pressed): surface
-      else: blendRgb(surface, p.ink, if pressed: 12 else: 6)
+      else: blendRgb(surface, p.accent, if pressed: 15 else: 8)
     let text = if disabled: p.muted
       elif selected: rgb24(theme.uiPalette[UiColorToken.accentForeground])
       else: p.ink
     return NativeButtonColors(fill: fill, border: fill, text: text)
-  let fill = if theme.isWorkbench or theme.isUnifiedTheme:
+  let fill = if theme.isWorkbench or theme.isUnifiedTheme or theme.isShadcn:
       if disabled: surface
       elif pressed: blendRgb(p.accentSoft, p.ink, 14)
       elif hot and surface == p.accentSoft: blendRgb(surface, p.ink, 8)

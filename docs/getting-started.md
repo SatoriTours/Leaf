@@ -24,7 +24,7 @@ cd my-app
 leaf run
 ```
 
-你会看到模板窗口。关闭它，然后把 `src/main.nim` 替换为下面的**完整代码**。
+桌面模板窗口默认使用[shadcn/ui Neutral 浅色主题](nim-api.md#桌面主题)。关闭它，然后把 `src/main.nim` 替换为下面的**完整代码**。
 
 在 Windows x64 上使用当前源码构建的 CLI 时，也可以把上面的 `leaf run` 换成 [`leaf dev`](development.md#windows-开发监听)。保持窗口打开，保存代码后即可看到计数器。进入第 3 步前关闭窗口或按 Ctrl+C。
 

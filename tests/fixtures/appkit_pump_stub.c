@@ -5,14 +5,14 @@
 #include <string.h>
 
 enum { Batch, CloseOnShow, CloseInStep, OverflowAndClose, WriteAndRestoreFail, OverflowDuringTurn };
-enum { Steps, Imported, Views, Created, Dropped, Windows, Caption, WritesFailed, Shows };
+enum { Steps, Imported, Views, Created, Dropped, Windows, Caption, WritesFailed, Shows, Neutral };
 
 typedef struct {
     uint64_t handle, binding;
     int closed, overflow, pending;
 } Window;
 static Window *active;
-static int mode, counts[Shows + 1];
+static int mode, counts[Neutral + 1];
 
 void leaf_probe_begin(int choice) {
     assert(!active && !counts[Views] && !counts[Windows]);
@@ -39,6 +39,15 @@ void *leaf_appkit_open(const char *title, size_t length, double width, double he
     assert(active);
     ++counts[Windows];
     return active;
+}
+void leaf_appkit_neutral(void *owner, int dark, uint32_t canvas, uint32_t ink,
+                         uint32_t accent, uint32_t pressed, uint32_t on_accent,
+                         double font, double height, double radius) {
+    assert(owner == active && !counts[Views]);
+    assert(canvas == (dark ? 0x0a0a0a : 0xffffff));
+    assert(ink != canvas && accent != on_accent && accent != pressed);
+    assert(font == 14 && height == 36 && radius == 6);
+    counts[Neutral] = dark ? 2 : 1;
 }
 void leaf_appkit_content(void *owner, double *width, double *height, double *scale) {
     assert(owner == active);

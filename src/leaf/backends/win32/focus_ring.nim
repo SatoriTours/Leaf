@@ -207,7 +207,7 @@ proc presentSoftRing(ring: FocusRing, width, height: int32,
       discard DeleteObject(cast[HGDIOBJ](bitmap))
     zeroMem(bits, int(byteCount))
     let penWidth = max(1.5'f32, float32(2.5*scale))
-    let cornerRadius = float32(radiusPx)*0.5'f32 + float32(inset)*0.5'f32
+    let cornerRadius = float32(radiusPx)*0.5'f32 + float32(inset)
     # Stroke only: the pen carries the opaque white coverage mask, while the
     # fill stays fully transparent so the interior of the ring is never painted.
     if not aaRoundRect(memory, 0, 0, width, height, cornerRadius,

@@ -1,8 +1,8 @@
 ## The real example must persist by id, never list position or mounted-row slot.
 ## UI edits stay local and unsaved until Save; scrolling must not write SQLite.
 import ./cleanup_support
-import std/[unittest, os, tempfiles, tables]
-import leaf/[core, widgets, components, sqlite, native_theme]
+import std/[unittest, os, tempfiles, tables, options]
+import leaf/[core, widgets, components, sqlite, native_theme, styles]
 import ../../examples/native_list/[store, application]
 
 let base = createTempDir("leaf-native-list-", "")
@@ -62,27 +62,43 @@ suite "native list example managed application":
     let storage = openListStore(base / "theme.sqlite3")
     defer: storage.close()
     let app = nativeListApp(storage)
-    check app.nativeTheme == leafLight
+    check app.nativeTheme == shadcnLight
     let runtime = newRuntime(app)
     defer: runtime.closeRuntime()
     discard runtime.materialize("items", 0, 2)
     check runtime.find("heading").node.attributes.getOrDefault("variant") == "primary"
     check runtime.find("help").node.attributes.getOrDefault("variant") == "secondary"
-    check runtime.find("description-0").node.attributes.getOrDefault("variant") == "secondary"
+    check runtime.find("title-0").node.text == "#0000"
+    check runtime.find("divider-0").node.kind == NodeKind.separator
     check runtime.find("items").children.len == 3
     check storage.loadItem(0) == ListItem(id: 0)
 
-  test "only Pine promotes a quiet row action when the checkbox changes":
+  test "Neutral and opt-in themes promote only the changed row":
     let storage = openListStore(base / "action-theme.sqlite3")
     defer: storage.close()
-    for theme in [leafDark, workbenchLight, systemTheme]:
+    for theme in [shadcnLight, shadcnDark, leafLight, leafDark, workbenchLight, systemTheme]:
       let runtime = newRuntime(nativeListApp(storage).withNativeTheme(theme))
       defer: runtime.closeRuntime()
       discard runtime.materialize("items", 0, 1)
-      check runtime.find("save-0").node.attributes["variant"] ==
-        (if theme == leafDark: "secondary" else: "primary")
+      let themed = theme != systemTheme
+      let save = runtime.find("save-0").node
+      let done = normalizeProps(runtime.find("done-0").node)
+      check save.text == "保存"
+      check save.attributes["variant"] == "ghost"
+      check "button_icon" notin save.attributes
+      check done.accessibility.label == some("完成")
+      check done.accessibility.value == some("false")
+      check done.standardUi.isSome == themed
+      if themed:
+        check done.standardUi.get.role == UiRole.checkbox
+        check done.layout.height.get.value == normalizeProps(save).layout.height.get.value
+      let edit = runtime.find("edit-0").node
+      check edit.attributes.getOrDefault("variant", "default") == (if themed: "ghost" else: "default")
+      check normalizeProps(edit).layout.height.get.value == normalizeProps(save).layout.height.get.value
       discard runtime.dispatch("done-0", Event(kind: change, checked: true))
+      check normalizeProps(runtime.find("done-0").node).accessibility.value == some("true")
       check runtime.find("save-0").node.attributes["variant"] == "primary"
+      check runtime.find("save-0").node.styles == save.styles
       check storage.loadItem(0) == ListItem(id: 0)
 
   test "editing and checkbox stay local until explicit save then reopen by id":
@@ -95,10 +111,10 @@ suite "native list example managed application":
     # The real example requests one overscan row as well as the two visible rows.
     check runtime.find("items").children.len == 3
     check runtime.find("items").children[2].listIndex == 2
-    check runtime.find("save-0").node.attributes["variant"] == "secondary"
+    check runtime.find("save-0").node.attributes["variant"] == "ghost"
     discard runtime.dispatch("edit-0", Event(kind: change, value: "edited 中文 😀"))
     check runtime.find("save-0").node.attributes["variant"] == "primary"
-    check runtime.find("save-1").node.attributes["variant"] == "secondary"
+    check runtime.find("save-1").node.attributes["variant"] == "ghost"
     discard runtime.dispatch("done-0", Event(kind: change, checked: true))
     check storage.loadItem(0) == ListItem(id: 0)
     check runtime.find("edit-0").node.text == "edited 中文 😀"
@@ -106,7 +122,7 @@ suite "native list example managed application":
     check runtime.find("items").node.listSource.generation == source
     discard runtime.dispatch("save-0", Event(kind: click))
     check runtime.find("status-0").node.text == "已保存"
-    check runtime.find("save-0").node.attributes["variant"] == "secondary"
+    check runtime.find("save-0").node.attributes["variant"] == "ghost"
     runtime.closeRuntime()
     storage.close()
     let reopened = openListStore(path)

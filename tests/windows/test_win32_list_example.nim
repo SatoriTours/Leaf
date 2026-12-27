@@ -4,7 +4,7 @@ when not defined(windows) or not defined(leafProtocolProbes):
   {.error: "Requires Windows and leafProtocolProbes".}
 import std/[os, tables, options, algorithm, strutils]
 import leaf/[core, backend, backend_session, ui_thread, native_layout]
-import leaf/backends/win32/[api, host, backend]
+import leaf/backends/win32/[api, host, backend, skin]
 import ../../examples/native_list/[store, application]
 
 # Read the installed window region, not just WS_VISIBLE/handle existence.
@@ -13,6 +13,7 @@ proc GetWindowRgnBox(window: HWND, rect: ptr RECT): int32 {.
 
 proc GetNextDlgTabItem(dialog, control: HWND, previous: BOOL): HWND {.
   stdcall, dynlib: "user32.dll", importc, raises: [].}
+proc UpdateWindow(window: HWND): BOOL {.stdcall, dynlib: "user32.dll", importc, raises: [].}
 
 type TestFailure = object of CatchableError
 proc require(ok: bool, why: string) =
@@ -102,14 +103,14 @@ proc runWindow(storage: ListStore, reopen: bool) =
     proc checkVisibleRows(first: int) =
       var viewport: RECT
       require(GetClientRect(port, addr viewport) != 0, "viewport client rect")
-      for index in first ..< first + 5:
+      for index in first ..< first + 8:
         let row = rowWindow(index)
         require(row != nil, "visible row " & $index)
         var rowRect: RECT
         require(GetWindowRect(row, addr rowRect) != 0, "row screen rect")
         discard MapWindowPoints(nil, port, cast[ptr POINT](addr rowRect), 2)
-        require(rowRect.top == int32((index - first) * 96) and
-          rowRect.bottom == rowRect.top + 96, "distinct visible row position")
+        require(rowRect.top == int32((index - first) * 60) and
+          rowRect.bottom == rowRect.top + 60, "distinct visible row position")
         children.setLen(0)
         discard EnumChildWindows(row, collect, 0)
         let subtree = @[row] & children
@@ -175,11 +176,11 @@ proc runWindow(storage: ListStore, reopen: bool) =
         discard SendMessageW(port, WM_VSCROLL, SB_TOP, 0)
         require(win.listIntentForTest(list).desiredOffset == 0,
           "restore unscrolled fixture after native arrow dispatch")
-        checkRows(0, 6)
+        checkRows(0, 9)
         checkVisibleRows(0)
         edit = control(row, "EDIT", "", false)
         check = control(row, "BUTTON", "完成")
-        save = control(row, "BUTTON", "保存 0")
+        save = control(row, "BUTTON", "保存")
         # IsDialogMessage/GetNextDlgTabItem can loop inside USER32 when focus is
         # inside a descendant of a viewport missing WS_EX_CONTROLPARENT. Fail
         # the premise first, instead of hanging this in-process test forever.
@@ -189,9 +190,20 @@ proc runWindow(storage: ListStore, reopen: bool) =
           "row focus must enable recursive native dialog traversal")
         require(GetNextDlgTabItem(h.windowHandle, edit, 0) == check,
           "real dialog traversal reaches the next row control without looping")
-        var editBounds: RECT
+        require(GetNextDlgTabItem(h.windowHandle, check, 0) == save,
+          "Tab proceeds from the checkbox to this row's save button")
+        var editBounds, checkBounds, saveBounds, rowBounds: RECT
         require(GetWindowRect(edit, addr editBounds) != 0 and
-          editBounds.bottom-editBounds.top == 40, "themed list uses full 40px EDIT")
+          editBounds.bottom-editBounds.top == 36, "themed list uses full 36px EDIT")
+        require(GetWindowRect(check, addr checkBounds) != 0 and
+          GetWindowRect(save, addr saveBounds) != 0 and GetWindowRect(row, addr rowBounds) != 0,
+          "read native row action positions")
+        require(checkBounds.top == saveBounds.top and checkBounds.bottom == saveBounds.bottom and
+          saveBounds.bottom - saveBounds.top == 36 and
+          saveBounds.top + saveBounds.bottom == editBounds.top + editBounds.bottom,
+          "completion and save share a centered 36px hit area")
+        require(checkBounds.left - editBounds.right >= 12 and saveBounds.left - checkBounds.right >= 12 and
+          rowBounds.right - saveBounds.right >= 12, "row action gaps and scrollbar gutter")
         if reopen:
           require(caption(edit) == "x" and SendMessageW(check, 0x00F0, 0, 0) == 1,
             "fresh native window displays the SQLite values")
@@ -208,6 +220,11 @@ proc runWindow(storage: ListStore, reopen: bool) =
         if runtime.find("edit-0").node.text != "x": return
         require(caption(edit) == "x" and storage.loadItem(0) == ListItem(id: 0),
           "native edit enters row State without auto-save")
+        require(GetFocus() == edit, "row keeps actual focus after the accepted edit")
+        editDirectWriteLinesForTest = 0
+        require(InvalidateRect(edit, nil, 0) != 0 and UpdateWindow(edit) != 0,
+          "paint the accepted value on the real row EDIT")
+        require(editDirectWriteLinesForTest == 1, "focused list EDIT uses DirectWrite")
         phase = 2
         post(check, BM_CLICK, 0, "checkbox")
       elif phase == 2:
@@ -230,9 +247,9 @@ proc runWindow(storage: ListStore, reopen: bool) =
         post(port, WM_VSCROLL, WPARAM(SB_BOTTOM), "bottom")
       elif phase == 4:
         let intent = win.listIntentForTest(list)
-        if intent.appliedOffset != 959520.0: return
-        checkRows(9994, 10000)
-        checkVisibleRows(9995)
+        if intent.appliedOffset != 599520.0: return
+        checkRows(9991, 10000)
+        checkVisibleRows(9992)
         let last = rowWindow(9999)
         require(last != nil and caption(control(last, "EDIT", "", false)) == "末行 中文 😀",
           "actual final row reads its own persisted id")

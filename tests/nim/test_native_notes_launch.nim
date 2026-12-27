@@ -17,8 +17,7 @@ proc entries(directory: string): seq[string] =
 suite "Leaf Notes launch options":
   test "default launch resolves the user notebook without creating it":
     let normal = parseLaunchOptions(@[])
-    check normal.theme.isDarkTheme
-    check normal.theme == resolveNativeTheme(pinePaperTheme(ThemeMode.dark))
+    check normal.theme == shadcnLight
     check not normal.demo
     check not normal.help
     check normal.remaining.len == 0
@@ -62,13 +61,13 @@ suite "Leaf Notes launch options":
     let options = parseLaunchOptions(@["--demo", "--theme", "dark",
       "--headless", "--click", "save"])
     check options.demo
-    check options.theme == leafDark
+    check options.theme == shadcnDark
     check options.remaining == @["--headless", "--click", "save"]
 
   test "help and theme names":
     check parseLaunchOptions(@["--help"]).help
     check parseLaunchOptions(@["--theme", "system"]).theme == systemTheme
-    check parseLaunchOptions(@["--theme", "light"]).theme == leafLight
+    check parseLaunchOptions(@["--theme", "light"]).theme == shadcnLight
 
   test "invalid values and combinations are rejected":
     expect LaunchOptionError:

@@ -37,7 +37,9 @@ component Bookshelf:
           text item.title
           text item.author, variant = "secondary"
 
-proc bookshelfApp*(theme = matsuLight): Application =
+const shelfTheme = when defined(android): matsuLight else: shadcnLight
+
+proc bookshelfApp*(theme = shelfTheme): Application =
   app(Bookshelf, title = "Leaf · 我的书架", width = 460, height = 380)
     .withNativeTheme(theme)
 
@@ -48,4 +50,4 @@ elif isMainModule:
   var args = commandLineParams()
   let dark = args.len > 0 and args[0] == "--dark"
   if dark: args.delete(0)
-  quit(run(bookshelfApp(if dark: matsuDark else: matsuLight), args))
+  quit(run(bookshelfApp(if dark: shadcnDark else: shelfTheme), args))

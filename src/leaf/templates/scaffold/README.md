@@ -2,7 +2,7 @@
 
 This Leaf application uses page groups, shared models and services, and independent route configuration.
 
-The generated application explicitly opts into `matsuLight` on Win32 (the framework itself still defaults to system controls). To choose `matsuDark` or `systemTheme`, apply `.withNativeTheme(...)` to `createApplication()` at the entry point. This selects startup appearance, not a live theme switch. Active navigation, secondary actions and validation text use the same native semantic skin; arbitrary font/colour decorations are not enabled.
+On Windows, the app starts in shadcn/ui Neutral light (`shadcnLight`). Apply `.withNativeTheme(shadcnDark)` or `.withNativeTheme(systemTheme)` to `createApplication()` at the entry point to change the startup theme.
 
 ```sh
 leaf --check

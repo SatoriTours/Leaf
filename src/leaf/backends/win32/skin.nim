@@ -83,6 +83,7 @@ proc SetDCBrushColor(dc: HDC, color: DWORD): DWORD
 proc SetDCPenColor(dc: HDC, color: DWORD): DWORD
 proc SetTextColor(dc: HDC, color: DWORD): DWORD
 proc SetBkColor(dc: HDC, color: DWORD): DWORD
+proc GetBkColor(dc: HDC): DWORD
 proc SetBkMode(dc: HDC, mode: int32): int32
 proc RoundRect(dc: HDC, left,top,right,bottom,width,height: int32): BOOL
 proc ExcludeClipRect(dc: HDC, left,top,right,bottom: int32): int32
@@ -95,6 +96,54 @@ proc SetArcDirection(dc: HDC, direction: int32): int32
 proc Ellipse(dc: HDC, left, top, right, bottom: int32): BOOL
 proc Polygon(dc: HDC, points: ptr POINT, count: int32): BOOL
 {.pop.}
+
+{.compile: "native_text.c".}
+{.passL: "-ld2d1 -ldwrite -lgdi32".}
+proc openCaptions(): pointer {.cdecl, importc: "leaf_caption_open", raises: [].}
+proc closeCaptions(handle: pointer) {.cdecl, importc: "leaf_caption_close", raises: [].}
+proc paintCaption(handle: pointer, dc: HDC, text: WidePtr, count: int32,
+    bounds: ptr RECT, flags, bg: DWORD): cint {.cdecl, importc: "leaf_caption_draw", raises: [].}
+proc paintEdit(handle: pointer, window: HWND, dc: HDC,
+    bg: DWORD): cint {.cdecl, importc: "leaf_edit_draw", raises: [].}
+
+# A single lazy Direct2D target per UI thread, owned until its last backend
+# closes. Do not create a factory for each row or during native startup.
+var captionPainter {.threadvar.}: pointer
+var captionUsers {.threadvar.}: int
+var captionTried {.threadvar.}: bool
+when defined(leafProtocolProbes):
+  var captionDirectWriteForTest* {.threadvar.}: bool
+  var editDirectWriteLinesForTest* {.threadvar.}: int
+
+proc retainCaptions*() = inc captionUsers
+
+proc releaseCaptions*() =
+  dec captionUsers
+  if captionUsers == 0:
+    closeCaptions(captionPainter)
+    captionPainter = nil
+    captionTried = false
+
+proc ensureCaptions() =
+  if not captionTried:
+    captionTried = true
+    captionPainter = openCaptions()
+
+proc smoothCaption(theme: NativeTheme, dc: HDC, text: WidePtr, count: int32,
+    bounds: var RECT, flags: DWORD, bg: DWORD): bool =
+  if theme.isShadcn and captionUsers > 0 and count > 0:
+    ensureCaptions()
+    result = paintCaption(captionPainter, dc, text, count, addr bounds, flags, bg) != 0
+    when defined(leafProtocolProbes): captionDirectWriteForTest = result
+
+proc drawCaption(theme: NativeTheme, dc: HDC, text: WidePtr, count: int32,
+    bounds: var RECT, flags: DWORD, bg: DWORD) =
+  if not theme.smoothCaption(dc, text, count, bounds, flags, bg):
+    discard DrawTextW(dc, text, count, addr bounds, flags)
+
+proc modernGeometry*(theme: NativeTheme): bool = theme.isShadcn or theme.isPinePaper
+proc buttonPresentation*(theme: NativeTheme): bool =
+  theme.isWorkbench or theme.isUnifiedTheme or theme.isShadcn
 
 template aaFillRoundRect(dc: HDC, left, top, right, bottom: int32,
     radiusPx: float32, fillRgb: uint32, gdi: untyped) =
@@ -381,7 +430,7 @@ proc outerSurface(theme: NativeTheme, window: HWND): uint32 =
   surfaceColor(theme,parent)
 
 proc roundedSelection(theme: NativeTheme, window: HWND): bool =
-  theme.isPinePaper and
+  theme.modernGeometry and
     cast[uint](GetPropW(window, unsafeAddr SurfaceName[0])) == SelectedSurface and
     standardRole(window).isNone and staticFill(window).isNone
 
@@ -395,7 +444,10 @@ proc editBackground(theme: NativeTheme, window: HWND): uint32 =
     if IsWindowEnabled(window)==0: return palette(theme).panel
     if semanticVariant(window) in {variantGhost, variantPrimary}: return palette(theme).surface
     return theme.semanticStatus.inputBackground
-  if standardRole(window).isNone: return palette(theme).surface
+  if standardRole(window).isNone:
+    if not theme.isShadcn: return palette(theme).surface
+    if semanticVariant(window) in {variantGhost, variantPrimary}:
+      return outerSurface(theme,window)
   if theme.isGallery or theme.isUnifiedTheme:
     let p=palette(theme)
     return if IsWindowEnabled(window)==0: rgb24(theme.uiPalette[UiColorToken.secondary]) else: p.surface
@@ -440,7 +492,7 @@ proc drawToggle(theme: NativeTheme, draw: ptr CustomDraw): bool =
   let enabled = IsWindowEnabled(window) != 0
   let checked = SendMessageW(window, BM_GETCHECK, 0, 0) == 1
   let track = if not enabled: p.line elif checked: p.accent else: p.controlLine
-  let outside = if theme.isPinePaper: outerSurface(theme, window) else: p.canvas
+  let outside = if theme.modernGeometry: outerSurface(theme, window) else: p.canvas
   discard SetDCBrushColor(dc, colorRef(outside))
   discard FillRect(dc, addr draw.rc, cast[HBRUSH](brush))
   let height = max(2'i32, int32(round(20*scale)))
@@ -470,7 +522,7 @@ proc drawToggle(theme: NativeTheme, draw: ptr CustomDraw): bool =
   let uiState = SendMessageW(window, 0x0129, 0, 0)
   var flags = 4'u32 or 0x20 or 0x8000 # vcenter/singleline/ellipsis
   if (uiState and 2) != 0: flags = flags or 0x00100000
-  discard DrawTextW(dc, addr caption[0], count, addr bounds, flags)
+  theme.drawCaption(dc, addr caption[0], count, bounds, flags, colorRef(outside))
   if (draw.uItemState and 0x10) != 0 and (uiState and 1) == 0:
     discard SelectObject(dc, GetStockObject(5))
     discard SetDCPenColor(dc, colorRef(p.accent))
@@ -479,13 +531,13 @@ proc drawToggle(theme: NativeTheme, draw: ptr CustomDraw): bool =
   true
 
 proc standardControlRadius*(theme: NativeTheme): float64 =
-  if theme.isPinePaper: 6.0
+  if theme.isPinePaper: PineControlRadius.float64
   elif theme.isGallery or theme.isUnifiedTheme: GalleryControlRadius
   else: UiControlRadius
 
 proc standardFocusColor*(theme: NativeTheme, window: HWND): uint32 =
-  # The layered ring applies its own alpha. Do not fade Pine twice.
-  if theme.isPinePaper:
+  # The layered ring applies its own alpha. Use the unblended token for the external ring.
+  if theme.modernGeometry:
     return rgb24(theme.uiPalette[if standardInvalid(window): UiColorToken.destructive else: UiColorToken.ring])
   let group=inputGroupOf(window)
   let surface=surfaceRgb(theme,GetParent(if group!=nil:group else:window))
@@ -617,7 +669,7 @@ proc drawStandardButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
     if joinedRight:
       discard MoveToEx(dc,draw.rc.right-1,draw.rc.top,nil)
       discard LineTo(dc,draw.rc.right-1,draw.rc.bottom)
-  elif variant==UiVariant.outline and not theme.isDarkTheme and not theme.isPinePaper and
+  elif variant==UiVariant.outline and not theme.isDarkTheme and not theme.modernGeometry and
       IsWindowEnabled(window)!=0 and not selected:
     # A 10% ink rule on the bottom edge: the very light desktop affordance an
     # outline button carries in light mode. Alpha composites over the face.
@@ -645,22 +697,23 @@ proc drawStandardButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
     else:ButtonIcon.none
   if glyph != ButtonIcon.none:
     discard SetDCPenColor(dc,colorRef(colors.text))
-    let side = int32(round(GalleryButtonIconSize*scale))
+    let iconSize = if theme.modernGeometry: NativeButtonIconSize else: GalleryButtonIconSize
+    let side = int32(round(iconSize*scale))
     let gap = int32(round(GalleryButtonIconGap*scale))
     let middle = (bounds.top+bounds.bottom-side) div 2
     if standardSize(window).iconOnly:
       drawButtonIcon(dc,glyph,(draw.rc.left+draw.rc.right-side) div 2,middle,
-        scale*GalleryButtonIconSize/GalleryGlyphSize,colors.text)
+        scale*iconSize/GalleryGlyphSize,colors.text)
       count=0
     else:
       var extent: SIZE
       discard GetTextExtentPoint32W(dc,addr caption[0],count,addr extent)
       let start = max(bounds.left,(bounds.left+bounds.right-side-gap-extent.cx) div 2)
-      drawButtonIcon(dc,glyph,start,middle,scale*GalleryButtonIconSize/GalleryGlyphSize,
+      drawButtonIcon(dc,glyph,start,middle,scale*iconSize/GalleryGlyphSize,
         colors.text)
       bounds.left=start+side+gap
       flags=flags and not 1'u32
-  if count>0: discard DrawTextW(dc,addr caption[0],count,addr bounds,flags)
+  if count>0: theme.drawCaption(dc,addr caption[0],count,bounds,flags,colorRef(colors.fill))
   if trigger:
     # Chevron on the trailing edge: the shared chevronDown glyph from the single
     # icon source, with the original hand-plotted stroke only as fallback.
@@ -796,7 +849,7 @@ proc drawStandardCheck(theme: NativeTheme, draw: ptr CustomDraw): bool =
       discard RoundRect(dc,x,y,x+dot,y+dot,dot,dot)
   elif mixed:
     discard SetDCPenColor(dc,colorRef(colors.mark))
-    let centerY=float32(top+height div 2)+0.5'f32
+    let centerY=float32(top)+float32(height)*0.5'f32
     if not aaPolyline(dc,[(float32(left+width div 4),centerY),
         (float32(left+width*3 div 4),centerY)],argb(colors.mark),
         max(1.0'f32,float32(1.6*scale))):
@@ -808,10 +861,12 @@ proc drawStandardCheck(theme: NativeTheme, draw: ptr CustomDraw): bool =
     # Local check stroke, no icon asset, allocation or replacement HWND. GDI+
     # rounds the stroke ends; the GDI passes below stay the exact fallback.
     discard SetDCPenColor(dc,colorRef(colors.mark))
-    let tick=[(float32(left)+3'f32*float32(scale),
-        float32(top)+8'f32*float32(scale)),
-      (float32(left)+6'f32*float32(scale),float32(top)+11'f32*float32(scale)),
-      (float32(left)+12'f32*float32(scale),float32(top)+5'f32*float32(scale))]
+    # Normalize to the rounded physical box, including at fractional DPI.
+    let x = float32(left)
+    let y = float32(top)
+    let unit = float32(width) / 16'f32
+    let tick=[(x+3.5'f32*unit, y+8'f32*unit),
+      (x+6.5'f32*unit,y+11'f32*unit), (x+12.5'f32*unit,y+5'f32*unit)]
     if not aaPolyline(dc,tick,argb(colors.mark),
         max(1.2'f32,float32(1.6*scale))):
       for offset in 0..<max(1,int(round(2*scale))):
@@ -829,7 +884,8 @@ proc drawStandardCheck(theme: NativeTheme, draw: ptr CustomDraw): bool =
     right:draw.rc.right,bottom:draw.rc.bottom)
   # Literal labels, not application-defined accelerators. Full caption stays
   # on the stock BUTTON for its native accessible name and TogglePattern.
-  discard DrawTextW(dc,addr caption[0],count,addr bounds,4 or 0x20 or 0x800 or 0x8000)
+  theme.drawCaption(dc,addr caption[0],count,bounds,4 or 0x20 or 0x800 or 0x8000,
+    colorRef(surfaceColor(theme,GetParent(window))))
   true
 
 proc alertOwner(window: HWND): HWND =
@@ -1137,9 +1193,11 @@ proc galleryMediaMessage*(theme:NativeTheme,window:HWND,message:UINT,wp:WPARAM,
           let flags=1'u32 or 4 or 0x20 or 0x800 or 0x8000
           if props.imageSource.isSome or props.bitmap.isSome:
             let failed=newWideCString($cast[WideCString](addr caption[0]) & " · 图片不可用")
-            discard DrawTextW(dc,cast[WidePtr](unsafeAddr failed[0]),-1,addr bounds,flags)
+            theme.drawCaption(dc,cast[WidePtr](unsafeAddr failed[0]),int32(failed.len),
+              bounds,flags,colorRef(surfaceColor(theme,GetParent(window))))
           else:
-            discard DrawTextW(dc,addr caption[0],count,addr bounds,flags)
+            theme.drawCaption(dc,addr caption[0],count,bounds,flags,
+              colorRef(surfaceColor(theme,GetParent(window))))
   true
 
 proc drawGalleryDisplay(theme: NativeTheme, window: HWND, dc: HDC, role: UiRole) =
@@ -1219,10 +1277,10 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   discard SetDCBrushColor(dc, colorRef(colors.fill))
   discard SetDCPenColor(dc, colorRef(colors.border))
   let scale = float64(GetDpiForWindow(window)) / 96.0
-  let radiusDip = if theme.isWorkbench or theme.isUnifiedTheme: theme.standardControlRadius
+  let radiusDip = if theme.buttonPresentation: theme.standardControlRadius
     else: NativeButtonRadius
   let diameter = max(2'i32, int32(round(2 * radiusDip * scale)))
-  let radius = if theme.isPinePaper: radiusDip * scale else: radiusDip
+  let radius = if theme.modernGeometry: radiusDip * scale else: radiusDip
   # Anti-aliased face; the GDI round rectangle stays the exact fallback and is
   # still the only path when the system GDI+ library is missing.
   if not aaRoundRect(dc, draw.rc.left, draw.rc.top, draw.rc.right, draw.rc.bottom,
@@ -1231,15 +1289,15 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
       diameter, diameter) == 0: return false
   let uiState = SendMessageW(window, 0x0129, 0, 0) # WM_QUERYUISTATE
   if (draw.uItemState and 0x10) != 0 and (uiState and 1) == 0 and
-      not (theme.isPinePaper and disabled):
-    let inset = max(2'i32, int32(round((if theme.isPinePaper: 2 else: 3) * scale)))
+      not (theme.modernGeometry and disabled):
+    let inset = max(2'i32, int32(round((if theme.modernGeometry: 2 else: 3) * scale)))
     discard SelectObject(dc, GetStockObject(5)) # NULL_BRUSH
-    let focus = if theme.isPinePaper and not primaryButton(window): theme.palette.accent else: colors.text
+    let focus = if theme.modernGeometry and not primaryButton(window): theme.palette.accent else: colors.text
     discard SetDCPenColor(dc, colorRef(focus))
     if not aaRoundRect(dc, draw.rc.left+inset, draw.rc.top+inset,
         draw.rc.right-inset, draw.rc.bottom-inset,
-        float32(if theme.isPinePaper: radius - float64(inset) else: radius),
-        argb(0'u32, 0'u8), argb(focus), (if theme.isPinePaper: float32(1.5 * scale) else: 1.0'f32), fill = false,
+        float32(if theme.modernGeometry: radius - float64(inset) else: radius),
+        argb(0'u32, 0'u8), argb(focus), (if theme.modernGeometry: float32(2 * scale) else: 1.0'f32), fill = false,
         stroke = true):
       discard RoundRect(dc, draw.rc.left+inset, draw.rc.top+inset,
         draw.rc.right-inset, draw.rc.bottom-inset, diameter, diameter)
@@ -1255,25 +1313,25 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
   var bounds = draw.rc
   var flags = 4'u32 or 0x20 or 0x8000 # vcenter/singleline/ellipsis
   let presentation = cast[uint](GetPropW(window, unsafeAddr ButtonPresentationName[0]))
-  let leading = if theme.isWorkbench or theme.isUnifiedTheme: (presentation and 0x100) != 0
+  let leading = if theme.buttonPresentation: (presentation and 0x100) != 0
     else: semanticVariant(window) == variantGhost
-  let icon = if theme.isWorkbench or theme.isUnifiedTheme: ButtonIcon(presentation and 0xff) else: ButtonIcon.none
+  let icon = if theme.buttonPresentation: ButtonIcon(presentation and 0xff) else: ButtonIcon.none
   let compactIcon = icon != ButtonIcon.none and not leading
   let inset = max((if compactIcon: 2'i32 else: 4'i32),
     int32(round((if compactIcon: NativeButtonInset / 2 else: NativeButtonInset) * scale)))
   bounds.left += inset; bounds.right -= inset
-  let iconSize = if theme.isPinePaper: GalleryButtonIconSize else: NativeButtonIconSize
-  let iconGap = if theme.isPinePaper: GalleryButtonIconGap
+  let iconSize = NativeButtonIconSize
+  let iconGap = if theme.modernGeometry: GalleryButtonIconGap
     elif compactIcon: NativeButtonIconGap / 2 else: NativeButtonIconGap
   let iconSide = int32(round(iconSize * scale))
   let iconSlot = int32(round((iconSize + iconGap) * scale))
   var showIcon = icon != ButtonIcon.none and bounds.right - bounds.left > iconSlot
-  if showIcon and (not leading or theme.isPinePaper):
+  if showIcon and (not leading or theme.modernGeometry):
     var extent: SIZE
     if GetTextExtentPoint32W(dc, addr caption[0], count, addr extent) != 0:
       let spare = bounds.right - bounds.left - extent.cx - iconSlot
       # Prefer the full command over its decorative glyph at fractional DPI.
-      if theme.isPinePaper and spare < 0: showIcon = false
+      if theme.modernGeometry and spare < 0: showIcon = false
       elif not leading: bounds.left += max(0'i32, spare div 2)
   if showIcon:
     discard SelectObject(dc, pen)
@@ -1283,9 +1341,9 @@ proc drawButton(theme: NativeTheme, draw: ptr CustomDraw): bool =
     bounds.left += iconSlot
   elif not leading:
     flags = flags or 1 # center a text-only button
-  if theme.isWorkbench or theme.isUnifiedTheme: flags = flags or 0x800 # DT_NOPREFIX: button labels are literal
+  if theme.buttonPresentation: flags = flags or 0x800 # DT_NOPREFIX: button labels are literal
   elif (uiState and 2) != 0: flags = flags or 0x00100000 # hide accelerators
-  discard DrawTextW(dc, addr caption[0], count, addr bounds, flags)
+  theme.drawCaption(dc, addr caption[0], count, bounds, flags, colorRef(colors.fill))
   true
 
 proc editLineHeight(window: HWND): int32 =
@@ -1334,9 +1392,24 @@ proc plainEditFill(theme: NativeTheme, window: HWND): uint32 =
   if IsWindowEnabled(window) == 0: return palette(theme).panel
   styledRgb(window,unsafeAddr FillName[0]).get(editBackground(theme,window))
 
-proc drawEditFrame(theme: NativeTheme, window: HWND): bool =
-  # Paint only the non-client padding/border. The real EDIT owns its entire
-  # client area, caret, selection, horizontal scrolling and IME rendering.
+type EditScrollBarInfo {.bycopy.} = object
+  size: DWORD
+  bounds: RECT
+  lineButton, thumbTop, thumbBottom, reserved: int32
+  state: array[6, DWORD]
+
+proc GetScrollBarInfo(window: HWND, id: int32, info: ptr EditScrollBarInfo): BOOL {.
+  stdcall, dynlib:"user32.dll", importc, raises:[].}
+
+proc editScrollBarNeeded(window: HWND): bool =
+  var info = SCROLLINFO(cbSize: UINT(sizeof(SCROLLINFO)), fMask: SIF_RANGE or SIF_PAGE or SIF_POS)
+  if GetScrollInfo(window, SB_VERT, addr info) == 0: return true
+  # The stock EDIT reserves the gutter even when the page covers the range.
+  let maxPosition = int64(info.nMax) - max(0'i64, int64(info.nPage) - 1)
+  info.nMax < info.nMin or maxPosition > int64(info.nMin) or info.nPos != info.nMin
+
+proc drawEditFrame(theme: NativeTheme, window: HWND, nativeScrollBar = false): bool =
+  # Keep the rounded frame out of the native client paint and scrollbar.
   var outer, client: RECT
   var origin: POINT
   if GetWindowRect(window, addr outer) == 0 or
@@ -1354,6 +1427,12 @@ proc drawEditFrame(theme: NativeTheme, window: HWND): bool =
   let x = origin.x - outer.left
   let y = origin.y - outer.top
   discard ExcludeClipRect(dc, x, y, x+client.right, y+client.bottom)
+  if nativeScrollBar:
+    var bar = EditScrollBarInfo(size: DWORD(sizeof(EditScrollBarInfo)))
+    if GetScrollBarInfo(window, -5, addr bar) == 0: return false # OBJID_VSCROLL
+    if (bar.state[0] and 0x18000) == 0: # invisible/offscreen
+      discard ExcludeClipRect(dc, bar.bounds.left-outer.left, bar.bounds.top-outer.top,
+        bar.bounds.right-outer.left, bar.bounds.bottom-outer.top)
   if inputGroupOf(window)!=nil:return drawInputGroupSurface(theme,window,dc)
   discard SelectObject(dc, brush)
   discard SelectObject(dc, pen)
@@ -1372,14 +1451,15 @@ proc drawEditFrame(theme: NativeTheme, window: HWND): bool =
          let base=srgb(float64((rgb shr 16) and 255)/255,float64((rgb shr 8) and 255)/255,float64(rgb and 255)/255)
          rgb24(composite(theme.uiPalette[UiColorToken.input],base)))
     else: 0'u32
-  let border = if theme.isPinePaper and IsWindowEnabled(window) == 0: p.line
+  let border = if theme.modernGeometry and IsWindowEnabled(window) == 0: p.line
     elif standard: standardBorder
     elif semanticVariant(window) == variantDanger: p.danger
+    elif GetFocus() == window and theme.isShadcn: rgb24(theme.uiPalette[UiColorToken.ring])
     elif GetFocus() == window: p.accent
-    elif semanticVariant(window) in {variantPrimary, variantGhost}: p.surface
+    elif semanticVariant(window) in {variantPrimary, variantGhost}: fill
     else: p.controlLine
   discard SetDCPenColor(dc, colorRef(border))
-  let radius = if standard or theme.isPinePaper: theme.standardControlRadius else: NativeButtonRadius
+  let radius = if standard or theme.modernGeometry: theme.standardControlRadius else: NativeButtonRadius
   let scale = float64(GetDpiForWindow(window))/96
   let diameter = max(2'i32, int32(round(2*radius*scale)))
   let stroke = if theme.isPinePaper and GetFocus() == window and not standard:
@@ -1388,16 +1468,27 @@ proc drawEditFrame(theme: NativeTheme, window: HWND): bool =
   # ExcludeClipRect still keeps the real EDIT client untouched; the GDI round
   # rectangle below stays the exact fallback.
   if aaRoundRect(dc, 0, 0, bounds.right, bounds.bottom,
-      float32(if theme.isPinePaper: radius * scale else: radius),
+      float32(if theme.modernGeometry: radius * scale else: radius),
       argb(fill), argb(border), stroke):
     return true
   RoundRect(dc, 0, 0, bounds.right, bounds.bottom, diameter, diameter) != 0
 
-proc drawEditCue(theme: NativeTheme, window: HWND, dc: HDC) =
-  # Only the placeholder is recolored. Keep the full hint stored on the real
-  # EDIT, and let its native text, focused caret, selection and IME paint alone.
+proc drawEditText(theme: NativeTheme, window: HWND, dc: HDC): int =
+  let saved = SaveDC(dc)
+  if saved == 0: return
+  defer: discard RestoreDC(dc, saved)
+  let font = cast[HGDIOBJ](SendMessageW(window, WM_GETFONT, 0, 0))
+  if font == nil or SelectObject(dc, font) == nil: return
+  let enabled = IsWindowEnabled(window) != 0
+  let ink = if enabled: styledRgb(window, unsafeAddr InkName[0]).get(theme.palette.ink)
+    else: theme.palette.muted
+  discard SetTextColor(dc, colorRef(ink))
+  result = int(paintEdit(captionPainter, window, dc, colorRef(plainEditFill(theme, window))))
+  when defined(leafProtocolProbes): editDirectWriteLinesForTest = max(0, result)
+
+proc drawIdleEditCue(theme: NativeTheme, window: HWND, dc: HDC) =
+  # Keep the full placeholder on EDIT, along with its native accessibility.
   # Our backend sets EM_SETCUEBANNER with show-when-focused=false.
-  if GetFocus() == window or SendMessageW(window, 0x000e, 0, 0) != 0: return
   var cue: array[1024, WCHAR]
   if SendMessageW(window, 0x1502, cast[WPARAM](addr cue[0]), cue.len) == 0: return
   var count = 0
@@ -1418,7 +1509,119 @@ proc drawEditCue(theme: NativeTheme, window: HWND, dc: HDC) =
   if font != nil: discard SelectObject(dc, font)
   discard SetTextColor(dc, colorRef(p.muted))
   discard SetBkMode(dc, 1)
-  discard DrawTextW(dc, addr cue[0], int32(count), addr bounds, 4 or 0x20 or 0x800 or 0x8000)
+  theme.drawCaption(dc, addr cue[0], int32(count), bounds, 4 or 0x20 or 0x800 or 0x8000,
+    colorRef(plainEditFill(theme,window)))
+
+{.push stdcall, dynlib:"user32.dll", importc, raises:[].}
+proc GetUpdateRect(window: HWND, rect: ptr RECT, erase: BOOL): BOOL
+proc GetCaretPos(position: ptr POINT): BOOL
+proc HideCaret(window: HWND): BOOL
+proc ShowCaret(window: HWND): BOOL
+{.pop.}
+
+type EditPaintRefresh* = object
+  active*: bool
+  changesRange, hadScrollBar: bool
+  line, firstVisible, lineCount: LRESULT
+  caretY: int32
+
+proc unwrappedCaretLine(window: HWND, lineCount: LRESULT): LRESULT =
+  var first, last: DWORD
+  discard SendMessageW(window, EM_GETSEL, cast[WPARAM](addr first), cast[LPARAM](addr last))
+  if first != last: return -1
+  let line = SendMessageW(window, 0x00c9, WPARAM(first), 0) # EM_LINEFROMCHAR
+  if line < 0 or line >= lineCount: return -1
+  let start = SendMessageW(window, 0x00bb, WPARAM(line), 0) # EM_LINEINDEX
+  if start < 0: return -1
+  # Leaf's stock EDIT uses CRLF. A soft wrap has no line delimiter.
+  if line + 1 < lineCount:
+    let next = SendMessageW(window, 0x00bb, WPARAM(line + 1), 0)
+    if next < 0 or next - start - SendMessageW(window, 0x00c1, WPARAM(start), 0) != 2:
+      return -1
+  if line > 0:
+    let previous = SendMessageW(window, 0x00bb, WPARAM(line - 1), 0)
+    if previous < 0 or start - previous - SendMessageW(window, 0x00c1, WPARAM(previous), 0) != 2:
+      return -1 # EM_LINELENGTH
+  line
+
+proc captureEditPaint*(window: HWND, message: UINT, wp: WPARAM): EditPaintRefresh =
+  case message
+  of WM_KEYDOWN:
+    let shortcut = wp in [0x41'u, 0x56'u, 0x58'u, 0x59'u, 0x5a'u] and GetKeyState(0x11) < 0
+    if wp notin 0x21'u..0x28'u and wp != 0x2e and not shortcut: return
+    result.changesRange = wp == 0x2e or (shortcut and wp != 0x41)
+  of WM_CHAR, 0x0106'u32, 0x0109'u32, 0x0286'u32, WM_IME_ENDCOMPOSITION,
+      WM_SETTEXT, 0x00c2'u32, EM_UNDO, 0x0300'u32, 0x0302'u32..WM_UNDO:
+    result.changesRange = true
+  of EM_SETSEL, WM_VSCROLL, WM_MOUSEWHEEL, 0x00b5'u32..0x00b7'u32,
+      0x0201'u32..0x0203'u32:
+    discard
+  else: return
+  let style = GetWindowLongW(window, GWL_STYLE)
+  if (style and 4) == 0 or IsWindowVisible(window) == 0 or highContrastActive(): return
+  if GetFocus() != window and message notin [WM_VSCROLL, WM_MOUSEWHEEL]: return
+  result.active = true
+  result.line = -1
+  if result.changesRange and (style and int32(WS_VSCROLL)) != 0:
+    result.hadScrollBar = editScrollBarNeeded(window)
+  if message == WM_CHAR and wp >= 32 and wp != 127:
+    var caret: POINT
+    if GetCaretPos(addr caret) == 0: return
+    result.lineCount = SendMessageW(window, 0x00ba, 0, 0)
+    result.line = unwrappedCaretLine(window, result.lineCount)
+    if result.line < 0: return
+    result.caretY = caret.y
+    result.firstVisible = SendMessageW(window, 0x00ce, 0, 0)
+
+proc refreshEditPaint*(window: HWND, before: EditPaintRefresh) =
+  if IsWindowVisible(window) == 0 or highContrastActive(): return
+  var bounds: RECT
+  var caret: POINT
+  var update: ptr RECT
+  # Repaint the caret row for ordinary typing. Native dirty regions still
+  # participate, and scroll, wrapped layout, or bulk edits refresh the viewport.
+  if before.line >= 0 and GetFocus() == window and
+      SendMessageW(window, 0x00ce, 0, 0) == before.firstVisible and
+      SendMessageW(window, 0x00ba, 0, 0) == before.lineCount and
+      unwrappedCaretLine(window, before.lineCount) == before.line and GetCaretPos(addr caret) != 0 and
+      caret.y == before.caretY and GetClientRect(window, addr bounds) != 0:
+    let lineHeight = editLineHeight(window)
+    if lineHeight > 0 and caret.y >= 0 and caret.y < bounds.bottom:
+      bounds.top = caret.y
+      bounds.bottom = min(bounds.bottom, caret.y + lineHeight)
+      update = addr bounds
+  discard RedrawWindow(window, update, nil, 1 or 0x40 or 0x100) # invalidate, no children, update now
+  if before.changesRange and (GetWindowLongW(window, GWL_STYLE) and int32(WS_VSCROLL)) != 0:
+    if not editScrollBarNeeded(window) or not before.hadScrollBar:
+      discard SendMessageW(window, 0x0085, 1, 0) # WM_NCPAINT, whole frame
+
+proc invalidateEditText*(window: HWND, message: UINT) =
+  # EDIT can paint synchronously during these messages. Queue a client paint
+  # after its own text, selection, scroll and IME updates have finished.
+  var mayChangeRange = false
+  case message
+  of 0x0200'u32, 0x0113'u32, 0x0118'u32: # mouse drag and autoscroll timers
+    if GetCapture() != window: return
+  of 0x007b'u32, 0x0201'u32..0x0205'u32, # mouse selection and context menu
+      WM_HSCROLL, WM_VSCROLL, WM_MOUSEWHEEL, 0x020e'u32,
+      EM_SETSEL, 0x00b5'u32..0x00b7'u32, 0x00cc'u32, 0x00cf'u32:
+    discard
+  of WM_KEYDOWN, WM_CHAR, 0x0106'u32, 0x0109'u32, # WM_SYSCHAR / WM_UNICHAR
+      0x000c'u32, WM_SIZE, 0x007d'u32, # text, sizing and style
+      0x00b3'u32, 0x00b4'u32, 0x00c2'u32, EM_UNDO,
+      0x00cb'u32, 0x00d0'u32, 0x00d3'u32, # tab stops, word break, margins
+      0x0300'u32, 0x0302'u32..WM_UNDO, # cut, paste, clear, undo
+      WM_IME_STARTCOMPOSITION, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, 0x0286'u32:
+    mayChangeRange = true
+  else: return
+  if IsWindowVisible(window) != 0 and not highContrastActive():
+    let style = GetWindowLongW(window, GWL_STYLE)
+    if message == WM_KEYDOWN and (style and 4) != 0: return # WM_CHAR or the edit key owns repaint
+    if mayChangeRange and ((style and int32(WS_VSCROLL)) != 0 or message == 0x007d):
+      # Native range changes can repaint the gutter outside WM_NCPAINT.
+      discard RedrawWindow(window, nil, nil, 1 or 0x400) # RDW_INVALIDATE / RDW_FRAME
+    else:
+      discard InvalidateRect(window, nil, 0)
 
 proc editSkinMessage(theme: NativeTheme, window: HWND, message: UINT,
                      wp: WPARAM, lp: LPARAM, reply: var LRESULT): bool =
@@ -1442,16 +1645,37 @@ proc editSkinMessage(theme: NativeTheme, window: HWND, message: UINT,
     reply = 0
     return true
   of 0x000f'u32, 0x0318'u32: # WM_PAINT / WM_PRINTCLIENT
-    reply = DefSubclassProc(window, message, wp, lp)
-    if message == 0x0318:
-      if wp != 0: drawEditCue(theme, window, cast[HDC](wp))
-    else:
-      let dc = GetDC(window)
-      if dc != nil:
-        drawEditCue(theme, window, dc)
-        discard ReleaseDC(window, dc)
+    let hasText = GetWindowTextLengthW(window) > 0
+    if hasText:
+      if not theme.isShadcn or captionUsers == 0: return false
+      ensureCaptions()
+      if captionPainter == nil: return false
+    elif GetFocus() == window: return false
+    let screenPaint = message == 0x000f and wp == 0
+    if screenPaint and GetUpdateRect(window, nil, 0) == 0: return false
+    var paint: PaintStruct
+    let dc = if screenPaint: BeginPaint(window, addr paint) else: cast[HDC](wp)
+    if dc == nil: return false
+    defer:
+      if screenPaint: discard EndPaint(window, addr paint)
+    # BeginPaint hides the caret within the update region until EndPaint.
+    # A caller-supplied DC has no such protection.
+    let hidden = not screenPaint and GetFocus() == window and HideCaret(window) != 0
+    defer:
+      if hidden: discard ShowCaret(window)
+    let flags = if screenPaint: 4 else: lp # PRF_CLIENT
+    reply = DefSubclassProc(window, 0x0318, cast[WPARAM](dc), flags)
+    if hasText:
+      if drawEditText(theme, window, dc) < 0:
+        reply = DefSubclassProc(window, 0x0318, cast[WPARAM](dc), flags)
+    else: drawIdleEditCue(theme, window, dc)
     return true
   of 0x0085'u32: # WM_NCPAINT
+    if theme.isShadcn and (GetWindowLongW(window, GWL_STYLE) and int32(WS_VSCROLL)) != 0 and
+        editScrollBarNeeded(window):
+      reply = DefSubclassProc(window, message, wp, lp)
+      discard drawEditFrame(theme, window, nativeScrollBar=true)
+      return true
     if drawEditFrame(theme, window):
       reply = 0
       return true
@@ -1468,7 +1692,9 @@ proc editSkinMessage(theme: NativeTheme, window: HWND, message: UINT,
     return true
   of 0x0007'u32, 0x0008'u32, 0x000a'u32: # focus/blur/enabled
     reply = DefSubclassProc(window, message, wp, lp)
-    discard RedrawWindow(window, nil, nil, 1 or 4 or 0x400)
+    let now = if theme.isShadcn and IsWindowVisible(window) != 0 and
+      (GetWindowLongW(window, GWL_STYLE) and 4) != 0: 0x100 else: 0
+    discard RedrawWindow(window, nil, nil, UINT(1 or 4 or 0x400 or now))
     let group=inputGroupOf(window)
     if group!=nil:discard invalidateInputGroup(group)
     return true
@@ -1631,7 +1857,7 @@ proc drawStandardDisplay(theme: NativeTheme, window: HWND, dc: HDC): bool =
   if count>0 and caption[count-1] in 0xd800'u16..0xdbff'u16:dec count
   let inset=int32(round((if keyboard:4.0 else:9.0)*float64(GetDpiForWindow(window))/96))
   bounds.left+=inset;bounds.right-=inset
-  discard DrawTextW(dc,addr caption[0],count,addr bounds,1 or 4 or 0x20 or 0x800 or 0x8000)
+  theme.drawCaption(dc,addr caption[0],count,bounds,1 or 4 or 0x20 or 0x800 or 0x8000,colorRef(colors.fill))
   true
 
 proc GetSysColor(index: int32): DWORD {.stdcall, dynlib:"user32.dll", importc, raises:[].}
@@ -1682,15 +1908,48 @@ proc readingTextMessage*(theme: NativeTheme, window: HWND, message: UINT,
     if span.count != 0:
       var line = RECT(left: plan.left, right: bounds.right, top: top,
         bottom: min(bounds.bottom, top+plan.step))
-      discard DrawTextW(dc, addr value[span.start], int32(span.count), addr line,
-        0x20'u32 or 4'u32 or DT_NOPREFIX)
+      drawCaption(if styled: theme else: systemTheme, dc, addr value[span.start],
+        int32(span.count), line, 0x20'u32 or 4'u32 or DT_NOPREFIX, bg)
+  true
+
+proc labelMessage*(theme: NativeTheme, window: HWND, message: UINT, wp: WPARAM): bool =
+  # Respect the same STATIC styles, parent color request, and accessible
+  # caption as the native painter. Dedicated display roles paint separately.
+  if not theme.isShadcn or message notin [0x000f'u32, 0x0318'u32] or
+      highContrastActive(): return false
+  let role = standardRole(window)
+  if role.isSome and role.get notin {UiRole.cardTitle, UiRole.cardDescription,
+      UiRole.label, UiRole.fieldDescription, UiRole.fieldError, UiRole.emptyTitle,
+      UiRole.emptyDescription, UiRole.inputGroupText, UiRole.alertTitle,
+      UiRole.alertDescription, UiRole.dialogTitle, UiRole.dialogDescription}: return false
+  let count = GetWindowTextLengthW(window)
+  if count <= 0 or count > 16384: return false
+  var text = newSeq[WCHAR](count + 1)
+  let written = GetWindowTextW(window, addr text[0], count + 1)
+  if written <= 0: return false
+  var bounds: RECT
+  if GetClientRect(window, addr bounds) == 0: return false
+  let style = GetWindowLongW(window, GWL_STYLE)
+  var flags = DT_NOPREFIX
+  if (style and 0x1f) in [1'i32,2'i32]: flags = flags or DWORD(style and 3)
+  if (style and 0x4000) != 0: flags = flags or 0x8020 # single-line, end ellipsis
+  else: flags = flags or 0x10 # word break
+  if (style and 0x200) != 0: flags = flags or 4 # vertically centered
+  withGalleryPaintDc(window, message, wp, dc):
+    withGallerySavedDc(window, dc, "text"):
+      let font = cast[HGDIOBJ](SendMessageW(window, WM_GETFONT, 0, 0))
+      if font != nil: discard SelectObject(dc, font)
+      let brush = cast[HBRUSH](SendMessageW(GetParent(window), SkinCtlColorStatic,
+        cast[WPARAM](dc), cast[LPARAM](window)))
+      discard FillRect(dc, addr bounds, brush)
+      theme.drawCaption(dc, addr text[0], written, bounds, flags, GetBkColor(dc))
   true
 
 proc workbenchSeparatorMessage*(theme: NativeTheme, window: HWND, message: UINT,
                                 wp: WPARAM): bool =
   ## A workbench divider is a plain STATIC, not SS_ETCHEDHOR: the latter can
   ## paint an etched frame on the non-client path independently of WM_PAINT.
-  if not (theme.isWorkbench or theme.isUnifiedTheme) or
+  if not theme.buttonPresentation or
       message notin [0x000f'u32, 0x0318'u32]: return false
   var paint: PaintStruct
   let dc = if message == 0x0318: cast[HDC](wp) else: BeginPaint(window, addr paint)
@@ -1741,7 +2000,7 @@ proc drawRatingGroup(theme:NativeTheme,window:HWND,dc:HDC) =
       discard FillRect(dc,addr label,cast[HBRUSH](brush))
       discard SetBkMode(dc,1)
       discard SetTextColor(dc,colorRef(if IsWindowEnabled(window)==0:p.muted else:p.ink))
-      discard DrawTextW(dc,addr caption[0],count,addr label,0x20 or 0x800 or 0x8000)
+      theme.drawCaption(dc,addr caption[0],count,label,0x20 or 0x800 or 0x8000,surface)
 
 proc skinMessage*(theme: NativeTheme, window: HWND, message: UINT,
                   wp: WPARAM, lp: LPARAM, reply: var LRESULT): bool =

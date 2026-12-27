@@ -75,7 +75,8 @@ type
 const
   StatusOk = 0'i32
   SmoothingModeHighQuality = 4'i32
-  PixelOffsetModeHighQuality = 2'i32
+  SmoothingModeAntiAlias8x8 = 5'i32
+  PixelOffsetModeHalf = 4'i32
   LineCapRound = 2'i32
   LineJoinRound = 2'i32
   UnitPixel = 2'i32
@@ -219,8 +220,10 @@ proc openGraphics(dc: HDC): pointer {.raises: [].} =
   var graphics: pointer = nil
   if gpApi.createFromHdc(dc, addr graphics) != StatusOk or graphics == nil:
     return nil
-  discard gpApi.setSmoothingMode(graphics, SmoothingModeHighQuality)
-  discard gpApi.setPixelOffsetMode(graphics, PixelOffsetModeHighQuality)
+  # Prefer 8x8 coverage on GDI+ 1.1. The original library accepts 8x4.
+  if gpApi.setSmoothingMode(graphics, SmoothingModeAntiAlias8x8) != StatusOk:
+    discard gpApi.setSmoothingMode(graphics, SmoothingModeHighQuality)
+  discard gpApi.setPixelOffsetMode(graphics, PixelOffsetModeHalf)
   graphics
 
 proc addRoundRectPath(path: pointer, x, y, width, height,
@@ -287,18 +290,21 @@ proc aaRoundRect*(dc: HDC, left, top, right, bottom: int32, radiusPx: float32,
   let graphics = openGraphics(dc)
   if graphics == nil: return false
   defer: discard gpApi.deleteGraphics(graphics)
-  let inset = if stroke: max(0'f32, borderWidthPx)*0.5'f32 else: 0'f32
+  # An opaque matching border is the same solid silhouette. Stroking the
+  # inset fill again would double-blend its curved edge.
+  let outline = stroke and not (fill and fillArgb == borderArgb and (fillArgb shr 24) == 255)
+  let inset = if outline: max(0'f32, borderWidthPx)*0.5'f32 else: 0'f32
   let x = float32(left) + inset
   let y = float32(top) + inset
   let width = float32(right - left) - inset*2'f32
   let height = float32(bottom - top) - inset*2'f32
   if width <= 0'f32 or height <= 0'f32: return false
-  var radius = radiusPx
+  var radius = radiusPx - inset
   let limit = min(width, height)*0.5'f32
   if radius > limit: radius = limit
   if radius < 0'f32: radius = 0'f32
   paintRoundRect(graphics, x, y, x + width, y + height, radius, borderWidthPx,
-    fillArgb, borderArgb, fill, stroke)
+    fillArgb, borderArgb, fill, outline)
 
 proc aaEllipse*(dc: HDC, left, top, right, bottom: int32, fillArgb,
     borderArgb: uint32, borderWidthPx = 1.0'f32, fill = true,
@@ -308,7 +314,10 @@ proc aaEllipse*(dc: HDC, left, top, right, bottom: int32, fillArgb,
   let graphics = openGraphics(dc)
   if graphics == nil: return false
   defer: discard gpApi.deleteGraphics(graphics)
-  let inset = if stroke: max(0'f32, borderWidthPx)*0.5'f32 else: 0'f32
+  # An opaque matching border is the same solid silhouette. Stroking the
+  # inset fill again would double-blend its curved edge.
+  let outline = stroke and not (fill and fillArgb == borderArgb and (fillArgb shr 24) == 255)
+  let inset = if outline: max(0'f32, borderWidthPx)*0.5'f32 else: 0'f32
   let x = float32(left) + inset
   let y = float32(top) + inset
   let width = float32(right - left) - inset*2'f32
@@ -323,7 +332,7 @@ proc aaEllipse*(dc: HDC, left, top, right, bottom: int32, fillArgb,
       defer: discard gpApi.deleteBrush(brush)
       if gpApi.fillEllipse(graphics, brush, x, y, width, height) != StatusOk:
         result = false
-  if stroke:
+  if outline:
     block:
       var pen: pointer = nil
       if gpApi.createPen1(borderArgb, max(0.5'f32, borderWidthPx), UnitPixel,

@@ -52,12 +52,20 @@ suite "unified preset palettes":
       check p.controlLine == theme.themeToken(UiColorToken.input)
       check contrast(p.controlLine, p.surface) >= 3
       check contrast(p.controlLine, p.canvas) >= 3
+      check contrast(p.line, p.surface) < 1.3
+      check p.panel != p.canvas and p.panel != p.surface
       check contrast(p.accentSoft, p.canvas) >= 1.1
       check contrast(p.accentSoft, p.panel) >= 1.15
       for plane in [p.canvas, p.panel, p.surface, p.accentSoft]:
         check contrast(p.ink, plane) >= 7
         check contrast(p.muted, plane) >= 4.5
         check contrast(p.accent, plane) >= 3
+        let hover = ghostButtonColors(theme, plane, hot=true)
+        let down = ghostButtonColors(theme, plane, pressed=true)
+        check hover.fill != plane
+        check down.fill notin [plane, hover.fill]
+        for face in [hover, down]:
+          check contrast(face.text, face.fill) >= 4.5
       for variant in UiVariant:
         let surface = hexSrgb(p.surface)
         let idle = buttonAppearance(theme, variant, surface)
@@ -120,7 +128,7 @@ suite "unified preset palettes":
   test "the compact native palette mirrors uiPalette and semanticStatus":
     check palette(leafLight).canvas == 0xF2F1EE'u32
     check palette(leafLight).surface == 0xFFFFFF'u32
-    check palette(leafLight).panel == 0xF7F6F3'u32
+    check palette(leafLight).panel == 0xF9F8F5'u32
     check palette(leafLight).ink == 0x1F2421'u32
     check palette(leafLight).muted == 0x5E6660'u32
     check palette(leafLight).accent == 0x24634E'u32
@@ -206,7 +214,7 @@ suite "orthogonal theme configuration":
 
   test "application keeps spec and resolved theme in one accepted choice":
     let app = Application(title: "Spec", width: 320, height: 200)
-    check app.nativeTheme == systemTheme
+    check app.nativeTheme == shadcnLight
     check app.themeSpec.isNone
     check app.themeDensity == ThemeDensity.comfortable
     let spec = cobaltTheme(ThemeMode.dark, ThemeDensity.spacious)
@@ -217,7 +225,7 @@ suite "orthogonal theme configuration":
     check themed.themeSpec.get.accent == AccentPreset.blue
     check themed.themeDensity == ThemeDensity.spacious
     check themed.title == app.title
-    check app.nativeTheme == systemTheme
+    check app.nativeTheme == shadcnLight
     check app.themeSpec.isNone
     check app.withTheme(graphiteTheme(), systemDark = true).nativeTheme == inkLight
     # The legacy entry point stays compatible and clears the spec.
@@ -318,7 +326,7 @@ suite "unified appearance resolution":
   test "disabled stays legible instead of flattening to one grey":
     let white = srgb(1, 1, 1)
     let off = buttonAppearance(leafLight, UiVariant.default, white, disabled = true)
-    check off.fill == 0xF7F6F3'u32
+    check off.fill == 0xF9F8F5'u32
     check off.text != off.fill
     check off.text != buttonAppearance(leafLight, UiVariant.default, white).text
     let darkOff = buttonAppearance(cobaltDark, UiVariant.secondary, white,
@@ -361,7 +369,7 @@ suite "unified appearance resolution":
     check badgeAppearance(leafLight, UiVariant.link, white).text == 0x24634E'u32
     let outline = badgeAppearance(leafLight, UiVariant.outline, white)
     check outline.fill == 0xFFFFFF'u32
-    check outline.border == 0xE4E2DC'u32
+    check outline.border == 0xE9E7E1'u32
     check badgeAppearance(cobaltDark, UiVariant.default, white).fill == 0x4B8BFF'u32
 
   test "shadcn and gallery keep their exact former appearance maths":

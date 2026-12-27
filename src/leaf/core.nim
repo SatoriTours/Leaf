@@ -103,7 +103,10 @@ type
   Application* = object
     title*: string
     width*, height*: int
-    nativeTheme*: NativeTheme
+    nativeTheme*: NativeTheme = when defined(android) or defined(ios) or defined(js):
+      systemTheme
+    else:
+      shadcnLight
     themeSpec*: Option[ThemeSpec]
       ## Present only when the appearance came from the orthogonal spec; a
       ## legacy withNativeTheme keeps it empty.

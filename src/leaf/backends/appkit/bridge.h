@@ -6,6 +6,9 @@
 /* Main-thread only. Object ownership crosses the bridge only as +1 handles. */
 int leaf_appkit_main_thread(void);
 void *leaf_appkit_open(const char *title, size_t length, double width, double height);
+void leaf_appkit_neutral(void *owner, int dark, uint32_t canvas, uint32_t ink,
+                         uint32_t accent, uint32_t pressed, uint32_t on_accent,
+                         double font, double height, double radius);
 void leaf_appkit_content(void *owner, double *width, double *height, double *scale);
 void leaf_appkit_show(void *owner);
 /* Both return 1 for open, 0 for closed, -1 for input overflow (even if closed).

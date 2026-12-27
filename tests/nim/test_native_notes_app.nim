@@ -120,13 +120,13 @@ suite "Leaf Notes real application":
     check boxes["listHeader"].rect.y == boxes["editorToolbar"].rect.y
     check boxes["navigationHeader"].rect.height == boxes["editorToolbar"].rect.height
 
-  test "Pine Paper navigation and list keep selection and metadata in both modes":
+  test "Neutral and Pine Paper navigation and list keep selection and metadata in both modes":
     let store = openNotesStore(base / "paper.sqlite3")
     defer: store.close()
-    check notesApp(store).nativeTheme == leafDark
+    check notesApp(store).nativeTheme == shadcnLight
     let first = $store.notes()[0].id
     let second = $store.notes()[1].id
-    for theme in [leafLight, leafDark]:
+    for theme in [shadcnLight, shadcnDark, leafLight, leafDark]:
       let rt = newRuntime(notesApp(store, theme))
       defer: rt.closeRuntime()
       discard rt.materialize("notes", 0, 2)
@@ -140,6 +140,8 @@ suite "Leaf Notes real application":
         check boxes["listHeading"].rect.width >= 64
         check boxes["nav-all"].rect.width >= 88
         check boxes["new"].rect.height == boxes["nav-all"].rect.height
+        check boxes["new"].rect.height >= 36
+        check boxes["local"].rect.y + boxes["local"].rect.height <= 560
         check boxes["new"].rect.width == boxes["nav-all"].rect.width
         check boxes["editorPath"].rect.width >= 24
         check boxes["editor"].rect.x + boxes["editor"].rect.width <= width + 0.01
@@ -151,8 +153,8 @@ suite "Leaf Notes real application":
       let card = row["card-" & first].rect
       check card.x >= 8
       check card.x + card.width <= 232
-      check row["note-" & first].rect.y >= card.y + 5
-      check row["date-" & first].rect.y + row["date-" & first].rect.height <= card.y + card.height - 5
+      check row["note-" & first].rect.y >= card.y + PineControlRadius
+      check row["date-" & first].rect.y + row["date-" & first].rect.height <= card.y + card.height - PineControlRadius
       check normalizeProps(rt.find("nav-all").node).decoration.weight.isSome
       let details = notebookBoxes(rt.find("details-" & first), 110)
       let meta = details["meta-" & first].rect
@@ -201,7 +203,7 @@ suite "Leaf Notes real application":
         HostContext(sessionId: 1, mountGeneration: 1, contentWidth: 520,
           contentHeight: 560, scale: 1), compatible)
       defer: session.dispose()
-      let branded = theme in {leafLight, leafDark}
+      let branded = theme in {shadcnLight, shadcnDark, leafLight, leafDark}
       let selected = if branded or theme.isWorkbench: variantSelected else: variantPrimary
       check rt.find("navigationHeader").children.len == (if branded: 2 else: 1)
       check rt.find("space").node.text == "笔记库"

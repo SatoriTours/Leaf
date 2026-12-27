@@ -1,6 +1,6 @@
 # 同源书架：Windows、Linux 和 Android
 
-三个目标使用同一份 [main.nim](main.nim) 和[项目清单](leaf.json)。桌面打开原生窗口；Android 注册同一个书架工厂，由原生 Views 显示，不使用浏览器。
+三个目标使用同一份 [main.nim](main.nim) 和[项目清单](leaf.json)。桌面默认使用[shadcn/ui Neutral 浅色主题](../../docs/nim-api.md#桌面主题)，用 `--dark` 启动已编译的程序可切换到深色；Android 注册同一个书架工厂，由原生 Views 显示，不使用浏览器。
 
 ## 从源码运行
 

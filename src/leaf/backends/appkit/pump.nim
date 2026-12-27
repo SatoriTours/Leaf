@@ -2,6 +2,8 @@
 ## Linux pump regression tests link a narrow C implementation of the same ABI.
 import std/[os, options]
 import ../../[core, diagnostics, styles, backend, backend_session, native_layout, ui_thread]
+import ../../native_theme
+from ../../ui/tokens import UiBodyFontSize, UiControlHeight, UiControlRadius
 import ./host
 
 const Header = currentSourcePath.parentDir / "bridge.h"
@@ -10,6 +12,8 @@ const Header = currentSourcePath.parentDir / "bridge.h"
 proc isMainThread(): cint {.importc: "leaf_appkit_main_thread".}
 proc openWindow(title: cstring, length: csize_t, width, height: cdouble): pointer
   {.importc: "leaf_appkit_open".}
+proc neutralWindow(owner: pointer, dark: cint, canvas, ink, accent, pressed, onAccent: uint32,
+                   font, height, radius: cdouble) {.importc: "leaf_appkit_neutral".}
 proc contentSize(owner: pointer, width, height, scale: ptr cdouble)
   {.importc: "leaf_appkit_content".}
 proc showWindow(owner: pointer) {.importc: "leaf_appkit_show".}
@@ -72,6 +76,11 @@ proc runAppKit*(app: Application, diagnostics: Diagnostics = nil,
   try:
     window = openWindow(app.title.cstring, csize_t(app.title.len), float64(app.width), float64(app.height))
     if window == nil: fail("could not open AppKit window")
+    if app.nativeTheme.isShadcn:
+      let colors = app.nativeTheme.palette
+      neutralWindow(window, cint(app.nativeTheme.isDarkTheme), colors.canvas, colors.ink,
+        colors.accent, app.nativeTheme.buttonColors(primary=true, pressed=true).fill,
+        colors.onAccent, UiBodyFontSize, UiControlHeight, UiControlRadius)
     var content: DipSize
     var scale: cdouble
     contentSize(window, addr content.width, addr content.height, addr scale)
