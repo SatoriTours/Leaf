@@ -78,14 +78,16 @@ suite "Win32 layout invalidation":
     next.props.standardUi.get.slider.get.range.maximum=120
     check layoutAffected(old,next)
 
-  test "Canvas frames retain the transactional draw path even at fixed dimensions":
+  test "Canvas frame contents are independent of fixed or automatic geometry":
     for fixed in [false, true]:
       var old = entity(NodeKind.canvasHost, fixed)
       old.canvas = some(newCanvasBuilder(background = color("#000000")).finishFrame())
       var next = old
       next.canvas = some(newCanvasBuilder(background = color("#FFFFFF")).finishFrame())
-      check layoutAffected(old, next)
+      check not layoutAffected(old, next)
       check not layoutAffected(old, old)
+      next.props.layout.height = some(Dimension(kind: dkFixed, value: 96))
+      check layoutAffected(old, next)
 
   test "layout, font role, structure and list metadata remain conservative":
     let old = entity(NodeKind.text, true)

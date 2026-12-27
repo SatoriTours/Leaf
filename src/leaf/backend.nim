@@ -511,6 +511,8 @@ proc checkTypedCapabilities*(nodeId:string,kind:NodeKind,props:NormalizedProps,c
             props.layout.height.get.kind==dkFixed and scrollAreaHeightReason(props.layout.height.get.value).len==0 and
             ((ui.get.galleryScrollable and count==0) or
             (not ui.get.galleryScrollable and count in 1..MaxGalleryChoices and UiRole.galleryToolbar in capabilities.standardUi))
+      of UiRole.buttonGroup, UiRole.inputGroup:
+        named = kind == NodeKind.row and overlay.isNone and select.isNone and popover.isNone
       of UiRole.alert, UiRole.galleryGroupBox, UiRole.radioGroup:
         named = overlay.isNone and select.isNone and popover.isNone and (kind == NodeKind.column or ui.get.role == UiRole.radioGroup)
       else: discard

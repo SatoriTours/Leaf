@@ -59,6 +59,30 @@ proc turns(f: Fixture, action, checkAfter: proc() {.closure.}) =
   check f.h.pump() == 0
 
 suite "real Win32 controlled input and composition messages":
+  when defined(leafProtocolProbes):
+    test "idle and single-reset turns skip a large set of unrelated controls":
+      var token: uint64
+      let f = mounted(proc(): Node =
+        var children = @[input("中文 draft", key="edit", resetToken=token)]
+        for i in 0..<128: children.add(text("unrelated", key="label-" & $i))
+        column(children))
+      defer: f.h.destroyHost()
+      let installed = f.win.diagnostics
+      let action = proc() =
+        check installed.liveWindows >= 129
+        check f.win.diagnostics.turnOrderVisits == installed.turnOrderVisits
+        check f.win.diagnostics.turnWorkVisits == installed.turnWorkVisits
+        token = 1
+        check f.runtime.refresh()
+        check f.win.diagnostics.turnWorkVisits == installed.turnWorkVisits
+      let after = proc() =
+        check f.win.diagnostics.turnOrderVisits == installed.turnOrderVisits
+        check f.win.diagnostics.turnWorkVisits == installed.turnWorkVisits + 1
+        check nativeText(f.editor()) == "中文 draft"
+        echo "ordinary_turn: live=", installed.liveWindows, " idle_visits=0 reset_visits=",
+          f.win.diagnostics.turnWorkVisits - installed.turnWorkVisits
+      f.turns(action, after)
+
   test "changing single-line mode at the same key is rejected without remounting":
     var multiline = false
     let f = mounted(proc(): Node = input("body", key="i", multiline=multiline))

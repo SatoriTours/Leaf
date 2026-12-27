@@ -1,4 +1,4 @@
-name: Nim 与 Windows 原生构建测试
+name: Nim 与桌面原生构建测试
 on:
   push:
   pull_request:
@@ -30,6 +30,66 @@ jobs:
         run: |
           nim c -d:leafHeadlessOnly -r examples/counter.nim --headless --click add
           nim c -d:leafHeadlessOnly -r example/main.nim --check
+  linux-desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    env:
+      LEAF_LIBRARY: ${{ github.workspace }}/src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: '2.2.6'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: 安装 GTK4、Xvfb 与无头 Weston
+        id: desktop-dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev xvfb xauth xdotool weston fonts-noto-cjk libglib2.0-bin
+      - name: 自动发现并运行 Linux 原生套件
+        env:
+          LEAF_DESKTOP_TEST_DIR: ${{ runner.temp }}
+        run: bash scripts/test_desktop_linux.sh
+      - name: 构建桌面示例与共享 CLI
+        id: desktop-build
+        if: ${{ !cancelled() && steps.desktop-dependencies.outcome == 'success' }}
+        run: timeout --kill-after=10s 20m python3 -B scripts/test_desktop.py --build-only --output "$RUNNER_TEMP/leaf-desktop-build"
+      - name: 用真实入口回归书架、笔记和组件画廊
+        if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' }}
+        run: |
+          timeout --kill-after=10s 3m xvfb-run -a -e "$RUNNER_TEMP/leaf-desktop-xvfb.log" -s '-screen 0 2700x1800x24 -nolisten tcp' \
+            python3 -B scripts/test_desktop.py --binaries "$RUNNER_TEMP/leaf-desktop-build" --output "$RUNNER_TEMP/leaf-desktop" --scale 1 --scale 2
+      - name: 回归 Linux CLI 开发监听
+        if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' }}
+        run: |
+          timeout --kill-after=10s 8m xvfb-run -a -e "$RUNNER_TEMP/leaf-watch-xvfb.log" \
+            python3 -B tests/nim/test_linux_watch_cli.py "$RUNNER_TEMP/leaf-desktop-build/leaf" "$(command -v nim)" \
+            2>&1 | tee "$RUNNER_TEMP/leaf-watch.log"
+      - name: 回归 Linux 桌面打包与迁移启动
+        if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' }}
+        run: |
+          timeout --kill-after=10s 4m xvfb-run -a -e "$RUNNER_TEMP/leaf-package-xvfb.log" \
+            python3 -B tests/release/test_linux_desktop_package.py "$RUNNER_TEMP/leaf-desktop-build/leaf" \
+            2>&1 | tee "$RUNNER_TEMP/leaf-package.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Linux桌面回归日志
+          path: |
+            ${{ runner.temp }}/leaf-linux-tests.*/*.log
+            ${{ runner.temp }}/leaf-linux-tests.*/modal-interaction/*.json*
+            ${{ runner.temp }}/leaf-linux-tests.*/modal-interaction/*.log
+            ${{ runner.temp }}/leaf-desktop-xvfb.log
+            ${{ runner.temp }}/leaf-watch*.log
+            ${{ runner.temp }}/leaf-package*.log
+            ${{ runner.temp }}/leaf-desktop-build/*.log
+            ${{ runner.temp }}/leaf-desktop/*.log
+            ${{ runner.temp }}/leaf-desktop/measurements.jsonl
+            ${{ runner.temp }}/leaf-desktop/*/*.json*
+            ${{ runner.temp }}/leaf-desktop/*/*.log
   windows:
     runs-on: windows-2022
     # 63 native suites plus the CLI/packaging steps now run to completion in one
@@ -62,3 +122,26 @@ jobs:
           name: Windows原生示例发布包
           path: dist/*
           if-no-files-found: error
+  windows-desktop:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: 准备 Windows 编译链
+        shell: pwsh
+        run: ./scripts/prepare_windows_sdk.ps1
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: '2.2.6'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: 用真实入口回归书架、笔记和组件画廊
+        run: python -B scripts/test_desktop.py --output "$env:RUNNER_TEMP/leaf-desktop" --scale 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows桌面回归日志
+          path: |
+            ${{ runner.temp }}/leaf-desktop/*.log
+            ${{ runner.temp }}/leaf-desktop/measurements.jsonl
+            ${{ runner.temp }}/leaf-desktop/*/*.json*
+            ${{ runner.temp }}/leaf-desktop/*/*.log

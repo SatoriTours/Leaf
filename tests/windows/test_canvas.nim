@@ -184,6 +184,9 @@ suite "real Direct2D Canvas":
 
   test "managed host updates one Canvas and closes every native resource":
     let baseline = canvasResourceCounts()
+    let process = GetCurrentProcess()
+    let userBefore = GetGuiResources(process, 1)
+    let gdiBefore = GetGuiResources(process, 0)
     let activity = newUiScopeActivity()
     let runtime = newRuntime(guardUiApplication(componentApplication(component(CanvasPage, ()), "Leaf Canvas", width=480, height=360),
       proc(): uint64 = uint64(GetCurrentThreadId()), activity))
@@ -194,6 +197,7 @@ suite "real Direct2D Canvas":
     let handle = session.handleFor(runtime.find("drawing").id)
     check win.canvasDiagnostics(handle).successfulDraws > 0
     let created = win.diagnostics.creates
+    let layouts = win.diagnostics.layouts
     let drawn = win.canvasDiagnostics(handle)
     check runtime.dispatch("grow", Event(kind: click))
     check win.diagnostics.creates == created
@@ -201,10 +205,22 @@ suite "real Direct2D Canvas":
     # even though the viewport has not changed its dimensions.
     check win.canvasDiagnostics(handle).successfulDraws > drawn.successfulDraws
     check win.canvasDiagnostics(handle).frameId > drawn.frameId
+    check win.diagnostics.layouts == layouts
+    echo "canvas_only_update: draws=", win.canvasDiagnostics(handle).successfulDraws - drawn.successfulDraws,
+      " layouts=", win.diagnostics.layouts - layouts
+    when defined(leafProtocolProbes):
+      let generation = session.mountGeneration
+      win.failCanvasDrawForTest(handle, cast[int32](0x80004005'u32))
+      expect UiError: discard runtime.dispatch("grow", Event(kind: click))
+      check session.mountGeneration == generation + 1
+      check not session.faulted
+      check runtime.dispatch("grow", Event(kind: click))
     window.destroyHost()
     runtime.closeRuntime()
     check win.diagnostics.liveWindows == 0
     check canvasResourceCounts() == baseline
+    echo "canvas_gui_resources: USER ", userBefore, " -> ", GetGuiResources(process, 1),
+      ", GDI ", gdiBefore, " -> ", GetGuiResources(process, 0)
 
 suite "Canvas SDK containment uses the published drawn scene":
   test "evenOdd holes and text layout use renderer queries, not primitive bounds":
@@ -654,7 +670,7 @@ suite "Canvas native scalar boundary":
       check window.pump()==0
     check canvasResourceCounts()==baseline
 
-suite "Canvas scene-local immutable path reuse":
+suite "Canvas immutable path reuse":
   test "equal path values share one SDK geometry without sharing paint or transforms":
     let baseline=canvasResourceCounts()
     let window=createHost("Canvas local paths",DipSize(width:320,height:240))
@@ -682,10 +698,10 @@ suite "Canvas scene-local immutable path reuse":
     let baseline=canvasResourceCounts()
     let window=createHost("Canvas path pool lifetime",DipSize(width:320,height:240))
     let surface=newCanvasSurface(window.windowHandle,CanvasRenderer.software)
-    proc pooled(offset:float64):CanvasFrame=
+    proc pooled(offset:float64, rule=FillRule.nonZero):CanvasFrame=
       let b=newCanvasBuilder()
       for i in 0..<2:
-        let p=newPathBuilder()
+        let p=newPathBuilder(rule)
         p.moveTo(vec2(0,0));p.lineTo(vec2(40,0));p.lineTo(vec2(0,40));p.closePath()
         b.beginGroup(groupTransform(translate=vec2(offset+float64(i*60),10)))
         b.addPath(p.finishPath(),paint(fill=some(color("#eeeeee"))))
@@ -700,12 +716,15 @@ suite "Canvas scene-local immutable path reuse":
       check surface.hitDrawn(vec2(75,15)).get.target.key=="1"
       check canvasResourceCounts().geometries==baseline.geometries+1
       surface.prepareFrame(pooled(20))
-      check canvasResourceCounts().geometries==baseline.geometries+2 # Pools do not cross scenes.
+      check canvasResourceCounts().geometries==baseline.geometries+1
       check surface.presentPrepared()
       surface.discardPrepared()
       surface.maintain()
       check surface.hitDrawn(vec2(15,15)).get.target.key=="0"
       check canvasResourceCounts().geometries==baseline.geometries+1
+      surface.prepareFrame(pooled(20, FillRule.evenOdd))
+      check canvasResourceCounts().geometries==baseline.geometries+2
+      surface.discardPrepared()
       surface.prepareFrame(pooled(20))
       check surface.presentPrepared()
       surface.acceptPrepared()

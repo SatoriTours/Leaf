@@ -38,11 +38,18 @@ case "$(uname -s)-$(uname -m)" in
     Darwin-arm64|Darwin-aarch64) target=macos-aarch64;;
     *) fail 'unsupported platform; supported: Linux x86_64, macOS Intel/Apple Silicon (Windows: install.ps1)';;
 esac
+if [ "$target" = linux-x86_64 ]; then
+    command -v timeout >/dev/null 2>&1 || fail 'GNU timeout (coreutils) is required for Linux SDK validation'
+fi
 for tool in curl tar mktemp; do command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"; done
 if command -v sha256sum >/dev/null 2>&1; then hash_tool=sha256sum
 elif command -v shasum >/dev/null 2>&1; then hash_tool=shasum
 else fail 'sha256sum or shasum is required'; fi
-case "$download_base" in https://*|file://*) ;; *) fail 'download base must use HTTPS (or file:// for offline installation)';; esac
+case "$download_base" in
+    https://*) protocol=https;;
+    file://*) protocol=file;;
+    *) fail 'download base must use HTTPS (or file:// for offline installation)';;
+esac
 asset=leaf-sdk-$target.tar.gz
 if [ "$channel" = beta ]; then base_url=$download_base/releases/download/beta
 elif [ -n "$version" ]; then base_url=$download_base/releases/download/$version
@@ -55,8 +62,9 @@ staging=$(mktemp -d "$prefix/versions/.install.XXXXXXXX")
 entry_tmp=
 cleanup() { [ -z "$entry_tmp" ] || rm -f "$entry_tmp"; rm -rf "$staging"; }
 trap cleanup EXIT HUP INT TERM
-curl --proto '=https,file' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 -o "$staging/$asset" "$base_url/$asset"
-curl --proto '=https,file' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 -o "$staging/checksum" "$base_url/$asset.sha256"
+fetch() { curl -q --proto "=$protocol" --proto-redir '=https' -fsSL --retry 3 --retry-max-time 120 --max-time 120 --connect-timeout 15 -o "$1" "$2"; }
+fetch "$staging/$asset" "$base_url/$asset" || fail 'could not read the SDK archive for this channel and target'
+fetch "$staging/checksum" "$base_url/$asset.sha256" || fail 'could not read the SDK checksum sidecar'
 expected=$(awk 'NR==1 {print $1}' "$staging/checksum")
 printf '%s\n' "$expected" | LC_ALL=C grep -Eq '^[0-9a-fA-F]{64}$' || fail 'invalid checksum file'
 if [ "$hash_tool" = sha256sum ]; then actual=$(sha256sum "$staging/$asset" | awk '{print $1}')
@@ -84,7 +92,6 @@ probe() {
     fi
 }
 if [ "$target" = linux-x86_64 ]; then
-    command -v timeout >/dev/null 2>&1 || fail 'timeout is required for Linux SDK validation'
     for file in bin/leaf toolchain/nim/bin/nim; do
         [ -x "$staging/leaf-sdk/$file" ] || fail "SDK file not executable: $file"
     done
@@ -120,3 +127,6 @@ if [ "$update_path" = 1 ]; then
 fi
 printf 'Installed %s SDK: %s\n' "$channel" "$installed"
 printf 'Command: %s/leaf (open a new terminal to refresh PATH)\n' "$bin_dir"
+if [ "$target" = linux-x86_64 ]; then
+    printf 'Check development and GTK runtime dependencies with "%s/leaf" doctor --target linux.\n' "$bin_dir"
+fi

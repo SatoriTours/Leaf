@@ -45,9 +45,11 @@ app="$(pwd)/bookshelf-release/bookshelf/bin/bookshelf"
 ```
 
 - 交付**整个解包目录**，不单发 `bin/<slug>`。目录内有已编译应用、`app/leaf.json` 运行资源定位标记、已声明的资源、`README.txt` 和 `licenses/`。常规资源放在项目 `assets/` 并加入 `include`；`asset("…")` 相对包内资源查找而非当前目录。不需要设置 `LEAF_PROJECT_ROOT`。
+- 要在当前用户的应用菜单中显示该应用，在解包目录运行 `sh install-desktop.sh`。脚本写入 `$XDG_DATA_HOME/applications/<identifier>.desktop`，默认数据目录是 `~/.local/share`。`platforms.linux.icon` 可指向项目内的 PNG、SVG 或 XPM 图标。入口引用当前解包路径，移动后再运行脚本即可刷新；删除该 `.desktop` 文件可移除菜单入口。
 - 默认从暂存的 `include` 编译，在包布局中运行 `--check`。保留声明的数据；暂存里的 Nim 模块和编译配置（`*.nim`、`*.nims`、`*.nim.cfg`、`nim.cfg`）不随应用分发，除非它们被明确作为 `assets/` 数据。运行资源标记不是开发项目清单。
 - 也可提供可信的 `--binary /path/to/app` 或 `platforms.linux.binary`。只接受具有 x86_64 glibc 解释器和可执行入口的 ELF；打包器检查但不执行外部二进制，不验证它是否实现 GTK、是否与项目匹配或能否找到自定义动态库。提供者必须单独验证。不是 SDK、AppImage、安装器或静态通用包。
 - 运行端需与构建产物 ABI 兼容的 glibc、GTK 4.14 或更新的 GTK 4 运行库（`libgtk-4.so.1`；仅有此库名不能证明版本达标）及系统依赖，包括 GLib、Cairo 和可用图形会话。使用系统 SQLite 的应用还需要 `libsqlite3.so.0`。不会捆绑或下载这些库；可用 `readelf -d bin/<slug>` 查看直接依赖。实际验证环境为 Ubuntu 24.04 系、GTK 4.14.5、X11；4.14 是支持下限，不代表在 4.14.0 或更新小版本上实跑过；不据此宣称 Wayland、musl、ARM、所有 GTK 4 或所有发行版通过。
+- 如果从应用菜单启动失败，在终端运行 `bin/<slug>` 查看错误。加载器报告缺少 `.so` 时安装对应运行库，GTK 报告无法打开显示时检查当前图形会话。可在同一 GTK 环境用 `xvfb-run -a python3 tests/release/test_linux_desktop_package.py /path/to/leaf` 验证装包、搬迁和桌面启动，另需 `gio` 和 `xdotool`。
 - Linux 输出可用绝对路径或相对路径（如 `dist`、`../dist`）。目录名之后不允许再写 `..`，以免遇到符号链接时改变输出位置；请直接写目标目录。
 - 包和校验文件只在全部暂存成功后发布；任一目标文件已存在均不覆盖。失败修复后请用新输出目录重试，不要删除已有正式产物。
 

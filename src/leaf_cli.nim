@@ -6,7 +6,7 @@ import leaf/android_run
 import leaf/[cli_options, core, project, project_context, build, doctor,
   developer_options, diagnostics, process_io, pack, scaffold, sdk, db_cli,
   migrations, targets, web_dev, web_server]
-when defined(windows) and defined(amd64): import leaf/watch
+when defined(amd64) and (defined(windows) or defined(linux)): import leaf/watch
 export build
 
 const HelpText = """Leaf Nim developer tools
@@ -34,7 +34,7 @@ const HelpText = """Leaf Nim developer tools
   leaf --headless [EVENTS] [DIAGNOSTICS] [--stats]
                                    Compile and run ordered events
   leaf                             Compile and open the native desktop window
-  leaf dev [DIAGNOSTICS]           Watch Windows x64 app; retry on save even after first build fails
+  leaf dev [DIAGNOSTICS]           Watch Windows x64 or Linux x86_64 GTK4; retry on save after failure
   leaf --watch [DIAGNOSTICS]       Like dev, but exit on initial build or startup failure
   leaf --watch --target web [--no-open]
                                    Rebuild offline pages; request the browser only once
@@ -55,7 +55,7 @@ Project commands operate on the nearest project containing leaf.json; run them f
 project directory or one of its subdirectories. TARGET: linux, macos, windows, android, web.
 Web pages are offline. Open each new watch path manually; open tabs do not refresh.
 Build only: ios (arm64 iOS Simulator on an Apple silicon Mac with Xcode).
-Packaging: windows, local macos, android or web.
+Packaging: windows, linux, local macos, android or web.
   leaf doctor --target web [--json]        Probe DOM compilation without a project or browser.
   leaf pack --target web [--output DIR]    Build a ZIP (no --binary or --backend).
 Linux x86_64 GTK4 supports plain containers, labels, buttons, separators,
@@ -139,7 +139,7 @@ proc main*(args: seq[string]): int =
     of ccDeveloper:
       if command.target == "web":
         return watchWeb(requireProjectDirectory(), command.noOpen)
-      when defined(windows) and defined(amd64):
+      when defined(amd64) and (defined(windows) or defined(linux)):
         # dev can wait for the nearest manifest to be fixed. Resolve its
         # directory first so diagnostics are still checked against that root.
         let project = if command.retryInitial:
@@ -151,7 +151,7 @@ proc main*(args: seq[string]): int =
         defer: diagnostics.close()
         return runWatch(project, diagnostics, command.retryInitial)
       else:
-        fail(args[0] & " requires a Windows x64 host and the native desktop backend")
+        fail(args[0] & " requires a Windows x64 or Linux x86_64 host and the native desktop backend")
     of ccRun:
       if command.target == "web":
         return runWeb(requireCurrentProject(), command.noOpen)

@@ -19,6 +19,7 @@ else:
   when defined(windows):
     import ./backends/win32
   elif defined(linux) and defined(leafGtk4):
+    import ./linux_dependencies
     import ./backends/gtk4
   elif defined(macosx) and not defined(ios):
     import ./backends/appkit
@@ -52,6 +53,8 @@ else:
         when defined(windows):
           return runNative(app, diagnostics = diagnostics, cleanupOwner = cleanupOwner)
         elif defined(linux) and defined(leafGtk4):
+          let dependencyError = gtkRuntimeError()
+          if dependencyError.len > 0: fail(dependencyError)
           return runGtk(app, diagnostics, cleanupOwner)
         elif defined(macosx) and not defined(ios):
           return runAppKit(app, diagnostics = diagnostics, cleanupOwner = cleanupOwner)

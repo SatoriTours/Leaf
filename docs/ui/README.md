@@ -123,6 +123,18 @@ standard.theme(UiColorMode.dark,
 不是完整主题／M0＋M1 验收。真实 150% DPI、IME 组合期、系统高对比切换及完整读屏器
 现场验证尚未完成；全项目脚本／Actions 尚未执行。
 
+## GTK4 组合控件
+
+Linux GTK4 支持 `card`、`cardHeader`、`cardTitle`、`cardDescription`、`cardContent` 和 `cardFooter`，沿用标准组件的内距与间距。Card 使用当前主题的表面色与圆角边框，说明文字可换行。装饰 `separator` 支持横、竖两种尺寸，以当前主题边线色绘制并保留父背景，GTK 可访问角色为 presentation。
+
+`empty`、`emptyHeader`、`emptyTitle`、`emptyDescription` 和 `emptyContent` 支持居中折行与原生按钮操作。`buttonGroup` 为同尺寸的横向按钮组，组名供辅助技术使用，各启用按钮保留独立 Tab 停靠和 Space 激活。`inputGroup` 为命名的单行输入组，前后缀提供 GTK 可访问描述，点击附加区聚焦真实输入框，整组显示焦点、无效和禁用状态。Field 的相邻 Label 仍关联实际输入框。
+
+本节覆盖现有标准构造器的受限组合。回归 `tests/linux/test_gtk_composition.nim` 在同一个 GTK 窗口中验证组合、Neutral 浅深切换、键盘顺序、附加区手势的焦点转移和局部更新。编译时加 `-d:leafProtocolProbes` 可同时断言整表准备和布局次数。
+
+GTK4 的 Select 和 Popover 在滚动时以锚点可见区域定位。锚点完全离开视口时，原生弹层暂时隐藏，受控 `open` 和输入状态继续保留。锚点回到视口后，弹层重新定位并保留当前焦点。输出缩放或可用尺寸变化时，可见弹层保持打开并重新定位。Esc、Tab 边界、外部点击和关闭控件仍按各组件契约发出关闭请求。
+
+GTK4 模态对话框打开时即标出初始焦点，Tab 和 Shift+Tab 在对话框内移动焦点环。焦点环采用当前控件的前景色，关闭后焦点回到此前的控件或可用的回退目标。
+
 ## Badge／Separator（非交互展示子集）
 
 - `standard.badge(value,key="",variant=UiVariant.default)`：真实STATIC/tag文字，

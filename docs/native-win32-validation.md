@@ -81,6 +81,14 @@ NIM=/path/to/nim /path/to/nim c -r scripts/test.nim
 
 自动化 `WM_IME_*` 消息覆盖适配器时序；它不证明真实 IME 或辅助技术体验。失败注入仍调用实际系统 API，只在指定调用点失败，不用假 HWND 替代实际资源。
 
+### 普通事件与 Canvas 回归
+
+普通处理按本轮任务访问 Canvas、已捕获指针、待重置编辑器、待发布 UIA 状态和 Carousel。单选组维护只访问组及选项。多个待处理控件沿原有控件表顺序执行。`test_win32_input` 在 128 个静态控件旁检查空闲和单次 reset 的访问次数。
+
+Canvas 内容变化在事务提交前绘制。内容变化本身无需重排，窗口尺寸、DPI 和滚动仍走几何路径。提交期间到达的重入重绘在普通处理阶段重新失效。同一 Canvas 的已接受场景和候选场景可共享数据与填充规则相同的不可变路径资源，资源仍计入既有预算。`test_canvas` 检查绘制与重排次数、资源数量、拒绝后的命中场景和设备重建。固定帧 CPU 对照使用现有 [Canvas 性能诊断](../benchmarks/CANVAS_PERFORMANCE.md#固定工作量诊断非正式性能基线)。
+
+隐藏或最小化窗口暂停托管动画。显示后按可见时钟恢复。`test_win32_skeleton` 与 `test_win32_spinner` 覆盖生命周期，Spinner 角度更新仅重绘，名称未变时无需刷新对应的 UIA 语义。
+
 ## 真人验收清单（H 门）
 
 2026-10-11 主分支集成回归：合并数据库迁移功能后，Linux 全量 70 个套件通过，707 项成功、0 失败，5 项 Windows 专用检查跳过。合并后的 CLI 通过 Windows x64、threads:on 的 Nim 静态检查；本次集成未重跑真实 Windows 自动化，沿用开发版已有证据。CLI 保留当前目录项目解析，并接入 `build/run/doctor/pack` 的后端选择；原生项目 `--check` 和拒绝 `--watch` 有集成回归。Linux GPUI 测试使用本机已有的 `/tmp/mui-display/usr/lib` 依赖目录。

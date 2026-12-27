@@ -1,31 +1,45 @@
 # GTK4 host checks
 
-Run on Linux x86_64 with Nim, GCC, pkg-config, GTK4 development files and Xvfb. From the repository root:
+From the repository root on Linux x86_64, with Nim 2.2.6+, GCC, pkg-config,
+GTK 4.14+ development files, Xvfb, xauth, xdotool, Python 3 and Weston:
 
-```bash
-set -eu
-work=$(mktemp -d)
-for name in test_bookshelf_gtk test_gtk_edit_events test_gtk_theme test_gtk_reading test_gtk_narrow test_gtk_button_variants test_gtk_gallery_p1 test_gtk_gallery_p2 test_gtk_popup test_gtk_modal_surface; do
-  nim c -d:leafGtk4 --nimcache:"$work/$name-cache" --out:"$work/$name" "tests/linux/$name.nim"
-  GTK_THEME=Adwaita G_DEBUG=fatal-criticals timeout 20 xvfb-run -a "$work/$name"
-done
-# Controlled startup-delay case for the GTK signal drain/close boundary:
-G_DEBUG=fatal-criticals timeout 12 xvfb-run -a "$work/test_gtk_edit_events" --slow-start
-nim c -r --nimcache:"$work/target-cache" --out:"$work/target" tests/linux/test_gtk_target.nim
+```sh
+bash scripts/test_desktop_linux.sh --list
+bash scripts/test_desktop_linux.sh
 ```
 
-These tests open native GTK windows. They cover model reconciliation, changed/submit/click order, editor focus, per-window theme ink, width-dependent document rows, and scroll reachability below the application's preferred width. They do not exercise a real IME or Wayland compositor. For application-level validation, also launch the actual project CLI and reopen the saved database in a fresh application process.
+The runner discovers every `tests/linux/test_*.nim`. Its default is a GTK4
+build followed by a private X11 display. `test_gtk_target` and
+`test_gtk_workspace_tree` compile and run without a display.
+`test_gtk_composition` adds `-d:leafProtocolProbes` to assert the exact counts
+of full prepares and layouts for live edits. The edit-events suite runs
+again with `--slow-start`. The modal fixture uses actual X11
+pointer and keyboard input. `test_gtk_modal_surface` is the only suite the
+runner also runs under headless Weston with `GDK_BACKEND=wayland`. It uses
+GTK controllers to exercise the Wayland focus and dismissal contract.
 
-`test_gtk_gallery_p1` checks native image roles, the field label/entry link, and both rejected and accepted requests on a mapped GtkCheckButton and GtkSwitch. To exercise the actual gallery, use a verified private copy of its project and `leaf build --target linux`. In its X11 window visit the six 基础 P1 shortcuts before moving to 表单 (input/form) and 布局 (root/theme); later non-P1 pages are not covered by this check.
+`test_gtk_modal_focus` runs under X11 by default. When running this probe
+manually under Wayland on Ubuntu or Omarchy with Sway, keep a keyboard
+device connected to the Sway seat throughout the run. Disconnecting it
+causes the GtkWidget focus assertion to fail.
 
-`test_gtk_gallery_p2` uses GTK's test accessibility context to verify retained and updated native alert/radio/group names, complete allocation of the last checkbox, real decoding/fallback of valid and corrupted local PNGs, and sampling/release of a mounted animation. The accessibility checks do not simulate a screen reader.
+Use `--without-wayland` on an X11-only host. The log marks Wayland as skipped.
+With the default options, missing tools or GTK development files return 2
+before the tests start and a compositor that fails to become ready fails the
+Wayland case. A compile error, test failure, or timeout fails the run. The
+runner records each exit code and keeps the logs in a unique directory under
+`LEAF_DESKTOP_TEST_DIR` (defaults to the system temporary directory).
+`LEAF_DESKTOP_JOBS` controls parallel compilation batches and defaults to 2.
+When adding a no-display or special-mode suite, register its mode in the
+runner and check the discovery output.
 
-`test_gtk_modal_surface` asserts the modal contract on both backends. On X11 the dialog must stay the positioned child window;
-on Wayland it must be a GTK overlay inside the owner window (one toplevel) that keeps the keyboard, consumes clicks outside an alert
-without dismissing it, requests dismissal from Escape, keeps Tab inside, and stays inside the window after a compositor resize.
+The suite covers GTK reconciliation, edit/submit/click order, focus, theme
+ink, document heights, narrow-window reachability, structured labels,
+popovers and modal ownership. Gallery P1/P2 fixtures cover selected native
+roles and names, accepted/rejected input, image fallback and mounted
+animation release. Accessibility test contexts exercise GTK's properties.
+A physical Wayland session, real IME and assistive technology remain separate
+checks. Run the [real desktop projects and performance capture][desktop] for
+the shared Bookshelf, Notes and Gallery entry paths.
 
-Run it under `xvfb-run -a` for the X11 path, and with `GDK_BACKEND=wayland` (no `DISPLAY`) inside a real Wayland session for the other;
-a headless `weston --backend=headless-backend.so` or `WLR_BACKENDS=headless WLR_RENDERER=pixman sway` session is enough.
-Neither run replaces a physical compositor check.
-
-`test_gtk_popup` checks accepted/rejected open, close and select events with actual mapped GTK popovers, including name updates. The P3 gallery keyboard and anchored placement also require driving the real project window.
+[desktop]: ../../benchmarks/DESKTOP.md

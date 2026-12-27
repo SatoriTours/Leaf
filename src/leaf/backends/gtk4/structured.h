@@ -3,9 +3,9 @@
 #include "events.h"
 /* LEAF_KEY_SUBMIT + StructuredKey, LEAF_KEY_CLICK + StructuredKey. */
 enum { LEAF_KEY_SUBMIT=16,LEAF_KEY_CLICK=32 };
-static void leaf_preedit(GtkText *edit,const char *s,GtkWidget *v) {
+static void leaf_preedit(GtkWidget *edit,const char *s,GtkWidget *v) {
     LeafGtkWire *wire=g_object_get_data(G_OBJECT(v),"leaf-wire");
-    wire->composing=s && *s;
+    if(wire)wire->composing=s && *s;
 }
 static gboolean leaf_structured_key(GtkEventControllerKey *controller,guint key,guint code,
         GdkModifierType mods,LeafGtkWire *wire) {
@@ -43,11 +43,6 @@ static void leaf_key_controller(GtkWidget *v,LeafGtkWire *wire) {
     g_signal_connect(keys,"key-pressed",G_CALLBACK(leaf_structured_key),wire);
     gtk_widget_add_controller(v,keys);
     g_object_set_data(G_OBJECT(v),"leaf-key-controller",keys);
-    if(GTK_IS_ENTRY(v)) {
-        GtkWidget *edit=gtk_widget_get_first_child(v);
-        if(GTK_IS_TEXT(edit))
-            g_signal_connect_object(edit,"preedit-changed",G_CALLBACK(leaf_preedit),v,0);
-    }
 }
 static void leaf_edit_mode(GtkWidget *v,int keys,int readonly) {
     LeafGtkWire *wire=g_object_get_data(G_OBJECT(v),"leaf-wire");

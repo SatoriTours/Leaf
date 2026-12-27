@@ -19,6 +19,14 @@ proc publishArtifacts*(files: seq[(string, string)]) =
       if fileExists(pair[1]) and not symlinkExists(pair[1]) and sameFile(pair[0], pair[1]): removeFile(pair[1])
     raise
 
+proc writeDesktopInstaller(bundle: string, project: Project, icon: string) =
+  const installer = staticRead("templates/install_desktop.sh")
+  let trimmed = project.name.strip(leading = true, trailing = false)
+  let name = repeat("\\s", project.name.len - trimmed.len) & trimmed
+  writeFile(bundle / "install-desktop.sh", installer.multiReplace(
+    ("APP_SLUG", project.slug), ("APP_ID", project.identifier),
+    ("APP_NAME", quoteShellPosix(name)), ("APP_ICON", quoteShellPosix(icon))))
+
 proc xml(value: string): string =
   value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
 
@@ -274,12 +282,16 @@ proc pack*(project: Project, target, output: string, binaryOverride = "", backen
       fail("native Windows packaging requires an x86_64 application")
     if item != "linux": copyRegular(binary, executable)
     when defined(posix): setFilePermissions(executable, {fpUserRead, fpUserWrite, fpUserExec, fpGroupRead, fpGroupExec, fpOthersRead, fpOthersExec})
+    var desktopIcon = ""
     if settings.icon.len > 0:
       let icon = checkSource(project.root, settings.icon)
       if not fileExists(icon): fail("application icon must be a regular file")
       if item == "macos" and not settings.icon.endsWith(".icns"): fail("macOS application icon must be .icns")
       let destination = if item == "macos": resources / "AppIcon.icns" else: resources / "resources" / icon.extractFilename
       copyRegular(icon, destination)
+      if item == "linux" and icon.splitFile.ext.toLowerAscii in [".png", ".svg", ".xpm"]:
+        desktopIcon = icon.extractFilename
+    if item == "linux": writeDesktopInstaller(bundle, project, desktopIcon)
     if item == "macos":
       writeFile(bundle / "Contents/Info.plist", plist(project, settings.icon.len > 0))
       writeFile(bundle / "Contents/PkgInfo", "APPL????")
@@ -287,8 +299,9 @@ proc pack*(project: Project, target, output: string, binaryOverride = "", backen
       "Executable: " & (if item == "macos": "../MacOS/" else: "bin/") & executable.extractFilename & "\n" &
       "Assets are resolved relative to the executable; working directory is unrestricted.\n" &
       (if item == "linux":
-        "Linux x86_64: compatible glibc, GTK 4 (libgtk-4.so.1), its runtime dependencies and a display.\n" &
-        "Applications using system SQLite also require libsqlite3.so.0. No compiler or SDK is needed.\n"
+        "Linux x86_64: compatible glibc, GTK 4.14 or newer GTK 4 (libgtk-4.so.1), its runtime dependencies and a display.\n" &
+        "Applications using system SQLite also require libsqlite3.so.0. No compiler or SDK is needed.\n" &
+        "To add or refresh the application menu entry, run sh install-desktop.sh after extraction or relocation.\n"
        else: "Desktop uses " & (if item == "macos": "AppKit" else: "Windows") & " system-native controls.\n") &
       "Headless --check and --headless require no display. See licenses/inventory.json.\n" &
       "Application signing/notarization is a separate release step.\n")

@@ -41,6 +41,10 @@ static gboolean leaf_modal_close(GtkWindow *w,LeafModal *m){
     leaf_gtk_record(m->wire,LEAF_DISMISS,NULL);return TRUE;
 }
 static gboolean leaf_modal_key(GtkEventControllerKey *k,guint key,guint code,GdkModifierType mods,LeafModal *m){
+    GtkWindow *window=m->window ? m->window : m->owner;
+    if(leaf_focus_composing(window))return FALSE;
+    if(key==GDK_KEY_Escape && leaf_popup_escape_target(window))return FALSE;
+    if(leaf_popup_active_for(gtk_window_get_focus(window)))return FALSE;
     if(key==GDK_KEY_Escape){
         leaf_gtk_record(m->wire,LEAF_DISMISS,NULL);return TRUE;
     }
@@ -103,6 +107,7 @@ static void leaf_modal_free(gpointer data){
         gtk_overlay_remove_overlay(GTK_OVERLAY(overlay),m->scrim);
     }
     g_object_set_data(G_OBJECT(m->owner),"leaf-active-modal",NULL);
+    g_object_set_data(G_OBJECT(m->owner),"leaf-popup-modal-root",NULL);
     if(m->prior && gtk_widget_get_root(m->prior)==GTK_ROOT(m->owner) &&
         gtk_widget_is_sensitive(m->prior) && gtk_widget_get_mapped(m->prior))gtk_widget_grab_focus(m->prior);
     else gtk_widget_child_focus(GTK_WIDGET(m->owner),GTK_DIR_TAB_FORWARD);
@@ -148,7 +153,8 @@ static void leaf_modal_build_window(LeafModal *m,GtkWidget *overlay,const char *
     m->scroll=gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(m->scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(m->scroll),m->root);
-    gtk_window_set_child(m->window,m->scroll);
+    gtk_window_set_child(m->window,leaf_popup_host(GTK_WIDGET(m->window),m->scroll));
+    leaf_popup_window(m->window);
     g_signal_connect(m->window,"close-request",G_CALLBACK(leaf_modal_close),m);
     GtkEventController *keys=gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(keys,GTK_PHASE_CAPTURE);
@@ -174,6 +180,7 @@ static LeafModal *leaf_modal_config(GtkWindow *owner,GtkWidget *root,int open,in
         if(leaf_modal_needs_window(owner))leaf_modal_build_window(m,overlay,scope);
         else leaf_modal_build_in_window(m,overlay,scope);
         g_object_set_data(G_OBJECT(owner),"leaf-active-modal",m);
+        g_object_set_data(G_OBJECT(owner),"leaf-popup-modal-root",root);
         g_object_set_data_full(G_OBJECT(root),"leaf-modal",m,leaf_modal_free);
         m->x=m->y=G_MININT;
     }

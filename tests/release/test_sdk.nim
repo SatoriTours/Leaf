@@ -202,6 +202,9 @@ suite "SDK archive and native installer":
                    "licenses/orm/db_connector-LICENSE.txt", "licenses/inventory.json", "bin/leaf"]:
         check fileExists(unpacked / "leaf-sdk" / item)
       check parseFile(unpacked / "leaf-sdk/sdk.json")["channel"].getStr == "release"
+      when defined(linux):
+        let readme = readFile(unpacked / "leaf-sdk/README.txt")
+        check "doctor --target linux" in readme and "GTK >= 4.14" in readme
       check sha256File(archive) == readFile(archive & ".sha256").splitWhitespace()[0]
       let installed = f.install()
       checkpoint installed.output

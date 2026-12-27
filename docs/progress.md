@@ -1,5 +1,11 @@
 # 开发进度与下一步
 
+## 桌面入口与验证（2026-12-27）
+
+Windows x64 与 Linux x86_64 GTK4 使用同源的 Bookshelf、Notes 和 Component Gallery 项目入口。按[源码开发](development.md#构建与运行)构建，按[桌面验证入口](verification.md#双桌面验证入口)运行。macOS 的最小 AppKit 路径与验证状态见[原生验收](native-macos-validation.md)。
+
+本轮入口新增 Linux 原生套件自动发现、Xvfb 与 Weston 模态验证，以及两个桌面目标的真实项目回归和性能采集。对应提交的 Actions、双平台性能基线和人工 IME 等现场结果待实际运行后记录。下文的时间戳、平台判断和通过项对应各历史批次。
+
 ## 当前总览（2026-11-16）
 
 **阶段：Windows 优先的 beta 收口；测试环境改用局域网 RDP 测试机。** 代码基线 `9ce1949bfde5c2a2121d15383847806f2300103d`（`fix(ci): replace retired macos-14 runners with macos-15`）。主控实查该 SHA 五个 Actions 均为 success（共享＋Windows `43731327606`、数据库三平台 `43731327621`、Model 三平台 `43731327633`、SDK `43731327672`、SDK 快验 `43733584286`），**macOS 的 `macos-14` 阻塞已被改用 `macos-15` 消除**；但安全检测判定、cold USER／GDI resource 预算、150% DPI／IME／读屏器等现场能力仍未关闭。**CI 绿灯不等于完整 beta 通过，也未发布稳定版。**
@@ -305,7 +311,7 @@ Canvas 既有真实入口证据主要限定于 **Windows VM、非提权 Session 
 6. **安全交付门**：Defender `Trojan:Win32/Bearfoos.A!ml` 判定仍等微软回复（编号由用户提供），本任务无门户读取授权；恢复样本与提交材料保留，不执行样本、不关闭防护。
 7. **高负载性能路线**：先完成当前补验，再按测量结果决定新的绘制架构取舍；没有新增 renderer、合批方案或万对象性能达标承诺。
 
-平台：Windows x64 是当前桌面目标；Linux/macOS GUI 未实现，仅共享 headless；Android 保留原生路径，设备矩阵未完整验收。原生 `--watch` 暂不支持。
+该阶段的 Windows 和 Android 验收按下方历史批次记录。现有平台入口见[源码开发](development.md#构建与运行)，监听支持见[桌面开发监听](development.md#桌面开发监听)。
 
 最新布局交付及本轮续验统一复用 `~/.local/state/agent-artifacts/leaf/2026-10-31-win32-performance/status.md` 与 `delivery-verification.json`；此前 Canvas／列表证据仍在 `2026-10-26-graphics-api-design/implementation/canvas-input-next-integration.md`。详细证据边界见[验证范围](verification.md)。
 

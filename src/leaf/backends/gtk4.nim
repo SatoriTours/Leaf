@@ -1,7 +1,7 @@
 ## GTK4 desktop host for plain containers, labels, buttons, editors and
 ## native uniform or measured virtual lists. GTK owns editing/IME and the scroll adjustment.
-import std/[tables, options, os, math, strutils, sets, unicode]
-import ../[core, backend, backend_session, diagnostics, styles, native_theme, native_layout, managed_runtime, height_index, ui_thread]
+import std/[tables, options, os, math, strutils, sets, unicode, algorithm]
+import ../[core, backend, backend_session, diagnostics, styles, native_theme, native_layout, managed_runtime, height_index, ui_thread, watch_ipc]
 
 import ../[ui_contract,select_protocol,popover_protocol,overlay_protocol,gallery_data_protocol,gallery_message_protocol,gallery_document_protocol,gallery_carousel_protocol]
 when defined(leafOfflineSpeechOptIn):
@@ -26,9 +26,12 @@ proc tickStop(id: cuint) {.importc: "leaf_gtk_tick_stop".}
 proc step(ctx: pointer, blockThread: cint): cint {.importc: "g_main_context_iteration".}
 proc width(v: pointer): cint {.importc: "gtk_widget_get_width".}
 proc height(v: pointer): cint {.importc: "gtk_widget_get_height".}
+proc mapped(v: pointer): cint {.importc: "gtk_widget_get_mapped".}
 proc create(window: pointer, kind: cint, handle,binding: uint64): pointer {.importc: "leaf_gtk_view".}
 proc drop(v: pointer) {.importc: "leaf_gtk_drop".}
 proc label(v: pointer, s: cstring, primary, secondary, wrap: cint) {.importc: "leaf_gtk_label".}
+proc labelCenter(v:pointer,on:cint) {.importc:"leaf_label_center".}
+proc separatorStyle(v:pointer,standard,vertical:cint) {.importc:"leaf_gtk_separator".}
 proc button(v: pointer, title: cstring, icon: cint, draw: proc(c:pointer, which:cint) {.cdecl,raises:[].}, leading,enabled: cint) {.importc: "leaf_gtk_button".}
 type DrawIconProc = proc(c:pointer,which:cint) {.cdecl,raises:[].}
 proc check(v:pointer,name:cstring,state,tri,enabled:cint) {.importc:"leaf_gtk_check".}
@@ -43,7 +46,7 @@ proc opacity(v:pointer,value:cdouble) {.importc:"gtk_widget_set_opacity".}
 proc phase(v:pointer,rail,angle:cint,name:cstring) {.importc:"leaf_phase".}
 proc frame(v:pointer,pending:cint):cint {.importc:"leaf_frame".}
 proc nowMicros():int64 {.importc:"g_get_monotonic_time".}
-proc popupGet(window,root:pointer,select:cint):pointer {.importc:"leaf_popup_get".}
+proc popupGet(root:pointer,select:cint):pointer {.importc:"leaf_popup_get".}
 proc popupPart(v:pointer,action:cint) {.importc:"leaf_popup_part".}
 proc popupReset(p:pointer) {.importc:"leaf_popup_reset".}
 proc popupItem(p:pointer,key,label:cstring,disabled:cint) {.importc:"leaf_popup_item".}
@@ -103,11 +106,15 @@ proc focused(v:pointer):cint {.importc:"gtk_widget_has_focus".}
 proc focus(v:pointer):cint {.importc:"gtk_widget_grab_focus".}
 proc expand(v:pointer,opened:cint) {.importc:"leaf_gtk_expand".}
 proc attach(parent,v:pointer) {.importc:"leaf_gtk_attach".}
+proc siblingOrder(v,previous:pointer) {.importc:"leaf_gtk_order".}
 proc minHeight(v:pointer):cint {.importc:"leaf_gtk_min_height".}
 proc link(v,edit:pointer) {.importc:"leaf_gtk_link".}
 proc detail(v:pointer,iconOnly,busy:cint) {.importc:"leaf_gtk_button_detail".}
 proc cssClass(v: pointer, name: cstring, active: cint) {.importc: "leaf_gtk_class".}
 proc invalid(v:pointer,on:cint) {.importc:"leaf_gtk_invalid".}
+proc inputGroupState(v:pointer) {.importc:"leaf_input_group_state".}
+proc inputGroupEditor(v:pointer,grouped:cint) {.importc:"leaf_input_group_editor".}
+proc inputGroupDescribe(v,prefix,suffix:pointer) {.importc:"leaf_input_group_describe".}
 proc entry(v: pointer, s,hint: cstring, enabled: cint, reset: uint64) {.importc: "leaf_gtk_entry".}
 proc takeEvent(w: pointer, handle,binding: ptr uint64, value: ptr cstring): cint {.importc: "leaf_gtk_take".}
 proc free(value: cstring) {.importc: "g_free".}
@@ -144,13 +151,14 @@ type
     serial: uint64
     binding: Table[NodeHandle,uint64]
     geometry: Table[NodeHandle,tuple[generation:uint64,width:float64,index:HeightIndex]]
-    content: DipSize
+    content, layoutSize: DipSize
     live: Table[NodeHandle, pointer]
     activeModal:NodeHandle
     modalPanel,modalInitial:pointer
     popups:Table[NodeHandle,pointer]
     selectModel:Table[NodeHandle,SelectProps]
     accepted, pending: Table[NodeHandle, MountedEntity]
+    layoutNeeded: bool
     messages:Table[NodeHandle,MessageViewport]
     documents:Table[NodeHandle,DocumentSnapshot]
     dataModel:Table[NodeHandle,GalleryData]
@@ -174,7 +182,7 @@ proc widgetKind(kind:NodeKind, props:NormalizedProps): int =
     else: 1
   of input: (if props.control.multiline.get(false): 6 else: 2)
   of NodeKind.button: (if role.isSome and role.get.role==UiRole.galleryMenuTrigger:22 else:4)
-  of separator: 5
+  of separator: (if role.isSome and role.get.role==UiRole.separator:30 else:5)
   of NodeKind.canvasHost:9
   of virtualList: 3
   of tag:
@@ -201,13 +209,51 @@ proc widgetKind(kind:NodeKind, props:NormalizedProps): int =
     elif role.isSome and role.get.role==UiRole.galleryToolbar:26
     elif role.isSome and role.get.role==UiRole.radioGroup:17
     elif role.isSome and role.get.role==UiRole.alert:18
+    elif role.isSome and role.get.role==UiRole.inputGroup:29
     else:0
   else: raise newException(UiError,"unsupported GTK control: " & $kind)
 
+when defined(leafProtocolProbes):
+  var gtkFullPrepares*, gtkLayouts*: int
+
+proc needsLayout(old,next: MountedEntity): bool =
+  # Compare after masking updates that only change native state or painting.
+  if old==next:return false
+  if old.parent!=next.parent or old.index!=next.index or old.row!=next.row or
+      old.list!=next.list or old.select!=next.select or old.popover!=next.popover or
+      old.overlay!=next.overlay or old.canvas!=next.canvas or
+      old.props.layout!=next.props.layout or old.props.decoration!=next.props.decoration:
+    return true
+  var c=old.props.control
+  let n=next.props.control
+  var u=old.props.standardUi.get(default(StandardUiProps))
+  let nu=next.props.standardUi.get(default(StandardUiProps))
+  c.hasClick=n.hasClick;c.hasChange=n.hasChange;c.hasSubmit=n.hasSubmit;c.hasBack=n.hasBack
+  if u.workspacePiece.isNone and nu.workspacePiece.isNone and u.calendarDay.len==0 and nu.calendarDay.len==0 and
+      old.kind in {input,NodeKind.button,checkbox,toggle}:
+    c.enabled=n.enabled
+  if old.kind==NodeKind.progress:c.progress=n.progress
+  if old.kind in {checkbox,toggle} and u.role notin {UiRole.galleryDisclosureTrigger} and
+      nu.role notin {UiRole.galleryDisclosureTrigger}:
+    c.checked=n.checked;c.checkState=n.checkState
+  if old.kind==input and not c.multiline.get(false):
+    c.value=n.value;c.resetToken=n.resetToken
+    u.invalid=nu.invalid
+  if old.kind==checkbox:u.invalid=nu.invalid
+  if u.role in UiAnimatedRoles:
+    u.angleDegrees=nu.angleDegrees;u.opacityPermille=nu.opacityPermille
+  let nameOnly=u.role in {UiRole.inputGroup,UiRole.buttonGroup} and u.role==nu.role
+  if nameOnly:c.label=n.label
+  c!=n or u!=nu or old.props.standardUi.isSome!=next.props.standardUi.isSome or
+    (not nameOnly and old.props.accessibility.label!=next.props.accessibility.label) or
+    old.props.accessibility.hint!=next.props.accessibility.hint
+
 proc prepare(s: GtkHost, batch: UpdateBatch) =
   if not batch.isDelta: fail("GTK requires a managed application")
-  s.pending = s.accepted
+  s.layoutNeeded=false
+  var edits: Table[NodeHandle,MountedEntity]
   for op in batch.ops:
+    if op.kind!=opUpdate:s.layoutNeeded=true
     case op.kind
     of opCreate, opUpdate:
       let c = op.props.control
@@ -228,13 +274,27 @@ proc prepare(s: GtkHost, batch: UpdateBatch) =
       if op.nodeKind == virtualList:
         if op.list.isNone: fail("GTK virtual list missing its source")
         discard units(op.list.get.estimate * op.list.get.itemCount.float)
-      s.pending[op.handle] = MountedEntity(handle: op.handle, parent: op.parent,
+      let next = MountedEntity(handle: op.handle, parent: op.parent,
         index: op.index, nodeId: op.nodeId, kind: op.nodeKind, props: op.props,
         canvas:op.canvas,list: op.list, row: op.row, select:op.select, popover:op.popover, overlay:op.overlay)
-    of opRemove: s.pending.del(op.handle)
+      if op.kind==opUpdate and needsLayout(s.accepted[op.handle],next):s.layoutNeeded=true
+      edits[op.handle]=next
+    of opRemove: discard
     of opMove:
-      s.pending[op.handle].parent = op.parent
-      s.pending[op.handle].index = op.index
+      var next=edits.getOrDefault(op.handle,s.accepted.getOrDefault(op.handle))
+      next.parent=op.parent
+      next.index=op.index
+      next.row=op.row
+      edits[op.handle]=next
+
+  if not s.layoutNeeded:
+    s.pending=move(edits)
+    return
+  when defined(leafProtocolProbes): inc gtkFullPrepares
+  s.pending=s.accepted
+  for op in batch.ops:
+    if op.kind==opRemove:s.pending.del(op.handle)
+  for handle,e in edits:s.pending[handle]=e
 
   checkWorkspaceTree(s.pending)
   # Raw typed sidecars are validated before any GTK mutation. Check the
@@ -265,19 +325,29 @@ proc applyTheme(win:pointer,theme:NativeTheme)
 
 proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
   if nodes.len == 0: return
+  when defined(leafProtocolProbes): inc gtkLayouts
   var theme=s.baseTheme
   var firstRadio:Table[NodeHandle,pointer]
   var editors:Table[(NodeHandle,int),pointer]
+  var groupLast:Table[NodeHandle,int]
+  var addons:Table[NodeHandle,seq[tuple[index:int,view:pointer]]]
   for e in nodes.values:
     if e.parent==NoHandle and e.props.standardUi.isSome and e.props.standardUi.get.role==UiRole.theme:
       theme=s.baseTheme.withColorMode(e.props.standardUi.get.colorMode.get)
     if e.index==0 and e.props.standardUi.isSome and e.props.standardUi.get.role==UiRole.radioGroupItem:
       firstRadio[e.parent]=s.live[e.handle]
+    let parent=nodes.getOrDefault(e.parent)
+    let parentRole=parent.props.standardUi.get(default(StandardUiProps)).role
+    if parentRole==UiRole.buttonGroup:
+      groupLast[e.parent]=max(groupLast.getOrDefault(e.parent),e.index)
+    if parentRole==UiRole.inputGroupAddon and e.props.standardUi.get(default(StandardUiProps)).role==UiRole.inputGroupText:
+      addons.mgetOrPut(parent.parent,@[]).add((parent.index,s.live[e.handle]))
     if e.kind==input:
       editors[(e.parent,e.index)]=s.live[e.handle]
+      if parentRole==UiRole.inputGroup:
+        editors[(parent.parent,parent.index)]=s.live[e.handle]
       # NumberInput's field label precedes a stepper row, not the editor
       # itself. Resolve only that row's unique number editor by identity.
-      let parent=nodes.getOrDefault(e.parent)
       if parent.kind==row and e.props.standardUi.isSome and
           e.props.standardUi.get.editKeys==StructuredKeys.number and
           nodes.getOrDefault(parent.parent).props.standardUi.get(default(StandardUiProps)).role==UiRole.field:
@@ -290,6 +360,10 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
         (e.parent,e.index+1) in editors:
       docGutter(s.live[e.handle],editors[(e.parent,e.index+1)])
     let par=nodes.getOrDefault(e.parent).props.standardUi.get(default(StandardUiProps)).role
+    if e.kind==NodeKind.button and widgetKind(e.kind,e.props)==4:
+      let grouped=par==UiRole.buttonGroup
+      cssClass(s.live[e.handle],"leaf-joined-start",cint(grouped and e.index>0))
+      cssClass(s.live[e.handle],"leaf-joined-end",cint(grouped and e.index<groupLast.getOrDefault(e.parent)))
     if par in {UiRole.galleryToolbar,UiRole.galleryStepperRail}:
       navMember(s.live[e.handle],(if par==UiRole.galleryToolbar:2 else:3),e.index.cint)
     if e.props.standardUi.isSome and e.props.standardUi.get.role==UiRole.label:
@@ -303,13 +377,14 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
   # real minimum in both ancestor measurement and placement; otherwise the
   # next row overlaps it and an overflow-hidden section clips its last child.
   var fitted=nodes
-  var modalRoots,scrollRoots:seq[NodeHandle]
+  var modalRoots:seq[NodeHandle]
+  var scrollRoots:HashSet[NodeHandle]
   var anchors,panels,queries:Table[NodeHandle,NodeHandle]
   for e in nodes.values:
     if e.overlay.isSome:modalRoots.add(e.handle)
-    if e.props.standardUi.isSome and e.props.standardUi.get.role==UiRole.scrollArea:scrollRoots.add(e.handle)
+    if e.props.standardUi.isSome and e.props.standardUi.get.role==UiRole.scrollArea:scrollRoots.incl(e.handle)
     if e.select.isSome or e.popover.isSome:
-      s.popups[e.handle]=popupGet(s.window,s.live[e.handle],cint(e.select.isSome))
+      s.popups[e.handle]=popupGet(s.live[e.handle],cint(e.select.isSome))
     if e.props.standardUi.isNone:continue
     case e.props.standardUi.get.role
     of UiRole.selectTrigger,UiRole.popoverTrigger:anchors[e.parent]=e.handle
@@ -321,7 +396,17 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
     if e.overlay.isSome:continue
     if e.props.standardUi.isSome and e.props.standardUi.get.role==UiRole.popoverContent:
       popupPanel(s.popups[e.parent],s.live[e.handle])
-    else:attach(if e.parent==NoHandle:s.root else:s.live[e.parent],s.live[e.handle])
+    else:
+      attach(if e.parent==NoHandle:s.root else:s.live[e.parent],s.live[e.handle])
+      if e.kind==input and not e.props.control.multiline.get(false):
+        let grouped=nodes.getOrDefault(e.parent).props.standardUi.get(default(StandardUiProps)).role==UiRole.inputGroup
+        inputGroupEditor(s.live[e.handle],cint(grouped))
+        var prefix,suffix:pointer
+        if grouped:
+          for addon in addons.getOrDefault(e.parent):
+            if addon.index<e.index:prefix=addon.view
+            else:suffix=addon.view
+        inputGroupDescribe(s.live[e.handle],prefix,suffix)
   # A fill-width label starts with zero flex basis. In a shrink-to-content
   # row that never receives horizontal space, GTK can allocate only a single
   # glyph. Carry the fill request through auto-width column ancestors, up to
@@ -348,8 +433,21 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
         w = max(w, NativeButtonWidth.cint)
         h = max(h, NativeButtonHeight.cint)
       result = DipSize(width: min(w.float, available.width), height: h.float)
+  var pageNodes=fitted
+  var scrollContent:Table[NodeHandle,NodeHandle]
+  for e in nodes.values:
+    if e.parent in scrollRoots:scrollContent[e.parent]=e.handle;pageNodes.del(e.handle)
+  for modal in modalRoots:pageNodes.del(modal)
+  for panel in panels.values:pageNodes.del(panel)
+  # Every viewport owns its local coordinate space. A detached root is
+  # measured only when arranging that viewport, even inside another subtree.
+  for h in scrollContent.values:fitted[h].parent=NoHandle
+  for h in modalRoots:fitted[h].parent=NoHandle
+  for h in panels.values:fitted[h].parent=NoHandle
+  var scope=initLayoutScope(fitted,intrinsic)
   var rects: Table[NodeHandle,DipRect]
-  var lists: seq[NodeHandle]
+  var previous: Table[NodeHandle,pointer]
+  var lists, areas: seq[NodeHandle]
   proc arrange(box: LayoutBox) =
     let e = nodes[box.handle]
     let parent = if e.parent == NoHandle: s.root else: s.live[e.parent]
@@ -357,6 +455,8 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
     let origin = if e.row.isSome: DipRect() else: rects.getOrDefault(e.parent)
     place(parent, s.live[e.handle], box.rect.x-origin.x, box.rect.y-origin.y,
       units(box.rect.width), units(box.rect.height))
+    siblingOrder(s.live[e.handle],previous.getOrDefault(e.parent))
+    previous[e.parent]=s.live[e.handle]
     if e.workspacePiece.isSome:
       let p=e.workspacePiece.get
       let visible=box.rect.width>0 and box.rect.height>0
@@ -370,13 +470,7 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
         workGrip(s.live[e.handle],parent,mode.cint)
     rects[e.handle] = box.rect
     if e.kind == virtualList: lists.add(e.handle)
-  var pageNodes=fitted
-  var scrollContent:Table[NodeHandle,NodeHandle]
-  for e in nodes.values:
-    if e.parent in scrollRoots:scrollContent[e.parent]=e.handle;pageNodes.del(e.handle)
-  for modal in modalRoots:pageNodes.del(modal)
-  for panel in panels.values:pageNodes.del(panel) # measured independently in popup-local DIP
-  var scope = initLayoutScope(pageNodes, intrinsic)
+    if e.handle in scrollContent:areas.add(e.handle)
   var page = s.content
   for e in nodes.values:
     if e.parent != NoHandle: continue
@@ -387,15 +481,16 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
     page = DipSize(width:max(page.width,preferred.width),height:max(page.height,preferred.height))
     break
   for box in layoutTree(pageNodes, page, intrinsic): arrange(box)
-  for root,h in scrollContent:
+  # LayoutScope owns the intrinsic closure. Keep it out of that closure's frame.
+  proc arrangeScroll(root:NodeHandle, scope:var LayoutScope) =
+    let h=scrollContent[root]
     let viewport=rects[root]
-    var inner=initLayoutScope(fitted,intrinsic)
-    let preferred=inner.measureSubtree(h,DipSize(width:viewport.width,height:MaxListDimension))
+    let preferred=scope.measureSubtree(h,DipSize(width:viewport.width,height:MaxListDimension))
     let slot=DipRect(width:viewport.width,height:max(viewport.height,preferred.height))
     extent(s.live[root],units(slot.height))
     let tail=nodes[root].props.standardUi.get.messageTail
     var lines:seq[MessageBox]
-    for box in inner.layoutSubtree(h,slot,slot):
+    for box in scope.layoutSubtree(h,slot,slot):
       let item=nodes[box.handle]
       if tail.isSome and item.parent==h and item.props.standardUi.isSome and item.props.standardUi.get.role==UiRole.galleryMessage:
         lines.add(MessageBox(id:item.props.standardUi.get.messageId,y:box.rect.y,height:box.rect.height))
@@ -421,8 +516,7 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
     let overlay=nodes[h].overlay.get
     if not overlay.open:continue
     let w=min(s.content.width,overlay.overlayWidth)
-    var modalScope=initLayoutScope(fitted,intrinsic)
-    let preferred=modalScope.measureSubtree(h,DipSize(width:w,height:MaxListDimension))
+    let preferred=scope.measureSubtree(h,DipSize(width:w,height:MaxListDimension))
     let paneHeight=if overlay.dockRight:s.content.height else:min(s.content.height,preferred.height)
     let slot=DipRect(width:w,height:max(paneHeight,preferred.height))
     s.activeModal=h
@@ -430,7 +524,7 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
       units(w),units(paneHeight),nodes[h].props.accessibility.label.get("").cstring,("leaf-" & $cast[uint](s.window)).cstring)
     rects[h]=slot;sizeRequest(s.live[h],units(slot.width),units(slot.height))
     var firstAction:pointer
-    for box in modalScope.layoutSubtree(h,slot,slot):
+    for box in scope.layoutSubtree(h,slot,slot):
       if box.handle==h:continue
       arrange(box)
       let child=nodes[box.handle]
@@ -461,20 +555,25 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
       let model=e.popover.get
       let panel=panels[owner]
       let width=model.popoverWidth
-      var panelScope=initLayoutScope(fitted,intrinsic)
-      let measured=panelScope.measureSubtree(panel,DipSize(width:width,height:MaxListDimension))
+      let measured=scope.measureSubtree(panel,DipSize(width:width,height:MaxListDimension))
       let slot=DipRect(width:width,height:max(1.0,measured.height))
       sizeRequest(s.live[panel],units(width),units(slot.height))
       rects[panel]=slot
-      for box in panelScope.layoutSubtree(panel,slot,slot):
+      for box in scope.layoutSubtree(panel,slot,slot):
         if box.handle!=panel:arrange(box)
       popupConfigure(native,s.live[anchor],nil,model.name.cstring,cint(model.open),units(width),
         units(min(slot.height,max(80.0,s.content.height-48))),-2,cint(model.side),cint(model.align),units(model.popoverOffset))
   var rows: Table[NodeHandle,seq[MountedEntity]]
   for e in nodes.values:
     if e.row.isSome: rows.mgetOrPut(e.parent,@[]).add(e)
-  var i = 0
-  while i < lists.len:
+  for visibleRows in rows.mvalues:
+    visibleRows.sort(proc(a,b:MountedEntity):int = cmp(a.row.get.itemIndex,b.row.get.itemIndex))
+  var i, j = 0
+  while i < lists.len or j < areas.len:
+    while j < areas.len:
+      arrangeScroll(areas[j],scope)
+      inc j
+    if i == lists.len:break
     let handle = lists[i]
     inc i
     let list = nodes[handle].list.get
@@ -497,6 +596,7 @@ proc layout(s: GtkHost, nodes: Table[NodeHandle, MountedEntity]) =
           DipRect(y:s.geometry[handle].index.prefix(index),width:w,
             height:s.geometry[handle].index.height(index))
       for box in scope.layoutUniformRow(e.handle,slot,slot): arrange(box)
+  s.layoutSize=s.content
 
 proc writeEditor(v: pointer,c: ControlProps) =
   entry(v,c.value.get("").cstring,c.placeholder.get("").cstring,cint(c.enabled.get(true)),c.resetToken.get(0))
@@ -607,8 +707,13 @@ proc write(s: GtkHost, e: MountedEntity) =
         bytes.cstring,cint(bytes.len),($source.format).cstring,cint(u.imageFit==ImageFit.cover),
         bitmap.width.cint,bitmap.height.cint)
     else:
-      label(v,title.cstring,cint(variant==variantPrimary or u.role in {UiRole.cardTitle,UiRole.alertTitle} or c.readingRole in {ReadingRole.title,ReadingRole.heading}),
-        cint(variant==variantSecondary or u.role==UiRole.fieldDescription),cint(not c.singleLine))
+      label(v,title.cstring,cint(variant==variantPrimary or u.role==UiRole.alertTitle or c.readingRole in {ReadingRole.title,ReadingRole.heading}),
+        cint(variant==variantSecondary or u.role in {UiRole.fieldDescription,UiRole.cardDescription,UiRole.emptyDescription,UiRole.inputGroupText}),cint(not c.singleLine))
+      let emptyText=u.role in {UiRole.emptyTitle,UiRole.emptyDescription}
+      labelCenter(v,cint(emptyText))
+      cssClass(v,"leaf-empty-title",cint(u.role==UiRole.emptyTitle))
+      cssClass(v,"leaf-empty-description",cint(u.role==UiRole.emptyDescription))
+      cssClass(v,"leaf-card-title",cint(u.role==UiRole.cardTitle))
       cssClass(v,"leaf-error",cint(u.role==UiRole.fieldError))
       cssClass(v,"leaf-reading-title",cint(c.readingRole == ReadingRole.title))
       cssClass(v,"leaf-reading-heading",cint(c.readingRole == ReadingRole.heading))
@@ -633,6 +738,10 @@ proc write(s: GtkHost, e: MountedEntity) =
   of virtualList:
     if u.role==UiRole.galleryVirtualViewport:nameView(v,title.cstring)
   of progress:fraction(v,c.progress.get(0.0)/100)
+  of separator:
+    let isStandard=u.role==UiRole.separator
+    let w=e.props.layout.width.get(default(Dimension))
+    separatorStyle(v,cint(isStandard),cint(isStandard and w.kind==dkFixed and w.value==1.0))
   of tag:
     case u.role
     of UiRole.galleryData:s.paintData(e,u.data.get,title)
@@ -676,6 +785,7 @@ proc write(s: GtkHost, e: MountedEntity) =
     if not c.multiline.get(false):editMode(v,cint(u.editKeys),cint(u.readOnly))
     cssClass(v,"leaf-ghost",cint(variant==variantGhost))
     invalid(v,cint(u.invalid))
+    if not c.multiline.get(false):inputGroupState(v)
   of NodeKind.button:
     historyButton(v,cint(u.historyGeneration.isSome),u.historyGeneration.get(0))
     if u.role==UiRole.galleryMenuTrigger:
@@ -702,10 +812,12 @@ proc write(s: GtkHost, e: MountedEntity) =
     if u.calendarDay.len!=0:day(v,c.placeholder.get("").cstring)
   of column,row:
     if u.workspace.isSome and (freshWidget or e.handle notin s.accepted or s.accepted[e.handle].workspaceMeta!=u.workspace):workVersion(v)
-    if u.role in {UiRole.galleryWorkspace,UiRole.galleryWorkspacePanel,UiRole.radioGroup,UiRole.alert,UiRole.galleryGroupBox,UiRole.select,UiRole.popover,
+    if u.role in {UiRole.inputGroup,UiRole.buttonGroup,UiRole.galleryWorkspace,UiRole.galleryWorkspacePanel,UiRole.radioGroup,UiRole.alert,UiRole.galleryGroupBox,UiRole.select,UiRole.popover,
         UiRole.galleryTabPanel,UiRole.galleryToolbar,UiRole.galleryStepperRail,UiRole.galleryStatusBar} or (u.role==UiRole.scrollArea and (u.galleryScrollable or u.toolbarCount>0 or u.messageTail.isSome)):nameView(v,title.cstring)
     if u.role==UiRole.scrollArea and (u.galleryScrollable or u.messageTail.isSome):scrollKeys(v)
     cssClass(v,"leaf-bubble",cint(u.role==UiRole.galleryBubble))
+    cssClass(v,"leaf-card",cint(u.role==UiRole.card))
+    cssClass(v,"leaf-input-group",cint(u.role==UiRole.inputGroup))
     cssClass(v,"leaf-group",cint(u.role in {UiRole.galleryGroupBox,UiRole.alert}))
     cssClass(v,"leaf-danger",cint(u.role==UiRole.alert and u.variant==UiVariant.destructive))
     cssClass(v,"leaf-panel",cint(variant==variantSecondary))
@@ -964,7 +1076,10 @@ proc clear(s: GtkHost) {.raises: [].} =
 
 proc makeBackend(s: GtkHost): Backend =
   var caps = BackendCapabilities(kinds: {column,row,NodeKind.text,input,NodeKind.button,separator,virtualList,checkbox,toggle,tag,progress,NodeKind.canvasHost},
-    standardUi:{UiRole.theme,UiRole.card,UiRole.cardTitle,UiRole.button,UiRole.field,UiRole.label,UiRole.fieldDescription,UiRole.fieldError,UiRole.input,UiRole.checkbox,UiRole.switch,UiRole.galleryAvatar,UiRole.galleryIcon,
+    standardUi:{UiRole.card,UiRole.cardHeader,UiRole.cardTitle,UiRole.cardDescription,UiRole.cardContent,UiRole.cardFooter,
+      UiRole.separator,UiRole.empty,UiRole.emptyHeader,UiRole.emptyTitle,UiRole.emptyDescription,UiRole.emptyContent,
+      UiRole.inputGroup,UiRole.inputGroupAddon,UiRole.inputGroupText,UiRole.buttonGroup,
+      UiRole.theme,UiRole.button,UiRole.field,UiRole.label,UiRole.fieldDescription,UiRole.fieldError,UiRole.input,UiRole.checkbox,UiRole.switch,UiRole.galleryAvatar,UiRole.galleryIcon,
       UiRole.textarea,UiRole.radioGroup,UiRole.radioGroupItem,UiRole.galleryToggle,UiRole.badge,UiRole.galleryTag,UiRole.kbd,UiRole.kbdGroup,
       UiRole.alert,UiRole.alertTitle,UiRole.alertDescription,UiRole.galleryGroupBox,UiRole.progress,UiRole.skeleton,UiRole.spinner,
       UiRole.galleryIndeterminateProgress,UiRole.galleryImage,UiRole.galleryDisclosure,UiRole.galleryDisclosureTrigger,UiRole.gallerySlider,UiRole.galleryCalendar,UiRole.galleryMenuTrigger,UiRole.galleryTooltip,UiRole.galleryCommand,UiRole.galleryCommandItem,UiRole.scrollArea,UiRole.scrollAreaContent,UiRole.galleryDocument,UiRole.galleryDocumentGutter,UiRole.galleryWorkspace,UiRole.galleryWorkspacePanel,UiRole.galleryWorkspaceStatus,UiRole.galleryWorkspaceDivider,UiRole.galleryChartCanvas,UiRole.galleryCarousel,UiRole.galleryBubble,UiRole.galleryMessage,UiRole.galleryQuestionnaire,UiRole.galleryData,UiRole.galleryVirtualViewport,UiRole.galleryToastClose,UiRole.galleryTabStrip,UiRole.galleryTabPanel,UiRole.galleryToolbar,UiRole.galleryStepperRail,UiRole.galleryStatusBar,UiRole.gallerySplit,UiRole.galleryDivider,UiRole.select,UiRole.selectTrigger,
@@ -974,7 +1089,7 @@ proc makeBackend(s: GtkHost): Backend =
     justifications: {low(Justify)..high(Justify)}, overflows: {overflowHidden},
     variants: {variantDefault}, untitledContainersOnly:true,
     selects:{sfSingle},popovers:{pfNonModal},scrollAreas:{saVertical},
-    namedMessageViewport:true,titledContainerRoles:{UiRole.galleryWorkspace,UiRole.galleryWorkspacePanel,UiRole.scrollArea,UiRole.galleryTabPanel,UiRole.galleryToolbar,UiRole.galleryStepperRail,UiRole.galleryStatusBar,UiRole.radioGroup,UiRole.alert,UiRole.galleryGroupBox,UiRole.select,UiRole.popover})
+    namedMessageViewport:true,titledContainerRoles:{UiRole.inputGroup,UiRole.buttonGroup,UiRole.galleryWorkspace,UiRole.galleryWorkspacePanel,UiRole.scrollArea,UiRole.galleryTabPanel,UiRole.galleryToolbar,UiRole.galleryStepperRail,UiRole.galleryStatusBar,UiRole.radioGroup,UiRole.alert,UiRole.galleryGroupBox,UiRole.select,UiRole.popover})
   when defined(leafOfflineSpeechOptIn):
     caps.standardUi=caps.standardUi+{UiRole.galleryOfflineSpeech,UiRole.galleryOfflineSpeechStatus}
     caps.controls=caps.controls+{cfGalleryOfflineSpeech}
@@ -993,7 +1108,10 @@ proc makeBackend(s: GtkHost): Backend =
   result = Backend(capabilities: caps,
     prepare: proc(b: UpdateBatch) = s.prepare(b),
     apply: proc(b: UpdateBatch) =
-      var layoutNeeded=false
+      if not s.layoutNeeded:
+        for handle,e in s.pending:
+          if e!=s.accepted[handle]:s.write(e)
+        return
       var toastFallback=""
       var restoreCalendar=NoHandle
       for e in s.accepted.values:
@@ -1026,8 +1144,6 @@ proc makeBackend(s: GtkHost): Backend =
         windowFocus(s.window,nil)
         break
       for op in b.ops:
-        if op.kind!=opUpdate or op.props.standardUi.isNone or op.props.standardUi.get.role notin UiAnimatedRoles or
-            s.accepted[op.handle].props.layout!=op.props.layout:layoutNeeded=true
         case op.kind
         of opCreate, opUpdate: s.write(s.pending[op.handle])
         of opRemove:
@@ -1042,7 +1158,7 @@ proc makeBackend(s: GtkHost): Backend =
           s.geometry.del(op.handle)
           s.documents.del(op.handle);s.messages.del(op.handle);s.requested.del(op.handle);s.jumpSerial.del(op.handle);s.dataModel.del(op.handle)
         of opMove: discard
-      if layoutNeeded:s.layout(s.pending)
+      s.layout(s.pending)
       if s.rowFocus.list!=NoHandle:
         let saved=s.rowFocus
         let list=s.pending.getOrDefault(saved.list)
@@ -1067,8 +1183,12 @@ proc makeBackend(s: GtkHost): Backend =
             var parent=e.parent
             while parent!=NoHandle and parent!=restoreCalendar:parent=s.pending[parent].parent
             if parent==restoreCalendar:discard focus(s.live[e.handle]);break,
-    acceptedDelta: proc(d: HostAcceptedDelta) {.raises: [].} = s.accepted = move(s.pending),
-    discardPrepared: proc() = s.pending.clear(),
+    acceptedDelta: proc(d: HostAcceptedDelta) {.raises: [].} =
+      if s.layoutNeeded:s.accepted=move(s.pending)
+      else:
+        for handle,e in s.pending:s.accepted[handle]=e
+        reset(s.pending),
+    discardPrepared: proc() = reset(s.pending),
     restore: proc(nodes: Table[NodeHandle, MountedEntity]) =
       s.clear()
       for e in nodes.values: s.write(e)
@@ -1245,7 +1365,7 @@ proc collect(s: GtkHost, session: BackendSession, sequence: var uint64) =
               observedRevision:session.runtime.acceptedRevision,source:sourceUser,
               event:Event(kind:change,unreadMessages:some(m.unread.len)))):
             m.reported=m.unread.len
-    if e.kind == virtualList and height(v) > 0:
+    if e.kind == virtualList and mapped(v) != 0 and height(v) > 0:
       let list = e.list.get
       let ui=e.props.standardUi
       if ui.isSome and ui.get.role==UiRole.galleryVirtualViewport:
@@ -1267,15 +1387,51 @@ proc collect(s: GtkHost, session: BackendSession, sequence: var uint64) =
           listHandle: handle, sourceGeneration: key.generation, first: first, finish: finish)):
         s.requested[handle] = key
 
+const compositionCss = """
+.S .leaf-card { border-radius: 12px; box-shadow: inset 0 0 0 1px EDGE; }
+.S .leaf-card-title { font-size: 16px; font-weight: 600; }
+.S .leaf-empty-title { font-size: 18px; font-weight: 500; }
+.S .leaf-empty-description.dim-label { font-size: 14px; }
+.S separator.leaf-separator { min-height: 1px; min-width: 1px; background: EDGE; }
+.S .leaf-input-group { border-radius: 8px; background-color: ENTRY;
+  box-shadow: inset 0 0 0 1px LINE; }
+.S .leaf-input-group:focus-within { outline: 2px solid FOCUS; outline-offset: -2px; }
+.S .leaf-input-group.leaf-group-invalid { box-shadow: inset 0 0 0 1px DANGER; }
+.S .leaf-input-group.leaf-group-disabled { background-color: PANEL; }
+.S .leaf-input-group.leaf-group-disabled label,
+.S .leaf-input-group.leaf-group-disabled entry text { color: MUTED; }
+.S .leaf-input-group entry, .S .leaf-input-group entry text,
+.S .leaf-input-group entry:focus-within:not(.leaf-invalid) {
+  background: transparent; border-color: transparent; outline: none; box-shadow: none; }
+.S .leaf-input-group entry { min-width: 0; min-height: 0; padding: 0 4px; }
+.S button.leaf-joined-start { border-top-left-radius: 0; border-bottom-left-radius: 0;
+  border-left-width: 0; }
+.S button.leaf-joined-end { border-top-right-radius: 0; border-bottom-right-radius: 0;
+  border-right-color: EDGE; }
+"""
+
+# GTK only snapshots outlines when its input-mode heuristic allows them.
+# Modal Tab is captured, so paint the ring with the widget's focused style.
+const modalFocusCss = """
+.S.leaf-modal-window :focus, .S.leaf-modal-window entry:focus-within {
+  outline: none; box-shadow: inset 0 0 0 2px currentColor; }
+.S.leaf-modal-window entry text:focus,
+.S.leaf-modal-window .leaf-input-group entry:focus-within { outline: none; box-shadow: none; }
+"""
+
 proc applyTheme(win: pointer, theme: NativeTheme) =
   let scope = "leaf-" & $cast[uint](win)
   if theme == systemTheme:
     # Let GTK render suggested-action, flat, focus and insensitive states.
     # A low-emphasis secondary surface is the only nonstandard GTK role.
-    let css = """.S button.leaf-secondary:not(:disabled) {
+    let rules = """.S button.leaf-secondary:not(:disabled) {
       background-image: none; background-color: alpha(currentColor, 0.08); }
 .S button.leaf-secondary:hover:not(:disabled) { background-color: alpha(currentColor, 0.18); }
-""".replace(".S", "." & scope)
+""" & compositionCss & modalFocusCss
+    let css = rules.multiReplace((".S","." & scope),("EDGE","alpha(currentColor, 0.18)"),
+      ("LINE","alpha(currentColor, 0.35)"),("FOCUS","@theme_selected_bg_color"),
+      ("ENTRY","@theme_base_color"),("DANGER","@error_color"),
+      ("PANEL","@theme_bg_color"),("MUTED","alpha(currentColor, 0.55)"))
     styleWindow(win,scope.cstring,css.cstring)
     return
   let p = theme.palette
@@ -1397,6 +1553,9 @@ window.S { font-size: BODYpx; }
 """
     rules = rules.multiReplace(("BODY", $UiBodyFontSize.int),
       ("RING", "#" & rgb24(theme.uiPalette[UiColorToken.ring]).toHex(6)))
+  rules.add compositionCss.multiReplace(("EDGE","#" & p.line.toHex(6)),
+    ("FOCUS","#" & p.accent.toHex(6)),("ENTRY","#" & p.surface.toHex(6)))
+  rules.add modalFocusCss
   let css = rules.multiReplace((".S", "." & scope), ("CANVAS", "#" & p.canvas.toHex(6)),
     ("INK", "#" & p.ink.toHex(6)), ("MUTED", "#" & p.muted.toHex(6)),
     ("PANEL", "#" & p.panel.toHex(6)), ("SURFACE", "#" & p.surface.toHex(6)),
@@ -1431,6 +1590,8 @@ proc runGtk*(app: Application, diagnostics: Diagnostics = nil,
       when defined(leafOfflineSpeechOptIn): offlineShutdown(s)
       session.requestClose()
       session.dispose()
+    var readyFile = getEnv("LEAF_WATCH_READY")
+    let token = getEnv("LEAF_WATCH_TOKEN")
     present(win)
     var sequence: uint64
     while closing(win) == 0 and not rt.runtimeClosedInternal:
@@ -1440,9 +1601,9 @@ proc runGtk*(app: Application, diagnostics: Diagnostics = nil,
       let size = DipSize(width: width(win).float,height: height(win).float)
       if size.width > 0 and size.height > 0 and size != s.content:
         s.content = size
-        s.layout(s.accepted)
       s.collect(session,sequence)
       session.drainEvents()
+      if s.content!=s.layoutSize and not session.closing:s.layout(s.accepted)
       when defined(leafOfflineSpeechOptIn): syncOfflineSpeech(s,session)
       discard session.drainRowRequests()
       reset(s.rowFocus) # a later user scroll must never resurrect a departed row
@@ -1451,6 +1612,10 @@ proc runGtk*(app: Application, diagnostics: Diagnostics = nil,
       let due=frame(win,cint(rt.animationPumpPending()))
       if due!=0:discard rt.pumpAnimations(nowMicros().float/1000,due>0)
       if session.faulted: fail("GTK could not restore its accepted tree")
+      if readyFile.len > 0 and token.len > 0 and not session.closing and
+          not rt.runtimeClosedInternal and closing(win) == 0 and mapped(s.root) != 0 and s.accepted.len > 0:
+        writeReady(readyFile, token, getCurrentProcessId())
+        readyFile = ""
   except RuntimeCleanupError as err:
     if cleanupOwner != nil: cleanupOwner[] = err.cleanupRuntime
     raise

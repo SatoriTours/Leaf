@@ -128,6 +128,7 @@ suite "Nim diagnostics and build pipeline":
       require findExe("gcc").len > 0 and fileExists(report["library"].getStr / "leaf.nim")
       require execCmdEx("pkg-config --atleast-version=4.14 gtk4").exitCode == 0
       check report["host_available"].getBool
+      check report["gtk_runtime_available"].getBool
       let empty = root / "no-gtk-pc"
       createDir(empty)
       let oldLib = getEnv("PKG_CONFIG_LIBDIR"); let hadLib = existsEnv("PKG_CONFIG_LIBDIR")
@@ -140,6 +141,11 @@ suite "Nim diagnostics and build pipeline":
       let missing = doctorReport()
       check not missing["host_available"].getBool
       check "gtk4 >= 4.14" in missing["host_error"].getStr
+      check "libgtk-4-dev" in missing["host_error"].getStr
+      check missing["gtk_runtime_available"].getBool
+      let headless = doctorReport(some(resolveBuild(backendNative, headlessOnly = true)))
+      check headless["host_available"].getBool
+      check not headless.hasKey("gtk_runtime_available")
     elif not defined(windows): check not report["host_available"].getBool
     check report["desktop_backend"].getStr == "native"
     check not report.hasKey("gpui")

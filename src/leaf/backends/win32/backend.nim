@@ -25,7 +25,7 @@ type
   Win32Diagnostics* = object
     creates*, destroys*, setTexts*, measures*, layouts*, callbackErrors*: uint64
     when defined(leafProtocolProbes):
-      revisionOnlyBatches*: uint64
+      revisionOnlyBatches*, turnOrderVisits*, turnWorkVisits*: uint64
     liveWindows*, liveFonts*, liveSubclasses*, liveRoots*: int
     liveOverlays*, overlayShows*, overlayDismissRequests*: int
     liveCarouselHosts*,liveSpeechTimers*,liveSpeechSessions*:int
@@ -60,6 +60,9 @@ type
       ## Vertical content scroll of this level: natural content height, the
       ## clamped offset and the maximum offset. Zero range means no scrolling.
 
+  ControlWork = enum
+    canvasOwner, canvasService, capturedPointer, workspaceEditor, editorReset,
+    livePublish, carouselOwner, radioOwner, radioOption
   NativeControl = ref object
     window: HWND
     cookie: uint
@@ -105,6 +108,8 @@ type
     documentContrast:bool
     documentSelectionSequence:uint64
     pendingDocumentSelection:bool
+    turnOrder: int
+    canvasRepaint: bool
     workspaceEditRevision,workspaceRejectedThrough,workspacePointerRevision:uint64
     dataJumpSerial:uint64
     dividerDragging:bool
@@ -171,7 +176,7 @@ type
     protocol: Backend
     session: BackendSession
     closed, rebound, bound, dirty, fontDirty: bool
-    preparedRevisionOnly: bool
+    preparedRevisionOnly, preparedCanvas: bool
     retiredMeasures: seq[NativeMeasure]
     depth: int
     measurement: NativeMeasure
@@ -182,6 +187,8 @@ type
     fontEpoch: uint64
       ## Advances only after the fresh font is installed on native controls.
     controls: Table[NodeHandle, NativeControl]
+    turnWork: array[ControlWork, HashSet[NodeHandle]]
+    turnOrderDirty: bool
     prepared: Table[NodeHandle, NativeControl]
     preparedModels: Table[NodeHandle, PreparedModelAccept]
     # current/candidate are lazy native layout/apply state; there is no
@@ -366,11 +373,63 @@ proc finalizeControl(control: NativeControl) {.raises: [].} =
   control.armed = false
   control.capture = nil
 
+proc removeLiveControl(win: Win32Backend, handle: NodeHandle) {.raises: [].} =
+  if handle in win.controls:
+    win.controls.del(handle)
+    win.turnOrderDirty = true
+  # A rejected prepared Canvas may own work before it enters the live table.
+  for kind in ControlWork: win.turnWork[kind].excl(handle)
+
+func roleWork(entity: MountedEntity): set[ControlWork] =
+  if entity.props.standardUi.isSome:
+    let ui = entity.props.standardUi.get
+    if ui.carousel.isSome: result.incl(carouselOwner)
+    case ui.role
+    of UiRole.radioGroup: result.incl(radioOwner)
+    of UiRole.radioGroupItem: result.incl(radioOption)
+    else: discard
+
+proc installLiveControl(win: Win32Backend, control: NativeControl) =
+  win.controls[control.handle] = control
+  win.turnOrderDirty = true
+  if control.canvas != nil: win.turnWork[canvasOwner].incl(control.handle)
+  if control.entity.kind in {NodeKind.input, NodeKind.checkbox, NodeKind.toggle}:
+    win.turnWork[workspaceEditor].incl(control.handle)
+  for kind in roleWork(control.entity): win.turnWork[kind].incl(control.handle)
+
+iterator workControls(win: Win32Backend, kind: ControlWork): NativeControl =
+  # Match control-table order only when it matters. Rebuild the ranks after
+  # structural edits, then snapshot only the owners this pass can act on.
+  let count = win.turnWork[kind].len
+  if count > 0:
+    if count > 1 and win.turnOrderDirty:
+      var order = 0
+      for control in win.controls.values:
+        control.turnOrder = order
+        inc order
+      when defined(leafProtocolProbes): win.stats.turnOrderVisits += uint64(order)
+      win.turnOrderDirty = false
+    var owners = newSeqOfCap[NativeControl](count)
+    for handle in win.turnWork[kind]:
+      let control = win.controls.getOrDefault(handle)
+      if control != nil: owners.add(control)
+    if count > 1: owners.sort(proc(a,b: NativeControl): int = cmp(a.turnOrder,b.turnOrder))
+    for control in owners:
+      if control.window != nil and win.controls.getOrDefault(control.handle) == control:
+        when defined(leafProtocolProbes): inc win.stats.turnWorkVisits
+        yield control
+
+proc trackReset(win: Win32Backend, control: NativeControl, entity: MountedEntity) =
+  # Reserve membership before accept, where editor publication may only move
+  # values and update scalars. Remove the entry after settlement or teardown.
+  if entity.props.control.resetToken.get(0) > control.editor.consumedResetToken:
+    win.turnWork[editorReset].incl(control.handle)
+
 proc forgetControl(win: Win32Backend, control: NativeControl) {.raises: [].} =
   ## Drop the exact owner entry of this control/viewport (idempotent).
   if control == nil: return
   win.speeches.del(control.handle)
-  win.controls.del(control.handle)
+  win.removeLiveControl(control.handle)
   win.containerIntents.del(control.handle)
   # During model apply the old frame is still accepted until the accept callback.
   if win.depth == 0: win.containerFrames.del(control.handle)
@@ -739,9 +798,8 @@ proc radioState(entity: MountedEntity): RadioItem =
 
 proc radioItems(win: Win32Backend, group: NodeHandle): seq[NativeControl] =
   ## Direct radio options of one group in accepted sibling order.
-  for control in win.controls.values:
-    if control.entity.parent == group and isRadioItemRole(control.entity) and
-        control.window != nil:
+  for control in win.workControls(radioOption):
+    if control.entity.parent == group:
       result.add(control)
   result.sort(proc(a, b: NativeControl): int = cmp(a.entity.index, b.entity.index))
 
@@ -763,14 +821,6 @@ proc applyRadioTabStop(win: Win32Backend, window: HWND, tabStop: bool) =
   if win.calls.setWindowData(window, GWL_STYLE, int(desired)) == 0 and lastError() != 0:
     nativeError("SetWindowLongPtrW radio tab stop")
 
-proc radioGroupOf(win: Win32Backend, window: HWND): seq[NativeControl] =
-  ## Options of the group that really owns this window, in accepted order.
-  for control in win.controls.values:
-    if control.window != window: continue
-    if control.entity.parent == NoHandle: continue
-    return win.radioItems(control.entity.parent)
-  @[]
-
 proc applyRadioGroupStart(win: Win32Backend, window: HWND, start: bool) =
   ## WS_GROUP marks where the OS's own radio scan begins; it is a group
   ## boundary, never an accepted selection.
@@ -785,13 +835,8 @@ proc applyRadioGroupStart(win: Win32Backend, window: HWND, start: bool) =
 proc maintainRadioGroups(win: Win32Backend) =
   ## Re-derive the single Tab entry of every accepted radio group. Runs after
   ## all controls of the revision were set, so it reads the accepted state only.
-  var groups: seq[NodeHandle]
-  for handle, control in win.controls:
-    if control.entity.props.standardUi.isSome and
-        control.entity.props.standardUi.get.role == UiRole.radioGroup:
-      groups.add(handle)
-  for handle in groups:
-    let items = win.radioItems(handle)
+  for group in win.workControls(radioOwner):
+    let items = win.radioItems(group.handle)
     if items.len == 0: continue
     var states: seq[RadioItem]
     for item in items: states.add(radioState(item.entity))
@@ -2981,7 +3026,7 @@ proc observeCarouselPointer(win:Win32Backend,window:HWND,message:UINT) =
       win.carouselWake()
     return
   if win.carouselTracked==window:return
-  for root in win.controls.values:
+  for root in win.workControls(carouselOwner):
     if root.entity.carouselInfo.isSome and root.entity.carouselInfo.get.playing and windowWithin(root.window,window):
       win.carouselWake()
       return
@@ -2994,7 +3039,7 @@ proc maintainCarousels(win:Win32Backend) =
   var hit:HWND
   var sampled=false
   var hovered:HWND
-  for root in win.controls.values:
+  for root in win.workControls(carouselOwner):
     let info=root.entity.carouselInfo
     if info.isNone or root.carouselFailed:continue
     if carouselIntent(info.get,CarouselAction.tick).fromId=="":
@@ -4640,6 +4685,7 @@ proc flushPointer(win: Win32Backend, control: NativeControl) =
     discard win.queuePointer(control, event)
   if not control.pointerMachine.captureWanted:
     control.pointerOwner = none(CanvasBindingId)
+    win.turnWork[capturedPointer].excl(control.handle)
     control.releasePointerCapture()
 
 proc currentPointerTarget(control: NativeControl): Option[PointerTarget] =
@@ -4673,6 +4719,7 @@ proc retireWorkspacePointer(win:Win32Backend,control:NativeControl):bool =
   control.pointerMachine.updateHover(control.lastPointer,[])
   discard control.pointerMachine.drain()
   control.pointerOwner=none(CanvasBindingId)
+  win.turnWork[capturedPointer].excl(control.handle)
   control.releasePointerCapture()
   true
 
@@ -4708,6 +4755,7 @@ proc capturePointer(win: Win32Backend, control: NativeControl, message: UINT,
         if control.pointerMachine.captureWanted:
           control.workspacePointerRevision=win.revision
           control.pointerOwner = some(hit.get.id)
+          win.turnWork[capturedPointer].incl(control.handle)
           discard SetCapture(control.window)
           if GetCapture() != control.window: fail("Canvas mouse capture failed")
     elif message == 0x0200:
@@ -5123,7 +5171,9 @@ proc captureControl(win: Win32Backend, control: NativeControl, message: UINT,
         let busy = win.depth != 0 or win.applying or win.restoring or
           (win.session != nil and win.session.runtime.installingUpdate)
         control.canvas.handlePaint(busy)
-        if control.canvas.needsRebuild:
+        if control.canvas.needsRebuild or (busy and not control.canvasRepaint):
+          control.canvasRepaint = busy
+          win.turnWork[canvasService].incl(control.handle)
           discard PostMessageW(win.host.windowHandle, WM_HOST_TICK, 0, 0)
         return 0
     let calendarUi=control.entity.props.standardUi
@@ -5176,8 +5226,9 @@ proc captureControl(win: Win32Backend, control: NativeControl, message: UINT,
       try:
         let answer = win.calls.defaultSubclass(control.window, message, wp, lp)
         discard win.calls.send(control.window, BM_SETCHECK, WPARAM(ord(accepted)), 0)
-        for item in win.radioGroupOf(control.window):
-          discard win.calls.invalidate(item.window, nil, 0)
+        if control.entity.parent != NoHandle and win.controls.getOrDefault(control.handle) == control:
+          for item in win.radioItems(control.entity.parent):
+            discard win.calls.invalidate(item.window, nil, 0)
         return answer
       finally:
         control.radioFocusGuard = false
@@ -5389,6 +5440,7 @@ proc captureControl(win: Win32Backend, control: NativeControl, message: UINT,
       win.pendingInputFailure = true
       control.pointerMachine = nil
       control.pointerOwner = none(CanvasBindingId)
+      win.turnWork[capturedPointer].excl(control.handle)
       if GetCapture() == control.window: discard ReleaseCapture()
       discard PostMessageW(win.host.windowHandle, WM_HOST_TICK, 0, 0)
     win.markError(error)
@@ -5477,7 +5529,7 @@ proc shedRow(win: Win32Backend, handle: NodeHandle) =
     win.galleryReturnFocus=galleryFocus
     win.galleryFocusAfterHide=GetFocus()
   win.retiring[handle] = control
-  win.controls.del(handle)
+  win.removeLiveControl(handle)
 
 proc destroyRetiring(win: Win32Backend, handle: NodeHandle) =
   ## Release one shed descendant through the same child-first primitive; the
@@ -5551,7 +5603,7 @@ proc parkRow(win: Win32Backend, root: NodeHandle): bool =
     return false
   for handle in order:
     win.speeches.del(handle)
-    win.controls.del(handle)
+    win.removeLiveControl(handle)
     win.retiring.del(handle)
   # Retire subclass identities and hide the windows. ShowWindow returns the
   # *previous* visibility, so only a raised CatchableError is a failure.
@@ -5955,6 +6007,7 @@ proc properties(win: Win32Backend, control: NativeControl, entity: MountedEntity
         divider=entity.uiRoleIs(UiRole.galleryDivider) or entity.uiRoleIs(UiRole.galleryWorkspaceDivider))
     control.live.stageSlider(entity.label,s.range.minimum,s.range.maximum,s.range.step,s.value,
       entity.props.control.enabled.get(true),entity.sliderReadOnly)
+    win.turnWork[livePublish].incl(control.handle)
   if entity.uiRoleIs(UiRole.galleryDisclosureTrigger):
     if win.liveContext==nil:
       win.liveContext=newLiveContext()
@@ -5962,6 +6015,7 @@ proc properties(win: Win32Backend, control: NativeControl, entity: MountedEntity
     if control.live==nil:
       control.live=win.liveContext.newExpandProvider(control.window,entity.label,control.cookie,wmDisclosureState)
     control.live.stageDisclosure(entity.label,entity.props.control.checked.get(false),entity.props.control.enabled.get(true))
+    win.turnWork[livePublish].incl(control.handle)
   if entity.props.standardUi.isSome and
       (entity.props.standardUi.get.role in UiLiveRoles or entity.isGalleryScrollable):
     let kind = if entity.isGalleryScrollable: LiveKind.scrollPane
@@ -5972,8 +6026,11 @@ proc properties(win: Win32Backend, control: NativeControl, entity: MountedEntity
       win.liveContext.setWake(win.host.windowHandle, WM_HOST_TICK)
     if control.live == nil:
       control.live = win.liveContext.newLiveProvider(control.window, kind, entity.label)
-    else:
+      win.turnWork[livePublish].incl(control.handle)
+    elif old.label != entity.label or old.isGalleryScrollable != entity.isGalleryScrollable or
+        old.uiRoleIs(UiRole.alert) != entity.uiRoleIs(UiRole.alert):
       control.live.stage(kind, entity.label)
+      win.turnWork[livePublish].incl(control.handle)
   if entity.kind==NodeKind.text and not win.entityOf(entity.parent).uiRoleIs(UiRole.galleryStatusBar):
     let centered=entity.props.standardUi.isSome and
       entity.props.standardUi.get.role in {UiRole.emptyTitle,UiRole.emptyDescription}
@@ -6196,6 +6253,10 @@ proc properties(win: Win32Backend, control: NativeControl, entity: MountedEntity
   # Only after every real setter ran is the OS state the new entity's state.
   control.fresh = false
   control.entity = entity
+  let oldWork = roleWork(old)
+  let newWork = roleWork(entity)
+  for kind in oldWork - newWork: win.turnWork[kind].excl(control.handle)
+  for kind in newWork - oldWork: win.turnWork[kind].incl(control.handle)
   let oldTip=if old.props.standardUi.isSome:old.props.standardUi.get.tooltip else:""
   let newTip=if entity.props.standardUi.isSome:entity.props.standardUi.get.tooltip else:""
   if oldTip!=newTip:
@@ -7014,6 +7075,17 @@ proc restoreContainerLayout(win: Win32Backend) =
   win.containerIntents.clear()
   win.discardContainerLayout()
 
+proc presentCanvases(win: Win32Backend, pendingOnly = false) =
+  let work = if pendingOnly: canvasService else: canvasOwner
+  for control in win.workControls(work):
+    if pendingOnly and not control.canvas.hasPrepared: continue
+    try: discard control.canvas.present()
+    except UiError:
+      if not win.applying and not win.restoring and not pendingOnly and control.canvas.needsRebuild:
+        win.turnWork[canvasService].incl(control.handle)
+        discard PostMessageW(win.host.windowHandle, WM_HOST_TICK, 0, 0)
+      else: raise
+
 proc relayoutPass(win: Win32Backend, content: DipSize, dpi: int) =
   win.checkLive()
   win.layingOutContainers = true
@@ -7241,13 +7313,7 @@ proc relayoutPass(win: Win32Backend, content: DipSize, dpi: int) =
         # end of relayout), so a later list failing accepts nothing.
         if listHandle notin win.pendingFrames: win.pendingFrames.add(listHandle)
 
-  for control in win.controls.values:
-    if control.canvas == nil: continue
-    try: discard control.canvas.present()
-    except UiError:
-      if not win.applying and not win.restoring and control.canvas.needsRebuild:
-        discard PostMessageW(win.host.windowHandle, WM_HOST_TICK, 0, 0)
-      else: raise
+  win.presentCanvases()
   if not win.applying and not win.restoring and not win.replaying:
     # Geometry-only pass: every list's candidate OS apply succeeded, so the
     # metadata publication may move the prepared frames now (no Runtime revision).
@@ -7291,6 +7357,8 @@ proc prepareCanvases(win: Win32Backend) =
     let frame=nativeCanvasFrame(entity)
     if control.canvas.acceptedFrame != frame:
       control.canvas.prepareFrame(frame,inputSession=win.sessionId,inputMount=control.bindingToken)
+      win.turnWork[canvasService].incl(handle)
+      win.preparedCanvas = true
 
 proc prepareModels(win: Win32Backend) =
   ## Prepare owned editor-model values for every entity this batch may accept.
@@ -7306,9 +7374,8 @@ proc prepareModels(win: Win32Backend) =
 proc discardPrepared(win: Win32Backend) =
   win.preparedRevisionOnly = false
   win.discardContainerLayout()
-  for control in win.controls.values:
-    control.live.discardStage()
-    if control.canvas != nil: control.canvas.discardPrepared()
+  for control in win.workControls(livePublish): control.live.discardStage()
+  for control in win.workControls(canvasOwner): control.canvas.discardPrepared()
   var staleOverlays = win.preparedOverlays
   win.preparedOverlays.setLen(0)
   var overlayFailure: ref CatchableError
@@ -7854,6 +7921,7 @@ proc applyFields(win:Win32Backend) =
 
 proc prepare(win: Win32Backend, batch: UpdateBatch) =
   win.checkLive()
+  win.preparedCanvas = false
   if win.prepared.len != 0: win.discardPrepared()
   # Keep the accept gate for callback swaps and revision settlement. An empty
   # delta has no native work on a clean host. Never elide restoration, pending
@@ -8091,7 +8159,7 @@ proc apply(win: Win32Backend, batch: UpdateBatch) =
     case op.kind
     of opCreate:
       let control = win.prepared[op.handle]
-      win.controls[op.handle] = control
+      win.installLiveControl(control)
       win.prepared.del(op.handle)
       # The creation entity already owns its caption/EDIT value; only stock
       # Trackbar and Tab have range/item state not installed by CreateWindowEx.
@@ -8137,7 +8205,10 @@ proc apply(win: Win32Backend, batch: UpdateBatch) =
   if focusCarousel!=NoHandle and focusCarousel in win.controls:
     win.carouselFocus=(focusCarousel,GetFocus())
   for handle, entity in win.candidate:
-    if win.controls.hasKey(handle): win.controls[handle].entity = entity
+    let control = win.controls.getOrDefault(handle)
+    if control != nil:
+      control.entity = entity
+      win.trackReset(control, entity)
   var stale: seq[NodeHandle]
   for handle in win.retiring.keys:
     let root = win.rowRootOf(handle)
@@ -8173,6 +8244,9 @@ proc apply(win: Win32Backend, batch: UpdateBatch) =
     finally:
       win.notificationRelayout=false
       win.applying = false
+  elif win.preparedCanvas:
+    # Candidate draws still belong to apply and can fail the whole commit.
+    win.presentCanvases(pendingOnly=true)
   win.applyScrollableTabs()
   win.pruneFonts()
   win.reportError()
@@ -8288,6 +8362,7 @@ proc restore(win: Win32Backend, entities: Table[NodeHandle, MountedEntity]) =
   for handle, control in win.controls.mpairs:
     control.armed = false
     control.editor.consumedResetToken = watermarks.getOrDefault(handle)
+    win.trackReset(control, entities.getOrDefault(handle))
   win.accept(entities, win.revision)
   if win.containerFrames.len != 0:
     # WM_SIZE/WM_DPICHANGED may precede a rejected synchronous model refresh.
@@ -8320,7 +8395,7 @@ proc settleWorkspaceEdit(win:Win32Backend,control:NativeControl,through:uint64) 
 proc maintainWorkspaceEdits(win:Win32Backend) =
   if not win.workspaceSweep or win.session==nil:return
   win.workspaceSweep=false
-  for control in win.controls.values:
+  for control in win.workControls(workspaceEditor):
     var through=control.workspaceRejectedThrough
     control.workspaceRejectedThrough=0
     if control.entity.kind==NodeKind.input and control.editor.phase!=compositionNone and
@@ -8505,7 +8580,7 @@ proc listGeometry(win: Win32Backend) =
 proc maintainPointers(win: Win32Backend) =
   # Acceptance only publishes metadata. Reconcile OS capture at an ordinary
   # boundary, even when the new geometry makes further mouse messages impossible.
-  for control in win.controls.values:
+  for control in win.workControls(capturedPointer):
     if control.canvas != nil and control.pointerMachine != nil and control.pointerOwner.isSome:
       if not win.retireWorkspacePointer(control):
         discard control.currentPointerTarget()
@@ -8632,10 +8707,9 @@ proc maintainLive(win: Win32Backend) =
   inc win.depth
   defer: dec win.depth
   win.liveContext.drainRetired()
-  var providers: seq[LiveProvider]
-  for control in win.controls.values:
-    if control.live != nil: providers.add(control.live)
-  for provider in providers: discard provider.flush()
+  for control in win.workControls(livePublish):
+    win.turnWork[livePublish].excl(control.handle)
+    discard control.live.flush()
 
 proc safeListTurn*(win: Win32Backend) =
   ## Production and test entry for one ordinary native list turn:
@@ -8687,10 +8761,14 @@ proc nativeTurn(win: Win32Backend) =
   win.maintainWorkspaceDrag()
   win.maintainWorkspaceEdits()
   win.menuTurn()
-  for control in win.controls.values:
-    if control.canvas != nil:
-      control.canvas.recoverOnce()
-      control.canvas.maintain()
+  for control in win.workControls(canvasService):
+    win.turnWork[canvasService].excl(control.handle)
+    control.canvas.recoverOnce()
+    control.canvas.maintain()
+    if control.canvasRepaint:
+      control.canvasRepaint = false
+      if win.calls.invalidate(control.window, nil, 0) == 0:
+        nativeError("InvalidateRect deferred Canvas paint")
   win.maintainPointers()
   for list in win.lists.values: list.beginGeometryTurn()
   if win.fontDirty:
@@ -8709,6 +8787,7 @@ proc nativeTurn(win: Win32Backend) =
           try:
             discard control.canvas.presentPrepared()
             control.canvas.acceptPrepared()
+            win.turnWork[canvasService].incl(control.handle)
           except CatchableError:
             control.canvas.discardPrepared()
             raise
@@ -8716,7 +8795,7 @@ proc nativeTurn(win: Win32Backend) =
     win.fontDirty = false
     win.cache.clear()
     win.pruneFonts()
-  for control in win.controls.values:
+  for control in win.workControls(editorReset):
     if control.editor.pendingReset.isSome:
       let token = control.editor.pendingReset.get
       win.applyEffects(control, control.editor.resetEffects())
@@ -8725,6 +8804,8 @@ proc nativeTurn(win: Win32Backend) =
       if control.entity.document.isSome:
         control.pendingDocumentSelection=true
         win.syncDocument(control,control.entity)
+    if control.editor.pendingReset.isNone:
+      win.turnWork[editorReset].excl(control.handle)
   if win.dirty and win.current.len > 0:
     win.geometryRelayout()
   else:
@@ -9132,6 +9213,12 @@ when defined(leafProtocolProbes):
   proc canvasWindowForTest*(win: Win32Backend, handle: NodeHandle): HWND =
     let control = win.controls.getOrDefault(handle)
     if control != nil and control.canvas != nil: return win.nativeWindowForTest(handle)
+
+  proc failCanvasDrawForTest*(win: Win32Backend, handle: NodeHandle, status: int32) =
+    win.checkLive()
+    let control = win.controls.getOrDefault(handle)
+    if control == nil or control.canvas == nil: fail("Canvas handle is not live")
+    control.canvas.failNextDrawForTest(status)
 
   proc rowWindowForTest*(win: Win32Backend, rootHandle: NodeHandle): HWND =
     ## Test-only read-only observation: the live HWND of a current accepted row

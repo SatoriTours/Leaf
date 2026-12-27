@@ -98,13 +98,22 @@ proc newWatchSupervisor*(project: Project, diagnostics: Diagnostics = nil,
   result.lastChange = result.lastScan - result.debounce
   result.snapshot = result.scan()
   result.sessionDir = createTempDir("watch-", "", project.root / "target" / "nim")
-  result.status("")
+  try: result.status("")
+  except CatchableError:
+    removeDir(result.sessionDir)
+    raise
 
-proc reject(s: WatchSupervisor, message: string) =
+proc discardCandidate(s: WatchSupervisor) =
   if s.candidate != nil:
     s.outputLines.del(s.candidate.pid)
     s.candidate.close()
     s.candidate = nil
+  if s.buildJob == nil and s.candidateDir.len > 0 and s.candidateDir != s.activeDir:
+    removeDir(s.candidateDir)
+    s.candidateDir = ""
+
+proc reject(s: WatchSupervisor, message: string) =
+  s.discardCandidate()
   let changed = s.message != message
   s.status(message)
   if s.current == nil and not s.retryInitial:
@@ -183,7 +192,7 @@ proc stepImpl(s: WatchSupervisor) =
     defer: job.close()
     if s.dirty:
       # This compile consumed a superseded file set; never launch its output.
-      if fileExists(job.binary): removeFile(job.binary)
+      s.discardCandidate()
     elif job.code != 0: s.reject("Nim application build failed (exit " & $job.code & ")\n" & job.output)
     else:
       var env = newStringTable(when defined(windows): modeCaseInsensitive else: modeCaseSensitive)
@@ -202,9 +211,7 @@ proc stepImpl(s: WatchSupervisor) =
     s.forward(s.candidate)
     if not s.candidateLive("candidate exited before readiness"): return
     if s.dirty:
-      s.outputLines.del(s.candidate.pid)
-      s.candidate.close()
-      s.candidate = nil
+      s.discardCandidate()
     elif isReady(s.candidateDir / "ready.json", s.token, s.candidate.pid):
       # Rescan immediately before retirement; periodic scans can miss a late edit.
       let next = s.scan()
@@ -224,11 +231,11 @@ proc stepImpl(s: WatchSupervisor) =
     s.project = readProject(if s.project.configFile.len == 0: s.project.entry
                             elif s.retryInitial: s.project.root
                             else: s.project.configFile)
-    if s.candidateDir.len > 0 and s.candidateDir != s.activeDir and dirExists(s.candidateDir): removeDir(s.candidateDir)
     s.candidateDir = s.sessionDir / $s.generation
     createDir(s.candidateDir)
     s.token = s.sessionDir.extractFilename & "-" & $s.generation
     s.buildJob = startBuild(s.project, s.candidateDir / "app".addFileExt(ExeExt),
+      cacheDirectory = (when defined(linux): s.sessionDir else: ""),
       selection = some(resolveBuild(s.project.backend, headlessOnly = s.headlessOnly)))
     s.diagnostics.record("build", "start", %*{"generation": s.generation})
 

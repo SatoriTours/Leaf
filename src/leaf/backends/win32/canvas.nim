@@ -71,7 +71,7 @@ proc sceneBytes(count: int32): uint64 {.importc: "leaf_canvas_scene_bytes", head
 proc sceneNew(surface: ptr NativeSurface, count: int32, output: ptr ptr NativeScene): int32 {.importc: "leaf_canvas_scene_new", header: BridgeHeader.}
 proc sceneRelease(scene: ptr NativeScene) {.importc: "leaf_canvas_scene_release", header: BridgeHeader.}
 proc sceneSet(scene: ptr NativeScene, index: int32, data: ptr CommandData): int32 {.importc: "leaf_canvas_scene_set", header: BridgeHeader.}
-proc scenePath(scene: ptr NativeScene, index: int32, data: ptr NativeSegment, count, evenOdd: int32): int32 {.importc: "leaf_canvas_scene_path", header: BridgeHeader.}
+proc scenePath(scene, accepted: ptr NativeScene, index: int32, data: ptr NativeSegment, count, evenOdd: int32): int32 {.importc: "leaf_canvas_scene_path", header: BridgeHeader.}
 proc sceneText(scene: ptr NativeScene, index: int32, text: ptr uint16, count: int32, font: ptr uint16, size: cfloat): int32 {.importc: "leaf_canvas_scene_text", header: BridgeHeader.}
 proc sceneReady(scene: ptr NativeScene): int32 {.importc: "leaf_canvas_scene_ready", header: BridgeHeader.}
 proc sceneContains(scene: ptr NativeScene, index: int32, x, y: cfloat, inside: ptr int32): int32 {.importc: "leaf_canvas_scene_contains", header: BridgeHeader.}
@@ -217,18 +217,19 @@ proc prepareFrame*(surface: CanvasSurface, frame: CanvasFrame,
   checkStatus(sceneNew(surface.native, int32(frame.commandCount), addr scene), "Canvas scene allocation")
   try:
     var index = 0'i32
+    var segments: seq[NativeSegment]
     for command in frame.commands:
       var data = commandData(command)
       checkStatus(sceneSet(scene, index, addr data), "Canvas command preparation")
       if command.kind == DrawKind.path:
-        var segments = newSeq[NativeSegment](command.path.segmentCount)
+        segments.setLen(command.path.segmentCount)
         var j = 0
         for segment in command.path.segments:
           segments[j] = NativeSegment(kind: int32(ord(segment.kind)), points: [
             nativeFloat(segment.first.x), nativeFloat(segment.first.y), nativeFloat(segment.second.x),
             nativeFloat(segment.second.y), nativeFloat(segment.third.x), nativeFloat(segment.third.y)])
           inc j
-        checkStatus(scenePath(scene, index, addr segments[0], int32(segments.len),
+        checkStatus(scenePath(scene, surface.accepted, index, addr segments[0], int32(segments.len),
           int32(command.path.fillRule == FillRule.evenOdd)), "Direct2D path preparation")
       elif command.kind == DrawKind.text:
         let text = wide(command.text)
@@ -236,6 +237,7 @@ proc prepareFrame*(surface: CanvasSurface, frame: CanvasFrame,
         checkStatus(sceneText(scene, index, unsafeAddr text[0], int32(text.len-1), unsafeAddr font[0],
           nativeFloat(command.fontSize)), "DirectWrite text preparation")
       inc index
+    reset(segments)
     checkStatus(sceneReady(scene), "Canvas scene validation")
     when defined(leafCanvasMeasure):
       surface.resourcePreparationNs += (getMonoTime()-resourceStarted).inNanoseconds
@@ -365,6 +367,7 @@ proc acceptPrepared*(surface: CanvasSurface) {.raises: [].} =
     surface.drawnBindings = surface.acceptedBindings
     surface.drawnPresentation = surface.pendingPresentation
   surface.pendingDrawn = false
+proc hasPrepared*(surface: CanvasSurface): bool = surface.pending != nil
 proc frameId*(surface: CanvasSurface): uint64 = surface.frameId
 proc acceptedFrame*(surface: CanvasSurface): CanvasFrame = surface.acceptedFrame
 proc lastDrawnFrame*(surface: CanvasSurface): CanvasFrame = surface.drawnFrame

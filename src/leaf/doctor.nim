@@ -2,6 +2,7 @@
 import std/[os, json, monotimes, times, options, strutils]
 import ./android_tools
 import ./[build, process_io, sdk, targets, web_build, windows_manifest]
+when defined(linux) and defined(amd64): import ./linux_dependencies
 
 proc version(exe: string, args: seq[string], succeeded: var bool): JsonNode =
   succeeded = false
@@ -47,6 +48,9 @@ proc desktopCompilerReport*(target: string): JsonNode =
   var gccRan, windresRan: bool
   result = %*{"cc": gcc, "tools": {"cc": version(gcc, @["--version"], gccRan),
     "windres": version(windres, @["--version"], windresRan)}}
+  if target == "linux" and defined(linux) and not gccRan:
+    let problem = if gcc.len == 0: "GCC not found" else: "gcc --version failed (" & gcc & ")"
+    result["host_error"] = %(problem & "; install the system C toolchain (build-essential on Ubuntu) or check PATH")
   if target != "windows": return
   result["windres"] = %windres
   # startBuild embeds the manifest for headless Windows applications too.
@@ -102,6 +106,11 @@ proc doctorReport*(selection: Option[BuildSelection] = none(BuildSelection)): Js
     result["desktop_backend"] = %(if selected.headlessOnly: "headless" else: "native")
     if libraryError.len > 0: result["library_error"] = %libraryError
     else: result["library"] = %sources
+    when defined(linux) and defined(amd64):
+      if selected.target == "linux" and not selected.headlessOnly:
+        let runtimeError = gtkRuntimeError()
+        result["gtk_runtime_available"] = %(runtimeError.len == 0)
+        if runtimeError.len > 0: result["gtk_runtime_error"] = %runtimeError
     try:
       selected.validateHost()
       if result.hasKey("host_error"):
@@ -109,10 +118,7 @@ proc doctorReport*(selection: Option[BuildSelection] = none(BuildSelection)): Js
         return
       if selected.target == "linux" and not selected.headlessOnly:
         result["tools"]["gtk4"] = version(findExe("pkg-config"), @["--modversion", "gtk4"])
-        if result["cc"].getStr.len == 0:
-          result["host_available"] = %false
-          result["host_error"] = %"Linux GTK4 build requires GCC"
-          return
+    except ProcessInterruptedError: raise
     except CatchableError as error:
       result["host_available"] = %false
       result["host_error"] = %error.msg

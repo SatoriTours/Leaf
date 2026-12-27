@@ -10,14 +10,19 @@
 #include <float.h>
 #include <string.h>
 
-// Pool lifetime is exactly one prepared scene. Commands borrow geometries;
-// no cross-frame registry, device cache or unbounded eviction policy exists.
-typedef struct ScenePath {
+// Each scene owns its pool. Matching immutable keys may share a factory
+// geometry with the accepted scene, without pinning any scene or target.
+typedef struct PathKey {
   ID2D1PathGeometry *geometry;
-  LeafCanvasPathSegment *segments;
-  struct ScenePath *next;
   uint64_t hash;
-  int32_t count, evenOdd;
+  int32_t count;
+  uint16_t refs;
+  bool evenOdd;
+  LeafCanvasPathSegment segments[];
+} PathKey;
+typedef struct ScenePath {
+  PathKey *key;
+  struct ScenePath *next;
 } ScenePath;
 static uint32_t pathBuckets(int32_t count) {
   uint32_t capacity=16;
@@ -117,7 +122,9 @@ void leaf_canvas_scene_release(LeafCanvasScene *scene) {
   if(scene->next) scene->next->previous=scene->previous;
   while(scene->paths) {
     ScenePath *entry=scene->paths;scene->paths=entry->next;
-    DROP(entry->geometry,geometries);free(entry->segments);free(entry);
+    PathKey *key=entry->key;
+    if(--key->refs==0) { DROP(key->geometry,geometries);free(key); }
+    free(entry);
   }
   free(scene->pathTable);
   free(scene->commands); free(scene); InterlockedDecrement(&scenes);
@@ -133,7 +140,7 @@ uint64_t leaf_canvas_scene_bytes(int32_t count) {
   if(count<0 || count>100000) return UINT64_MAX;
   // Conservative bound: one unique pool entry per command and a <=50% full
   // table. Native segment-key bytes are charged separately by the Nim owner.
-  return sizeof(LeafCanvasScene)+(uint64_t)count*(sizeof(NativeCommand)+sizeof(ScenePath))+
+  return sizeof(LeafCanvasScene)+(uint64_t)count*(sizeof(NativeCommand)+sizeof(ScenePath)+sizeof(PathKey))+
     (uint64_t)pathBuckets(count)*sizeof(ScenePath*);
 }
 int32_t leaf_canvas_scene_new(LeafCanvasSurface *surface,int32_t count,LeafCanvasScene **output) {
@@ -173,8 +180,27 @@ int32_t leaf_canvas_scene_set(LeafCanvasScene *scene,int32_t index,const LeafCan
   }
   return S_OK;
 }
-int32_t leaf_canvas_scene_path(LeafCanvasScene *scene,int32_t index,const LeafCanvasPathSegment *data,int32_t count,int32_t evenOdd) {
-  if(!scene || index<0 || index>=scene->count || !data || count<=0 || count>250000 || scene->ready) return E_INVALIDARG;
+static ScenePath **pathSlot(LeafCanvasScene *scene,const LeafCanvasPathSegment *data,
+                           int32_t count,int32_t evenOdd,uint64_t hash) {
+  if(!scene || !scene->pathTable) return NULL;
+  const uint32_t mask=scene->pathCapacity-1;
+  uint32_t slot=(uint32_t)hash&mask;
+  // Bound collision work for both the candidate pool and the accepted pool.
+  for(int probe=0;probe<8;++probe) {
+    ScenePath **cell=&scene->pathTable[slot];
+    if(!*cell) return cell;
+    const PathKey *key=(*cell)->key;
+    if(key->hash==hash && key->count==count && key->evenOdd==evenOdd &&
+        memcmp(key->segments,data,(size_t)count*sizeof(*data))==0) return cell;
+    slot=(slot+1)&mask;
+  }
+  return NULL;
+}
+
+int32_t leaf_canvas_scene_path(LeafCanvasScene *scene,LeafCanvasScene *accepted,int32_t index,
+    const LeafCanvasPathSegment *data,int32_t count,int32_t evenOdd) {
+  if(!scene || index<0 || index>=scene->count || !data || count<=0 || count>250000 || scene->ready ||
+      (accepted && (accepted->owner!=scene->owner || !accepted->ready))) return E_INVALIDARG;
   NativeCommand *command=&scene->commands[index];
   if(!command->initialized || command->data.kind!=3 || command->path) return E_UNEXPECTED;
   if(!scene->pathTable) {
@@ -186,30 +212,37 @@ int32_t leaf_canvas_scene_path(LeafCanvasScene *scene,int32_t index,const LeafCa
   uint64_t hash=14695981039346656037ULL;
   const unsigned char *raw=(const unsigned char*)data;
   for(size_t i=0;i<bytes;++i) { hash^=raw[i];hash*=1099511628211ULL; }
+  evenOdd=evenOdd!=0;
   hash^=(uint32_t)count;hash*=1099511628211ULL;
-  hash^=(evenOdd!=0);hash*=1099511628211ULL;
-  uint32_t slot=(uint32_t)hash&(scene->pathCapacity-1);
-  bool insert=false;
-  // Bound collision work, even for adversarial sealed input. A full probe
-  // chain simply creates a non-interned entry with identical drawing semantics.
-  for(int probe=0;probe<8;++probe) {
-    ScenePath *found=scene->pathTable[slot];
-    if(!found) { insert=true;break; }
-    if(found->hash==hash && found->count==count && found->evenOdd==(evenOdd!=0) &&
-        memcmp(found->segments,data,bytes)==0) {
-      command->path=found->geometry;return S_OK;
-    }
-    slot=(slot+1)&(scene->pathCapacity-1);
+  hash^=evenOdd;hash*=1099511628211ULL;
+  ScenePath **cell=pathSlot(scene,data,count,evenOdd,hash);
+  if(cell && *cell) {
+    command->path=(*cell)->key->geometry;return S_OK;
   }
-  ScenePath *entry=calloc(1,sizeof(ScenePath));
+  ScenePath *entry=malloc(sizeof(*entry));
   if(!entry) return E_OUTOFMEMORY;
-  entry->segments=malloc(bytes);
-  if(!entry->segments) { free(entry);return E_OUTOFMEMORY; }
-  memcpy(entry->segments,data,bytes);entry->count=count;entry->evenOdd=(evenOdd!=0);entry->hash=hash;
-  entry->next=scene->paths;scene->paths=entry;
-  HRESULT status=CALL(scene->owner->factory,CreatePathGeometry,&entry->geometry);
-  command->path=entry->geometry;
-  if(entry->geometry) InterlockedIncrement(&geometries);
+  // Only interned entries borrow an accepted key. A saturated candidate
+  // bucket keeps its existing independent-geometry fallback.
+  ScenePath **previous=cell?pathSlot(accepted,data,count,evenOdd,hash):NULL;
+  PathKey *key;
+  if(previous && *previous) {
+    key=(*previous)->key;
+    ++key->refs;
+  } else {
+    key=malloc(sizeof(*key)+bytes);
+    if(!key) { free(entry);return E_OUTOFMEMORY; }
+    *key=(PathKey){.hash=hash,.count=count,.evenOdd=evenOdd,.refs=1};
+    memcpy(key->segments,data,bytes);
+  }
+  entry->key=key;entry->next=scene->paths;scene->paths=entry;
+  if(previous && *previous) {
+    command->path=key->geometry;
+    if(cell) *cell=entry;
+    return S_OK;
+  }
+  HRESULT status=CALL(scene->owner->factory,CreatePathGeometry,&key->geometry);
+  command->path=key->geometry;
+  if(key->geometry) InterlockedIncrement(&geometries);
   if(FAILED(status)) return status;
   ID2D1GeometrySink *sink=NULL;
   status=CALL(command->path,Open,&sink);
@@ -241,7 +274,7 @@ int32_t leaf_canvas_scene_path(LeafCanvasScene *scene,int32_t index,const LeafCa
   if(open) CALL(SINK(sink),EndFigure,D2D1_FIGURE_END_OPEN);
   const HRESULT closed=CALL(SINK(sink),Close); RELEASE(sink);
   status=FAILED(status)?status:closed;
-  if(SUCCEEDED(status) && insert) scene->pathTable[slot]=entry;
+  if(SUCCEEDED(status) && cell) *cell=entry;
   return status;
 }
 int32_t leaf_canvas_scene_text(LeafCanvasScene *scene,int32_t index,const uint16_t *text,int32_t count,const uint16_t *font,float size) {

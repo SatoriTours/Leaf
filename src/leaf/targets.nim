@@ -2,7 +2,7 @@
 import ./core
 when defined(linux) and defined(amd64):
   import std/[os, monotimes, times]
-  import ./process_io
+  import ./[linux_dependencies, process_io]
 type
   BackendChoice* = enum backendNative, backendDom
   BuildSelection* = object
@@ -56,10 +56,12 @@ proc validateHost*(selection: BuildSelection) =
       fail("native Windows GUI requires a Windows x64 build host")
   of "linux":
     when defined(linux) and defined(amd64):
-      const gtkRequirement = "gtk4 >= 4.14"
+      const requirement = "Linux GUI build requires GTK4 development files (pkg-config: " &
+        GtkRequirement & "; Ubuntu 24.04 package: libgtk-4-dev)"
       let pkg = findExe("pkg-config")
-      if pkg.len == 0: fail("Linux GUI build requires pkg-config and " & gtkRequirement & "; use --headless or --check")
-      let probe = startManaged(pkg, @["--print-errors", "--exists", gtkRequirement], getCurrentDir())
+      if pkg.len == 0:
+        fail(requirement & "; pkg-config not found. Install pkg-config and the development files, or use --headless/--check")
+      let probe = startManaged(pkg, @["--print-errors", "--exists", GtkRequirement], getCurrentDir())
       defer: probe.close()
       let deadline = getMonoTime() + initDuration(seconds=10)
       while not probe.poll():
@@ -67,7 +69,7 @@ proc validateHost*(selection: BuildSelection) =
         if getMonoTime() >= deadline: fail("GTK4 pkg-config probe timed out")
         sleep(10)
       if probe.code != 0:
-        fail("Linux GUI build requires " & gtkRequirement & " development files (pkg-config); use --headless or --check\n" &
+        fail(requirement & "; install the development files, check PKG_CONFIG_PATH, or use --headless/--check\n" &
           probe.output.diagnosticText())
     else:
       fail("native Linux GTK4 requires a Linux x86_64 build host")

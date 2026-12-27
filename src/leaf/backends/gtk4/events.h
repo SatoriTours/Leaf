@@ -20,6 +20,13 @@ typedef struct {
     guint alarm;
     gboolean toast_pending;
 } LeafGtkWire;
+static gboolean leaf_focus_composing(GtkWindow *window) {
+    for(GtkWidget *v=gtk_window_get_focus(window);v;v=gtk_widget_get_parent(v)){
+        LeafGtkWire *wire=g_object_get_data(G_OBJECT(v),"leaf-wire");
+        if(wire && wire->composing)return TRUE;
+    }
+    return FALSE;
+}
 static void leaf_gtk_free_event(gpointer data) {
     LeafGtkEvent *e=data; g_free(e->text); g_free(e);
 }

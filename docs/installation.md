@@ -29,7 +29,7 @@ if ($LASTEXITCODE -eq 0) {
 }
 ```
 
-打开窗口后，改动 `src/app.nim` 并保存即可[重新编译和替换窗口](development.md#windows-开发监听)。只启动一次用 `& $leaf run`。本节使用当前源码，已发布的 beta 请用下一节的安装流程。
+打开窗口后，改动 `src/app.nim` 并保存即可[重新编译和替换窗口](development.md#桌面开发监听)。只启动一次用 `& $leaf run`。本节使用当前源码，已发布的 beta 请用下一节的安装流程。
 
 `doctor` 退出 0 表示报告生成成功。若 `host_available` 为 `false`，按 `host_error` 排查。运行 `& $leaf doctor --json` 可查看完整报告。
 
@@ -61,7 +61,7 @@ if ($LASTEXITCODE -eq 0) {
 
 ## 离线安装 Linux x86_64 开发 SDK（本地快照）
 
-使用本地生成、来源可信的 `leaf-sdk-linux-x86_64.tar.gz`、同名 `.sha256` 和与之匹配的 `install.sh`。这是**开发 SDK**：包含 Leaf CLI、Leaf 库、Nim 2.2.6 及标准库。最终用户只运行应用时请看[应用打包](packaging.md)，不必安装 SDK。不要用 GitHub 上历史的 Linux beta 包代替本次快照。
+使用[本地生成](development.md#sdk-与资源)、来源可信的 `leaf-sdk-linux-x86_64.tar.gz`、同名 `.sha256` 和与之匹配的 `install.sh`。这是**开发 SDK**：包含 Leaf CLI、Leaf 库、Nim 2.2.6 及标准库。最终用户只运行应用时请看[应用打包](packaging.md)，不必安装 SDK。不要用 GitHub 上历史的 Linux beta 包代替本次快照。
 
 以下示例把文件放在私有临时目录，执行真实安装器但不改系统 PATH。假定当前目录包含上述三个文件：
 
@@ -78,11 +78,13 @@ sh ./install.sh --channel beta --download-base "file://$mirror" \
 
 `file://` 使用绝对路径；若镜像路径含空格，写为 `%20`。Linux 安装器依赖 curl、tar、GNU timeout 和 sha256sum（或 shasum）。先校验 sidecar 和 SDK 元数据，再检查暂存 CLI 与随包 Nim 的执行权限，用限时模式调用 CLI 及随包 Nim 的版本命令。编译器必须报告与 SDK 一致的 Nim 2.2.6 / Linux amd64；这些检查失败时不切换已有入口。它们验证内容一致性和本机可运行性，不验证发布者身份，也不将不可信的镜像变为可信来源。这里的 `--channel beta` 仅选择本地镜像目录及已有安装协议，`local.<输入清单散列前缀>` 表示未发布快照，`sdk.json.commit` 只是基线提交，实际输入还须对照冻结清单。
 
-Linux 原生 GUI 构建和 `leaf doctor --target linux` 共用版本门：需要系统 C 编译器、pkg-config，以及 **GTK 4.14 或更高的 GTK 4 开发文件**（可运行 `pkg-config --exists 'gtk4 >= 4.14'` 检查）。这是 Ubuntu 24.04 x86_64 参考环境的支持下限，不要求精确的 4.14.5；旧的 4.x 即使有 gtk4.pc 也不满足要求。`leaf --headless` 和 `leaf --check` 不需要 GTK。使用 SQLite 的应用需要系统 SQLite。运行窗体需要兼容的 glibc、GTK 4.14 或更高的 GTK 4 运行库和图形会话。检查 `doctor` 的 `host_available`、`host_error`，并确认 `nim` 和 `library` 在刚安装的 SDK 目录中；不必预装 Nim 或设置 `NIM`、`LEAF_LIBRARY`。进入具有 `leaf.json` 的书架项目，运行：
+在 `doctor` 输出中查看 `host_available`、`host_error` 以诊断构建依赖。Ubuntu 24.04 的开发包为 `build-essential`、`pkg-config`、`libgtk-4-dev`。`gtk_runtime_available` 和 `gtk_runtime_error` 单独报告 GTK 运行库能否加载及其版本是否达标。它们通过后，打开窗口仍需要可用的图形会话。`leaf doctor --headless` 跳过 GTK 检查。`nim` 和 `library` 应指向安装目录内的工具链和源码，可直接用它们构建。进入具有 `leaf.json` 的书架项目，运行：
 
 ```sh
 "$base/commands/leaf" build --target linux
 "$base/commands/leaf" run --target linux
+# 或监听保存并替换窗口
+"$base/commands/leaf" dev
 ```
 
 此链路在 Ubuntu 24.04.5 x86_64、GTK 4.14.5、X11 的本地快照上验证；未实跑最低补丁 4.14.0 或更高小版本。没有发布 Linux SDK，也不涵盖 Wayland、其他发行版或最终版本验收。

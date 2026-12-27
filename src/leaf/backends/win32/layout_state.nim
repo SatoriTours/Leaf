@@ -19,10 +19,7 @@ proc layoutAffected*(old, next: MountedEntity): bool =
     return true
   # Preserve list frame preparation/publication, including source-only changes.
   if next.kind == NodeKind.virtualList: return true
-  # relayout also owns Canvas present-before-accept and draw failure rollback.
-  # Keep changed frames on that transactional path until drawing is separated
-  # from geometry; fixed extents do not make a new scene paint-only here.
-  if old.canvas != next.canvas: return true
+  # Canvas frame contents are drawn during apply and have no intrinsic size.
   # A variant may switch the actual native font role. Decorations stay
   # conservative so future measurement support cannot silently skip layout.
   if old.props.standardUi != next.props.standardUi:

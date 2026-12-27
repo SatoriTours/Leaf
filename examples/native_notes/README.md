@@ -2,7 +2,7 @@
 
 [示例目录](../README.md) · [入口](main.nim) · [启动参数](launch_options.nim) · [界面组件](application.nim) · [SQLite 存储](store.nim)
 
-一个用 **Nim 组件状态、Win32 系统控件与 SQLite** 写的三栏笔记应用：shadcn/ui Neutral 浅色（默认）／深色外观，左栏搜索、中栏虚拟列表、右栏默认阅读、按需打开真实编辑器。标题与正文草稿只在点“保存”时写库；新建、收藏、归档是独立的即时操作。不是 WebView，也不是 HTML 设计稿。
+一个用 **Nim 组件状态、原生控件与 SQLite** 写的三栏笔记应用。桌面入口使用 Windows Win32 或 Linux GTK4，提供 shadcn/ui Neutral 浅色（默认）／深色外观、左栏搜索、中栏虚拟列表与右栏阅读和编辑。标题与正文草稿在点“保存”时写库，新建、收藏、归档是独立的即时操作。
 
 以下为 2026-11-22 旧版工作台实窗，供对照布局和交互，配色以当前构建为准。
 
@@ -28,7 +28,7 @@
 
 ## 复用默认控件与主题
 
-Notes 用 `leaf/widgets` 的原生 `button`、`input`、`text`、`separator` 组合布局；搜索框和编辑态的标题、正文都是原生 EDIT 控件。桌面版在导航与摘要中使用同一个选中面板，叶片标记不占用键盘焦点。其他应用可以直接使用[共享主题与控件](../../docs/nim-api.md#桌面主题)：
+Notes 用 `leaf/widgets` 的原生 `button`、`input`、`text`、`separator` 组合布局。搜索框和编辑态的标题、正文使用系统输入控件（Win32 EDIT，GTK4 GtkEntry／GtkTextView）。桌面版在导航与摘要中使用同一个选中面板，叶片标记不占用键盘焦点。其他应用可以直接使用[共享主题与控件](../../docs/nim-api.md#桌面主题)：
 
 ```nim
 import leaf/[core, widgets, native_theme]
@@ -42,21 +42,24 @@ let save = button("保存", variant = "primary")
 
 旧版工作台：[浅色共享组件原图](../../docs/screenshots/leaf-notes-theme-20261122/components-light.png) · [深色共享组件原图](../../docs/screenshots/leaf-notes-theme-20261122/components-dark.png)
 
-阅读态用 `leaf/reading` 的共享原生文本和变高滚动列表，可复用 `readingView(title, source, key="reader")`；编辑态仍是纯文本、原生 EDIT，没有富文本编辑器或 WebView。
+阅读态用 `leaf/reading` 的共享原生文本和变高滚动列表，可复用 `readingView(title, source, key="reader")`。编辑态使用原生纯文本输入控件。
 
-## 从干净 checkout 构建并运行（Windows x64）
+## 从源码构建并运行
 
-需要 Windows x64、Nim 2.2.6+、MinGW（含 windres）；可用仓库的 `scripts/prepare_windows_sdk.ps1` 准备 Windows 编译链。Linux/macOS 只能跑共享／headless 测试，没有原生窗口。
+Windows x64 和 Linux x86_64 使用[各自的原生工具链](../../docs/development.md#需要哪些工具)。以下命令从仓库根目录开始。
 
 ```powershell
-# 仓库根目录
-cd <仓库根目录>
 nim c -d:release --out:target/nim/leaf.exe src/leaf_cli.nim
-
-# 示例目录
 cd examples/native_notes
 ..\..\target\nim\leaf.exe build --output target\LeafNotes.exe
 .\target\LeafNotes.exe --demo
+```
+
+```sh
+nim c -d:release --out:target/nim/leaf src/leaf_cli.nim
+cd examples/native_notes
+../../target/nim/leaf build --target linux --output target/LeafNotes
+./target/LeafNotes --demo
 ```
 
 启动时控制台先打印数据集路径与重开命令，然后打开窗口（应用请求 1184×776 DIP，实际窗口尺寸由系统和工作区决定）：
@@ -67,27 +70,25 @@ Reopen: --database "C:\Users\<你>\AppData\Local\Temp\leaf-notes-demo\demo-20261
 Seed: created
 ```
 
-`leaf run` 只接受 Leaf 自己的参数（`--check`／`--headless`／事件／诊断），把 `--demo` 或 `--theme` 交给它会被 CLI 拒绝；应用参数只传给构建出的 EXE。改代码后重新 `build` 覆盖同一个 EXE 即可。
+`leaf run` 接受 Leaf 自己的参数（`--check`／`--headless`／事件／诊断）。需要指定 Notes 参数时，先 `leaf build`，再直接运行上面生成的程序。
 
 ## 启动参数与隔离的演示数据
 
-应用参数（`--demo`／`--database`／`--theme`）只传给 EXE，不要交给 `leaf run`（CLI 会报 unknown option）。直接运行 EXE 时，应用参数写在 Leaf 自己的参数（`--check`／`--headless`／`--trace` 等）之前。
+启动时把应用参数写在 Leaf 自己的参数（`--check`／`--headless`／`--trace` 等）之前。
 
 | 参数 | 作用 |
 | --- | --- |
-| （默认） | 用户库 `%APPDATA%\leaf-notes\notes.sqlite3` |
-| `--demo` | 每次启动在 `%TEMP%\leaf-notes-demo\demo-<UTC>-<pid>\` 新建一个数据集，并打印路径与 `Reopen:` 命令；不删除、不复用旧数据集 |
+| （默认） | Windows 用 `%APPDATA%\leaf-notes\notes.sqlite3`，Linux 用 `$XDG_DATA_HOME/leaf-notes/notes.sqlite3`（默认 `~/.local/share/leaf-notes/notes.sqlite3`） |
+| `--demo` | 每次启动在系统临时目录下的 `leaf-notes-demo/demo-<UTC>-<pid>/` 新建数据集，打印路径与 `Reopen:` 命令 |
 | `--database PATH` | 打开指定数据库（含上面打印的演示库路径），用于重开同一个数据集 |
-| `--theme light\|dark\|system` | 启动主题：默认 `light` 为浅色，`dark` 为深色，`system` 用 Windows 控件外观；运行中不切换 |
+| `--theme light\|dark\|system` | 启动主题：默认 `light` 为浅色，`dark` 为深色，`system` 用平台默认外观 |
 | `--help` | 打印用法 |
 
 - `--demo` 与 `--database` 互斥（任何顺序、后面跟 `--headless` 也一样），冲突在打开数据库前就报错退出，不创建、不改动任何文件。
 - 演示数据集是**新建**的：不删除文件、不覆盖已有数据集，侧车文件（`-wal`／`-shm`／`-journal`）也不会被清理。旧的 `--reset` 已移除，传入会报错并提示改用 `--demo`。
 - 演示根目录如果是符号链接会被拒绝，避免把数据集写进别的目录。
 - 新建空库才写入七篇示例，并记下 `notes_meta.seeded`；之后用 `--database` 重开不再播种（`Seed: existing`）。
-- 演示库与用户库是两个不同文件：截图、演示、验收不会碰 `%APPDATA%\leaf-notes`。
-- 演示数据集会留在 `%TEMP%` 下；需要清理时由使用者自行删除，应用不会删除任何数据集。
-- 直接运行 EXE 做 `--headless`／`--check` 时同样会打开数据库；带上 `--demo` 就不会写用户库。
+- 演示数据集会留在系统临时目录下供重开。运行 `--headless`／`--check` 同样会打开数据库，复验请指定 `--demo` 或独立的 `--database`。
 
 ## 截图步骤（实窗证据）
 
@@ -140,7 +141,7 @@ nim c -r --out:target/nim/test_runner scripts/test.nim   # 全量共享套件
 
 - **新建**：立即创建“未命名笔记”；首次启动七篇示例，重开不重复播种。
 - **搜索与筛选**：标题、正文、emoji；收藏／归档／标签；空结果可清空恢复。
-- **阅读与编辑**：打开笔记先读。在阅读态点“编辑”进入真实系统 EDIT；正文支持换行、折行、滚动、选区、复制和原生撤销行为。阅读态支持滚动，本身不提供文本选区；到编辑态复制。
+- **阅读与编辑**：打开笔记先读。在阅读态点“编辑”进入系统文本框，正文支持换行、折行、滚动、选区、复制和原生撤销。阅读态支持滚动，进入编辑态后可选区复制。
 - **保存**：点“保存”才写入标题与正文。成功则回阅读／详情；失败留在编辑态并保留草稿。点“阅读”（桌面）或“返回”（手机）只切换视图，不保存也不丢弃草稿。
 - **取消**：桌面与手机编辑页均提供可见“取消”动作（`key="cancel"`），将当前笔记草稿恢复为最后一次已保存的正式数据，不写正式库。
 - **保留草稿**：切换笔记／筛选时未保存内容留在本次会话；窗口底部在有未保存内容时显示提示。桌面关闭进程会丢弃未保存草稿；Android 手机端在后台切回／旋转时保留内存态与路由，并将未保存草稿隔离写入 `note_drafts` 表供冷启动恢复（绝不写入正式 `notes` 表），取消或保存后清理。
@@ -148,12 +149,12 @@ nim c -r --out:target/nim/test_runner scripts/test.nim   # 全量共享套件
 - **整理**：收藏／归档立即持久化标志，不会顺手保存正在编辑的标题或正文。
 - **保存失败**：空标题或数据库不可写时报错并保留草稿，不冒充成功。
 
-默认库位于 `%APPDATA%\leaf-notes`；不联网、不上传。“仅存于本机”不代表加密。标签只用于筛选，不支持新增／编辑。
+应用把数据保存在本机 SQLite 库中，无网络访问或上传。标签用于筛选，当前界面没有修改标签的操作。
 
 阅读态只解释少量行首标记：空行分段，`# ` 或 `## ` 是小标题，`- ` 或 `• ` 是列表项，`> ` 是引文。除此之外一律按文字显示，不运行 HTML 或解析链接。切换阅读不会改写 SQLite，也不会给旧笔记添加标记；编辑时看到原始纯文本。
 
 ## 边界与验证状态
 
 - [2026-11-22 Windows 11 实窗批次](../../docs/screenshots/leaf-notes-theme-20261122/README.md)为旧版 96 DPI 验收记录。旧版覆盖浅深阅读、600 DIP 读写与键盘滚动，以及保存、关闭重开、筛选保存和整理操作。
-- 未验证中文 IME、非 96 DPI 或混合缩放、高对比、读屏器、触摸或跨平台。阅读区可用真实 Tab 和 End 操作，但 Windows 内建 UI Automation 未报告该阅读区可键盘聚焦。
+- [双桌面真实入口回归](../../benchmarks/DESKTOP.md)覆盖 Notes 搜索、缩窗、轮滚动和空闲采集。保存后重开、中文 IME、混合缩放、高对比、读屏器与触摸须在目标桌面逐项检查。旧 Windows 批次的阅读区可用 Tab 和 End 操作，Windows 内建 UI Automation 未报告该阅读区可键盘聚焦。
 - 未保存的草稿不跨进程保留。旧示例库不会重新播种或因进入阅读态而改写。

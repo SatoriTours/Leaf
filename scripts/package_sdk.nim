@@ -67,13 +67,21 @@ proc packageSdk*(options: PackageOptions): string =
     "schema": 2, "backend": "native", "version": options.version, "channel": options.channel,
     "commit": options.commit, "target": options.target, "nim_version": "2.2.6"
   }).pretty & "\n")
+  if options.target == "linux-x86_64":
+    writeFile(sdk / "README.txt",
+      "Leaf developer SDK for Linux x86_64 (glibc). Extract the entire archive.\n" &
+      "Run bin/leaf --version and bin/leaf doctor --target linux from any directory.\n" &
+      "The SDK looks up Nim 2.2.6 and Leaf sources relative to bin/leaf.\n" &
+      "Provide GCC, pkg-config and GTK >= 4.14 development files for the native GUI.\n" &
+      "Running native windows also needs compatible GTK runtime libraries and a graphical session.\n" &
+      "Use bin/leaf doctor --headless for builds without GTK. See licenses/ for dependencies and notices.\n")
   writeFile(sdk / "licenses/SDK-SOURCES.txt",
     "Leaf: https://github.com/SatoriTours/Leaf\n" &
     "Nim 2.2.6 (MIT): https://nim-lang.org/download/nim-2.2.6.tar.xz\n" &
     "ORM sources, MIT licenses and pinned commits: see orm/lock.json and inventory.json\n" &
     "Windows installer downloads MinGW directly from https://nim-lang.org/download/mingw64.7z\n" &
     (if options.target == "linux-x86_64":
-      "Linux x86_64: GTK 4 development files, pkg-config and a C compiler are required to build GUI apps.\n" &
+      "Linux x86_64: GTK >= 4.14 development files, pkg-config and a C compiler are required to build GUI apps.\n" &
       "GTK 4 runtime libraries and a graphical session are required to open windows. SQLite apps use system libsqlite3.so.0.\n"
      else:
       "Windows GUI uses system-native controls. Other desktop GUI backends are not implemented.\n" &

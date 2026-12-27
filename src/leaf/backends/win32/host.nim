@@ -282,6 +282,10 @@ proc windowProc(window: HWND, message: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.
         if host.lease != nil: host.bridge.invalidate(host.ctx, {geometryChanged})
         host.wake()
         return 0
+      of 0x0018'u32: # WM_SHOWWINDOW
+        # Visibility can change without a resize or input. Wake the ordinary
+        # turn so it records the clock boundary and arms or disarms the timer.
+        host.wake()
       of WM_DPICHANGED:
         if lp != 0:
           let rect = cast[ptr RECT](lp)[]
@@ -453,7 +457,8 @@ proc safeTurn(host: Win32Host) =
     finally: dec host.tickDepth
   if not host.close.pending and host.currentTaskSession() and not host.session.closing:
     let visible=host.animationsVisible()
-    let animationDue=host.needsAnimationTick or ordinaryTick or visible!=host.animationVisible
+    let animationDue=visible!=host.animationVisible or
+      (visible and (host.needsAnimationTick or ordinaryTick))
     host.needsAnimationTick=false
     host.animationVisible=visible
     if host.needsTaskTick or host.session.runtime.taskPumpPending():

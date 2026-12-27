@@ -21,7 +21,7 @@ uint64_t leaf_canvas_scene_bytes(int32_t commands);
 int32_t leaf_canvas_scene_new(LeafCanvasSurface *surface, int32_t commands, LeafCanvasScene **output);
 void leaf_canvas_scene_release(LeafCanvasScene *scene);
 int32_t leaf_canvas_scene_set(LeafCanvasScene *scene, int32_t index, const LeafCanvasCommandData *data);
-int32_t leaf_canvas_scene_path(LeafCanvasScene *scene, int32_t index, const LeafCanvasPathSegment *segments, int32_t count, int32_t evenOdd);
+int32_t leaf_canvas_scene_path(LeafCanvasScene *scene, LeafCanvasScene *accepted, int32_t index, const LeafCanvasPathSegment *segments, int32_t count, int32_t evenOdd);
 int32_t leaf_canvas_scene_text(LeafCanvasScene *scene, int32_t index, const uint16_t *text, int32_t count, const uint16_t *font, float size);
 int32_t leaf_canvas_scene_ready(LeafCanvasScene *scene);
 int32_t leaf_canvas_scene_contains(LeafCanvasScene *scene, int32_t index, float x, float y, int32_t *inside);

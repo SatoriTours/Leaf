@@ -1,6 +1,15 @@
 # 验证范围与历史记录
 
-> **当前范围（2026-11-15）：** Windows 优先的原生 beta 收口；应用基线 `5ce24ea`（上一已交付基线 `8b683ca`），SDK 滚动 beta 本次只重建 windows-x86_64；Model／数据库两条工作流的 `macos-14` job 未获 runner 即取消（原因未确定），安全／资源门仍未关闭。完整状态统一维护在[开发进度总览](progress.md#当前总览2026-11-16)，命令见[源码开发](development.md)。下面保留历史证据，不把旧快照或旧渲染器当作当前输入。
+## 双桌面验证入口
+
+- Linux 原生套件按[GTK4 宿主检查](../tests/linux/README.md)自动发现。CI 使用 Xvfb 运行 X11 窗口和关键输入，另用无头 Weston 验证 Wayland 模态，并覆盖无显示和延迟启动场景。
+- Windows 保留现有原生套件和打包 job。Windows 与 Linux 都从相同的 Bookshelf、Notes、Component Gallery 项目起步，调用 Leaf CLI 构建原生程序、驱动真实窗口，并上传阶段时间、资源样本、进程日志和接受树。Linux CI 跑 100%／200% 两档，Windows CI 请求 96 DPI。完整复现方式、各阶段判断与人工复核边界见[桌面入口与测量](../benchmarks/DESKTOP.md)。
+- Linux CI 用同一次构建的 CLI 在独立 Xvfb 会话中分别验证[桌面开发监听](development.md#桌面开发监听)以及[打包、迁移和应用菜单启动](packaging.md#linux-x86_64targz)。
+- 共享运行时和 headless 检查仍由原有 job 运行。新 job 的定义只描述覆盖目标，验证结论以同一提交的实际输出为准。
+
+## 历史证据
+
+> **2026-11-15 批次：** Windows 优先的原生 beta 收口；应用基线 `5ce24ea`（上一已交付基线 `8b683ca`），SDK 滚动 beta 本次只重建 windows-x86_64；Model／数据库两条工作流的 `macos-14` job 未获 runner 即取消（原因未确定），安全／资源门仍未关闭。该阶段的完整状态见[开发进度](progress.md#当前总览2026-11-16)。
 
 ## 当前证据与未关闭门
 
