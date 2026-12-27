@@ -65,7 +65,7 @@ suite "doctor resource compiler discovery":
       check report["tools"]["windres"].kind == JNull
     )
 
-  test "Windows reports failed MinGW probes even when they print a version":
+  test "desktop targets diagnose failed tool probes according to host requirements":
     withTools(proc(root: string) =
       tool(root / "resources", "windres")
       check not desktopCompilerReport("windows").hasKey("host_error")
@@ -74,7 +74,14 @@ suite "doctor resource compiler discovery":
         let report = desktopCompilerReport("windows")
         check broken & " --version failed" in report["host_error"].getStr
         check report[if broken == "gcc": "cc" else: "windres"].getStr in report["host_error"].getStr
-        check not desktopCompilerReport("linux").hasKey("host_error")
+        let linuxReport = desktopCompilerReport("linux")
+        if defined(linux) and broken == "gcc":
+          let error = linuxReport["host_error"].getStr
+          let gcc = root / "compiler" / "gcc".addFileExt(ExeExt)
+          check "gcc --version failed (" & gcc & ")" in error
+          check "build-essential" in error and "PATH" in error
+        else:
+          check not linuxReport.hasKey("host_error")
     )
 
   test "missing MinGW tools identify the executable and how to fix PATH":
