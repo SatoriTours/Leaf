@@ -1,7 +1,24 @@
-import std/[unittest, os, tempfiles, json, options, osproc, strutils, strtabs]
-import leaf/[core, project, targets, build, doctor, pack]
+import std/[unittest, os, tempfiles, json, options, osproc, strutils, strtabs, monotimes, times]
+import leaf/[core, project, targets, build, doctor, pack, process_io]
 import leaf/components
 import leaf_cli as cli
+
+let args = commandLineParams()
+if args.len > 0 and args[0] == "--watch-rejection-fixture":
+  cli.exitCli(cli.main(args[1..^1]))
+
+proc checkWatchRejection(root: string, args: seq[string], reason: string) =
+  let child = startSplitManaged(getAppFilename(), @["--watch-rejection-fixture"] & args, root)
+  defer: child.closeSplit()
+  let deadline = getMonoTime() + initDuration(seconds = 10)
+  while not child.pollSplit():
+    if getMonoTime() >= deadline:
+      raise newException(IOError, "watch rejection timed out: " & args.join(" "))
+    sleep(10)
+  child.drainSplit()
+  checkpoint child.stderrText
+  check child.code == 1
+  check reason in child.stderrText
 
 suite "explicit backend and headless toolchain selection":
   test "current-directory CLI builds native headless and rejects unsupported watch modes":
@@ -27,11 +44,12 @@ suite "explicit backend and headless toolchain selection":
     check parseFile(root / "tree.json").hasKey("performance")
     let untouched = readFile(desktop) == "desktop"
     check untouched
-    when defined(windows) and defined(amd64):
-      check cli.main(@["--watch", "--headless"]) == 1
-    else:
-      check cli.main(@["--watch"]) == 1
-      check cli.main(@["dev"]) == 1
+    for command in ["--watch", "dev"]:
+      when defined(amd64) and (defined(windows) or defined(linux)):
+        checkWatchRejection(root, @[command, "--headless"],
+          command & " cannot be combined with headless or event commands")
+      else:
+        checkWatchRejection(root, @[command], "requires a Windows x64 or Linux x86_64 host")
     check not fileExists(root / "target/nim/leaf_gpui.dll")
     check not fileExists(root / "target/nim/libleaf_gpui.so")
 
