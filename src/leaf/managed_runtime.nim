@@ -930,12 +930,11 @@ template compactLastWrite[T,K](items: var seq[T], index: var Table[K,int],
 proc prepareHost(d:ManagedDriver)=
   d.prepareOutlets()
   d.prepareLifecycle()
-  var changes=HostChanges(window:d.changes.window)
   var removed:HashSet[NodeHandle]
   for handle in d.changes.removals: removed.incl(handle)
   # Deduplicate the candidate's own contiguous batches in place. Only the
   # small handle-to-slot index is table-backed; the wide HostRecord values stay
-  # in their candidate-owned sequence and are moved into the delta at the end.
+  # in their candidate-owned sequence for planDelta to borrow.
   var upsertIndex:Table[NodeHandle,int]
   compactLastWrite(d.changes.upserts, upsertIndex, removed, handle)
   var orderIndex:Table[NodeHandle,int]
@@ -943,13 +942,20 @@ proc prepareHost(d:ManagedDriver)=
   var boundaryIndex:Table[uint64,int]
   var noRemovedBoundaries:HashSet[uint64]
   compactLastWrite(d.changes.boundaries, boundaryIndex, noRemovedBoundaries, id)
+  var acceptedRemovals:seq[NodeHandle]
   for handle in removed:
-    if d.data.reconciler.hasRecord(handle):changes.removals.add(handle)
+    if d.data.reconciler.hasRecord(handle):acceptedRemovals.add(handle)
   d.prepareRowBindings(d.changes.upserts,upsertIndex)
-  changes.upserts=move(d.changes.upserts)
-  changes.children=move(d.changes.children)
-  changes.boundaries=move(d.changes.boundaries)
-  d.hostPlan=d.data.reconciler.planDelta(changes,d.data.owner.acceptedRevision+1)
+  # planDelta borrows the pending sequences; only the filtered accepted removals
+  # need to be swapped in temporarily. Keep the raw pending removals (including
+  # created-then-removed handles) for a later viewport preparation in the same
+  # commit.
+  var pendingRemovals=move(d.changes.removals)
+  d.changes.removals=move(acceptedRemovals)
+  try:
+    d.hostPlan=d.data.reconciler.planDelta(d.changes,d.data.owner.acceptedRevision+1)
+  finally:
+    d.changes.removals=move(pendingRemovals)
   d.data.reconciler.validate(d.hostPlan)
   d.data.states.validateAttempt(d.attempt)
   d.prepareAccepted()

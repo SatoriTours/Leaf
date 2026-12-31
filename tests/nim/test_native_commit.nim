@@ -242,6 +242,91 @@ suite "Runtime candidate commit gate and accepted revision":
     check runtime.acceptedRevision == accepted + 1
     check runtime.find("items").children.len == 1
 
+  test "consecutive candidate materialize preserves multiple lists and pending updates":
+    var clicks = 0
+    var proposedBefore, proposedAfter = 0'u64
+    var acceptedAfter = 0'u64
+    var commits = 0
+
+    proc render(): Node =
+      column(@[
+        virtualList("items_a", @["a0", "a1", "a2"],
+          proc(index: int): Node = text("a" & $index, key = "row-a-" & $index),
+          rowHeight = 1, overscan = 0),
+        virtualList("items_b", @["b0", "b1", "b2"],
+          proc(index: int): Node = text("b" & $index, key = "row-b-" & $index),
+          rowHeight = 1, overscan = 0),
+        text("clicks " & $clicks, key = "count"),
+        button("go", key = "go", onClick = proc(e: Event) = inc clicks)])
+
+    let runtime = newRuntime(app(render))
+    runtime.setCommitter(proc(acceptedRuntime: Runtime, candidate: Runtime) =
+      if acceptedRuntime == nil: return
+      inc commits
+      proposedBefore = candidate.proposedRevision
+      discard candidate.materialize("items_a", 0, 2)
+      discard candidate.materialize("items_b", 1, 3)
+      discard candidate.materialize("items_a", 1, 3)
+      proposedAfter = candidate.proposedRevision
+      acceptedAfter = candidate.acceptedRevision)
+    let accepted = runtime.acceptedRevision
+    check runtime.dispatchRefresh("go", Event(kind: click))
+    check commits == 1
+    check acceptedAfter == accepted
+    check proposedBefore == accepted + 1
+    check proposedAfter == proposedBefore
+    check runtime.acceptedRevision == accepted + 1
+    check runtime.find("count").node.text == "clicks 1"
+    check runtime.find("items_a").node.listSource.len == 3
+    check runtime.find("items_b").node.listSource.len == 3
+    check runtime.find("items_a").children.len == 2
+    check runtime.find("items_a").children[0].listIndex == 1
+    check runtime.find("items_a").children[0].node.text == "a1"
+    check runtime.find("items_a").children[1].listIndex == 2
+    check runtime.find("items_a").children[1].node.text == "a2"
+    check runtime.find("items_b").children.len == 2
+    check runtime.find("items_b").children[0].listIndex == 1
+    check runtime.find("items_b").children[0].node.text == "b1"
+    check runtime.find("items_b").children[1].listIndex == 2
+    check runtime.find("items_b").children[1].node.text == "b2"
+
+  test "candidate materialize rejection keeps accepted lists and pending updates isolated":
+    var clicks = 0
+    var rejectCommit = false
+    var commits = 0
+
+    proc render(): Node =
+      column(@[
+        virtualList("items", @["r0", "r1", "r2"],
+          proc(index: int): Node = text("r" & $index, key = "row-" & $index),
+          rowHeight = 1, overscan = 0),
+        text("clicks " & $clicks, key = "count"),
+        button("go", key = "go", onClick = proc(e: Event) = inc clicks)])
+
+    let runtime = newRuntime(app(render))
+    runtime.setCommitter(proc(acceptedRuntime: Runtime, candidate: Runtime) =
+      if acceptedRuntime == nil: return
+      inc commits
+      discard candidate.materialize("items", 0, 1)
+      if rejectCommit: raise newException(UiError, "reject staged list"))
+    let accepted = runtime.acceptedRevision
+    let before = runtime.snapshot.toJson()
+    check runtime.find("items").children.len == 0
+    rejectCommit = true
+    expect UiError:
+      discard runtime.dispatchRefresh("go", Event(kind: click))
+    check runtime.acceptedRevision == accepted
+    check runtime.snapshot.toJson() == before
+    check runtime.find("items").children.len == 0
+    rejectCommit = false
+    check runtime.dispatchRefresh("go", Event(kind: click))
+    check runtime.acceptedRevision == accepted + 1
+    check runtime.find("count").node.text == "clicks 2"
+    check runtime.find("items").node.listSource.len == 3
+    check runtime.find("items").children.len == 1
+    check runtime.find("items").children[0].listIndex == 0
+    check runtime.find("items").children[0].node.text == "r0"
+
   test "no-op preparer does not publish or advance the accepted revision":
     var commits = 0
 
