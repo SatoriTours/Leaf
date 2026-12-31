@@ -552,6 +552,10 @@ suite "Unicode owned Win32 Host":
       if result!=0:killed.add(id);releaseOrder.add("timer")
     c.destroyWindow=proc(window:HWND):BOOL =
       releaseOrder.add("window")
+      # Destruction synchronously delivers lifecycle messages; their wake path
+      # must not allocate a new retry timer after the one-shot retry was killed.
+      discard SendMessageW(window,0x0018'u32,0,0) # WM_SHOWWINDOW
+      discard SendMessageW(window,0x0003'u32,0,0) # WM_MOVE
       destroy(window)
     let h=makeHost(c);let bound=h.attach()
     let release=bound.r.backend.dispose

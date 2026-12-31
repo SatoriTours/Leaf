@@ -137,6 +137,25 @@ suite "real adaptive Win32 display refresh":
     check firstDueAfterMove[3] > 0
     check firstDueAfterMove[3] <= (frameIntervalNs(120) + 99) div 100
 
+  test "first frame timer uses injected non-60Hz monitor cadence before any pump":
+    var calls = systemWin32Calls()
+    let arm = calls.armFrameTimer
+    var dues: seq[int64]
+    calls.compositionRefreshRate = proc(): UINT = UINT(0)
+    calls.monitorRefreshRate = proc(window: HWND): UINT = UINT(144)
+    calls.armFrameTimer = proc(timer: HANDLE, due100ns: int64): BOOL =
+      dues.add(due100ns)
+      arm(timer, due100ns)
+    let f = startRefresh(calls)
+    defer:
+      f.window.destroyHost()
+      f.runtime.closeRuntime()
+    check f.window.diagnostics.frameRefreshHz == 144
+    check dues.len > 0
+    check dues[0] < 0
+    check -dues[0] <= (frameIntervalNs(144) + 99) div 100
+    check -dues[0] > (frameIntervalNs(144) div 100) div 2
+
   test "DWM cadence is the fallback when the monitor mode is unavailable":
     var monitorQueries, compositionQueries = 0
     var lastDue = 0'i64

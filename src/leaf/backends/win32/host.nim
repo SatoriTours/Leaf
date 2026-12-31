@@ -23,6 +23,7 @@ type
     frameRefreshHz: int
     frameArmed, needsAnimationTick: bool
     frameTimingDirty, monitorDirty, powerSuspended: bool
+    destroyingWindow: bool
     monitor: HMonitor
     frameQuality: FrameClockQuality
     taskCookie: uint
@@ -227,6 +228,10 @@ proc armFrameTick(host:Win32Host) =
       not host.animationsVisible() or not host.session.runtime.animationPumpPending():
     host.disarmFrameTick()
     return
+  if not host.frameArmed and (host.frameTimingDirty or host.monitorDirty):
+    # Query the monitor cadence before the first waitable timer is armed; the
+    # initial 60Hz placeholder must never leak into an observed deadline.
+    host.refreshFrameTiming()
   if host.frameArmed:return
   if host.frameTimer==nil:
     host.frameTimer=host.calls.createFrameTimer(true)
@@ -262,6 +267,7 @@ proc armTaskTick(host: Win32Host) =
 
 proc delayed(host: Win32Host) =
   if host.window == nil or host.timer != 0 or host.close.complete or
+      host.destroyingWindow or host.releaseDepth != 0 or
       host.cleanupFailure of ExplicitHostCleanup:return
   let timer = host.calls.setTimer(host.window, host.cookie, 30, nil)
   if timer == 0: nativeError("SetTimer")
@@ -269,7 +275,11 @@ proc delayed(host: Win32Host) =
   host.close.posted = true
 proc wake(host: Win32Host) =
   host.needsTick = true
-  if host.window == nil or host.close.complete or host.close.posted or host.timer != 0: return
+  # Release/native destruction can synchronously deliver SHOWWINDOW/MOVE/
+  # WINDOWPOSCHANGED messages; those lifecycle wakes must never schedule a new
+  # retry timer while the previous one is being unwound.
+  if host.window == nil or host.close.complete or host.destroyingWindow or
+      host.releaseDepth != 0 or host.close.posted or host.timer != 0: return
   if host.tickDepth != 0 or host.releaseDepth != 0 or host.pumpDepth > 1 or
       (host.scopeBusy != nil and host.scopeBusy()):
     host.delayed()
@@ -450,7 +460,11 @@ proc nativeCleanup(host: Win32Host) =
       if host.calls.killTimer(host.window, host.timer) == 0: nativeError("KillTimer")
       host.timer = 0
     if host.window != nil:
-      if host.calls.destroyWindow(host.window) == 0: nativeError("DestroyWindow")
+      host.destroyingWindow = true
+      try:
+        if host.calls.destroyWindow(host.window) == 0: nativeError("DestroyWindow")
+      finally:
+        host.destroyingWindow = false
       if host.window != nil: fail("DestroyWindow did not release the owned native window")
     if host.rooted:
       roots.del(host.cookie)
