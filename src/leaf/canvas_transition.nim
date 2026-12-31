@@ -47,7 +47,7 @@ proc extraBytesInternal*(presentation: CanvasPresentationInternal): int =
   if presentation.elements.len == 0: return 0
   # Conservative accounting: charge even when the first frame shares target
   # storage. Both the immutable frame and every owned track are bounded.
-  result = presentation.frame.ownedBytes
+  result = presentation.frame.frameBudgetBytesInternal
   for element in presentation.elements:
     result += sizeof(ElementTracks) + element.definition.identity.len +
       element.tracks.len * sizeof(PropertyTrack)
@@ -76,11 +76,13 @@ proc rgba(command: CanvasCommand, property: CanvasProperty): Option[Color] =
 
 proc display(presentation: CanvasPresentationInternal): CanvasFrame =
   if not presentation.active: return presentation.target
-  var commands: seq[CanvasCommand]
-  for command in presentation.target.commands: commands.add(command)
+  var changes: seq[CanvasCommandChange]
+  var positions = initTable[int, int]()
   for element in presentation.elements:
     let index = element.definition.commandIndex
-    var command = commands[index]
+    let existing = positions.getOrDefault(index, -1)
+    var command = if existing >= 0: changes[existing].command
+      else: presentation.target.commandAt(index)
     var translation = element.definition.translation
     var rotation = element.definition.rotation
     var scaling = element.definition.scaling
@@ -97,8 +99,12 @@ proc display(presentation: CanvasPresentationInternal): CanvasFrame =
       of CanvasProperty.scale: scaling = track.vector.sample
     if command.kind == DrawKind.beginGroup:
       command = command.withCanvasTransformInternal(translation, rotation, scaling)
-    commands[index] = command
-  presentation.target.replaceCanvasCommandsInternal(commands)
+    if existing >= 0:
+      changes[existing].command = command
+    else:
+      positions[index] = changes.len
+      changes.add(CanvasCommandChange(index: index, command: command))
+  presentation.target.replaceCanvasCommandsSparseInternal(changes)
 
 proc retargetCanvasPresentationInternal*(previous: CanvasPresentationInternal,
     target: CanvasFrame, reduced: bool, reactivated = false,

@@ -68,6 +68,7 @@ type
     presentationOwners:seq[uint64]
     presentationFrame:Option[float64]
     presentationFrameDue:bool
+    hasVirtualList:bool
   PreparedCommit=ref object
     editEpoch:uint64
     candidate:HostCandidate
@@ -380,6 +381,25 @@ proc typeSegment(data:ManagedStore,definition:ErasedComponent):string=
     inc data.nextTypeId
     token=data.nextTypeId;data.typeTokens[identity]=token
   "/t:" & $token
+proc sameSimpleHost(a,b:Node):bool =
+  ## Conservative raw equality for managed host props reuse under the
+  ## compatible policy. It never walks descendants and never reuses nodes with
+  ## callbacks, rows/lists, Canvas or other typed sidecars; those keep the
+  ## normal normalize-and-compare path.
+  if a.isNil or b.isNil: return false
+  if a.children.len!=0 or b.children.len!=0: return false
+  if a.kind!=b.kind or a.key!=b.key or a.text!=b.text or a.placeholder!=b.placeholder or
+      a.disabled!=b.disabled or a.styles!=b.styles or a.attributes!=b.attributes: return false
+  for event in EventKind:
+    if a.handler(event)!=nil or b.handler(event)!=nil: return false
+  if a.navigationProps.isSome or b.navigationProps.isSome or
+      a.canvasFrame.isSome or b.canvasFrame.isSome or
+      a.overlayProps.isSome or b.overlayProps.isSome or
+      a.selectProps.isSome or b.selectProps.isSome or
+      a.popoverProps.isSome or b.popoverProps.isSome or
+      a.listSource!=nil or b.listSource!=nil: return false
+  true
+
 proc reconcile(d:ManagedDriver,desc:UiDescription,oldId,parent,owner:uint64,
     parentHost:NodeHandle,path:string,depth:int,siblingIndex=0):uint64=
   if desc==nil:fail("nil UI description")
@@ -394,6 +414,25 @@ proc reconcile(d:ManagedDriver,desc:UiDescription,oldId,parent,owner:uint64,
   if not same:
     if old!=nil:d.erase(old.id)
     old=nil
+  if old!=nil and desc.kind==DescriptionKind.host and old.active and
+      desc.hostNode.kind!=NodeKind.virtualList and desc.children.len==0 and
+      old.children.len==0 and d.data.policy==hostCompatible:
+    let node=desc.hostNode
+    let base=d.data.instances.getOrDefault(oldId)
+    if base==old and base.description.kind==DescriptionKind.host and
+        base.description.hostNode==old.description.hostNode and
+        sameSimpleHost(old.description.hostNode,node) and
+        old.parent==parent and old.owner==owner and old.parentHost==parentHost and
+        old.path==path and old.depth==depth and old.siblingIndex==siblingIndex and
+        node.canvasFrame.isNone and not old.presentation.active:
+      var noHandlers=true
+      for event in EventKind:
+        if node.handler(event)!=nil:
+          noHandlers=false
+          break
+      if noHandlers and d.data.reconciler.reusableStaticHost(
+          old.handle,parentHost,path,node.kind,owner):
+        return old.id
   let oldRoot=if old==nil:NoHandle else:d.hostRoot(old.id)
   let id=if old==nil:d.allocate() else:old.id
   let item=Instance(id:id,parent:parent,owner:owner,depth:depth,path:path,description:desc,parentHost:parentHost,active:true,rowIndex: -1,siblingIndex:siblingIndex)
@@ -477,7 +516,32 @@ proc reconcile(d:ManagedDriver,desc:UiDescription,oldId,parent,owner:uint64,
     item.handle=if old==nil or old.handle==NoHandle:d.data.reconciler.reserveHandle() else:old.handle
     let node=desc.hostNode
     item.description=desc.hostOnly()
-    var props=normalizeHostProps(node,d.data.policy)
+    var props:HostProps
+    var reusedProps=false
+    var skipUpsert=false
+    var acceptedChildren:seq[NodeHandle]
+    if old!=nil and d.data.policy==hostCompatible:
+      let base=d.data.instances.getOrDefault(oldId)
+      if base!=nil and base.description.kind==DescriptionKind.host and
+          base.description.hostNode==old.description.hostNode and
+          sameSimpleHost(old.description.hostNode,node):
+        var accepted=d.data.reconciler.record(old.handle)
+        if accepted.isSome:
+          let saved=accepted.get
+          if saved.row.isNone:
+            props=saved.props
+            reusedProps=true
+            if base==old and node.canvasFrame.isNone and not old.presentation.active and
+                old.handle==saved.handle and old.active and
+                old.parent==parent and old.owner==owner and old.depth==depth and
+                old.siblingIndex==siblingIndex and old.path==path and
+                saved.parent==parentHost and saved.nodeId==path and
+                saved.kind==node.kind and saved.boundaryId==owner and
+                props.eventMask==0:
+              skipUpsert=true
+              acceptedChildren=d.data.reconciler.children(old.handle)
+    if not reusedProps:
+      props=normalizeHostProps(node,d.data.policy)
     if node.canvasFrame.isSome:
       let previous=if old==nil:CanvasPresentationInternal() else:old.presentation
       item.presentation=retargetCanvasPresentationInternal(previous,node.canvasFrame.get,
@@ -489,9 +553,11 @@ proc reconcile(d:ManagedDriver,desc:UiDescription,oldId,parent,owner:uint64,
       item.bytes+=extra;d.bytes+=extra
       props.canvas=some(item.presentation.frameInternal)
     inc d.measurements.normalizedHosts
-    d.changes.upserts.add(HostRecord(handle:item.handle,parent:parentHost,nodeId:path,
-      kind:node.kind,props:props,boundaryId:owner))
+    if not skipUpsert:
+      d.changes.upserts.add(HostRecord(handle:item.handle,parent:parentHost,nodeId:path,
+        kind:node.kind,props:props,boundaryId:owner))
     if node.kind==NodeKind.virtualList:
+      d.data.hasVirtualList=true
       if node.listSource==nil:fail("virtual list has no source")
       if old!=nil and old.description.hostNode.listSource==node.listSource:
         item.rows=old.rows;item.children=old.children;item.rowClock=old.rowClock
@@ -527,6 +593,12 @@ proc reconcile(d:ManagedDriver,desc:UiDescription,oldId,parent,owner:uint64,
       order.add(d.hostRoot(childId))
     for part,childId in previous:
       if part notin seen:d.erase(childId)
+    if skipUpsert and item.children==old.children and
+        order==acceptedChildren and item.bytes==old.bytes:
+      # The accepted static host description is equivalent and its child
+      # identity order is unchanged; keep the accepted instance untouched.
+      d.edits.del(id)
+      return id
     d.changes.children.add(HostChildren(parent:item.handle,children:order))
   of DescriptionKind.pageOutlet:
     let spec=desc.outletSpec
@@ -634,6 +706,7 @@ proc deactivate(d:ManagedDriver,id:uint64)=
   d.edits[id]=item
 proc materializeList(d:ManagedDriver,item:Instance,first,finish:int,protected:seq[int],
     refreshRows:bool)=
+  d.data.hasVirtualList=true
   let source=item.description.hostNode.listSource
   if source==nil or first<0 or finish<first or finish>source.len:fail("invalid list viewport")
   var active:HashSet[int]
@@ -773,6 +846,7 @@ proc collectRowLists(d:ManagedDriver): HashSet[uint64] =
   ## Instance ids of every active virtual list on an edited instance's ancestor
   ## chain (candidate view; a removed edit falls back to the accepted instance).
   ## Only changed paths are walked: no whole-store scan, no snapshot export.
+  if not d.data.hasVirtualList: return
   for id in d.edits.keys:
     var item = d.current(id)
     if item == nil: item = d.data.instances.getOrDefault(id)
@@ -787,7 +861,8 @@ proc collectRowLists(d:ManagedDriver): HashSet[uint64] =
       item = d.current(item.parent)
 
 proc prepareRowBindings(d:ManagedDriver,
-                        upserts: var Table[NodeHandle,HostRecord]) =
+                        upserts: var seq[HostRecord],
+                        upsertIndex: var Table[NodeHandle,int]) =
   ## Fill the typed row sidecar for every list row root this candidate changes.
   ## Bindings come from the candidate active children, the real host root and
   ## the candidate ListSource: never from node ids, an active sibling index or a
@@ -819,7 +894,8 @@ proc prepareRowBindings(d:ManagedDriver,
         itemKey: source.itemKey(itemIndex))
       roots.incl(root)
     attached[listHandle] = roots
-  for handle, record in upserts.mpairs:
+  for record in upserts.mitems:
+    let handle = record.handle
     if bindings.hasKey(handle):
       record.row = some(bindings[handle])
     elif record.row.isSome and attached.hasKey(record.row.get.listHandle) and
@@ -827,33 +903,52 @@ proc prepareRowBindings(d:ManagedDriver,
       # Left the list in this candidate: never publish a stale row binding.
       record.row = none(NativeRowBinding)
   for handle, binding in bindings:
-    if upserts.hasKey(handle): continue
-    let accepted = d.data.reconciler.record(handle)
-    if accepted.isNone: fail("row root has no accepted host record")
-    if accepted.get.row == some(binding): continue
-    var record = accepted.get
-    record.row = some(binding)
-    upserts[handle] = record
+    if upsertIndex.hasKey(handle): continue
+    var record:HostRecord
+    if d.data.reconciler.bindAcceptedRow(handle,binding,record):
+      upsertIndex[handle] = upserts.len
+      upserts.add(move(record))
+
+template compactLastWrite[T,K](items: var seq[T], index: var Table[K,int],
+    excluded: HashSet[K], keyField: untyped) =
+  ## Move unique kept items to contiguous slots in place, keeping the last
+  ## value for a repeated key and following the actual compacted slot.
+  block:
+    var write=0
+    for i in 0..<items.len:
+      let key=items[i].keyField
+      if key notin excluded:
+        let slot=index.getOrDefault(key,-1)
+        if slot>=0:
+          items[slot]=move(items[i])
+        else:
+          if write!=i: items[write]=move(items[i])
+          index[key]=write
+          inc write
+    items.setLen(write)
 
 proc prepareHost(d:ManagedDriver)=
   d.prepareOutlets()
   d.prepareLifecycle()
   var changes=HostChanges(window:d.changes.window)
-  var upserts:Table[NodeHandle,HostRecord]
-  var orders:Table[NodeHandle,HostChildren]
-  var boundaries:Table[uint64,HostBoundary]
   var removed:HashSet[NodeHandle]
-  for record in d.changes.upserts:upserts[record.handle]=record
-  for order in d.changes.children:orders[order.parent]=order
-  for boundary in d.changes.boundaries:boundaries[boundary.id]=boundary
-  for handle in d.changes.removals:
-    removed.incl(handle);upserts.del(handle);orders.del(handle)
-  for order in orders.values:changes.children.add(order)
-  for boundary in boundaries.values:changes.boundaries.add(boundary)
+  for handle in d.changes.removals: removed.incl(handle)
+  # Deduplicate the candidate's own contiguous batches in place. Only the
+  # small handle-to-slot index is table-backed; the wide HostRecord values stay
+  # in their candidate-owned sequence and are moved into the delta at the end.
+  var upsertIndex:Table[NodeHandle,int]
+  compactLastWrite(d.changes.upserts, upsertIndex, removed, handle)
+  var orderIndex:Table[NodeHandle,int]
+  compactLastWrite(d.changes.children, orderIndex, removed, parent)
+  var boundaryIndex:Table[uint64,int]
+  var noRemovedBoundaries:HashSet[uint64]
+  compactLastWrite(d.changes.boundaries, boundaryIndex, noRemovedBoundaries, id)
   for handle in removed:
-    if d.data.reconciler.record(handle).isSome:changes.removals.add(handle)
-  d.prepareRowBindings(upserts)
-  for record in upserts.values:changes.upserts.add(record)
+    if d.data.reconciler.hasRecord(handle):changes.removals.add(handle)
+  d.prepareRowBindings(d.changes.upserts,upsertIndex)
+  changes.upserts=move(d.changes.upserts)
+  changes.children=move(d.changes.children)
+  changes.boundaries=move(d.changes.boundaries)
   d.hostPlan=d.data.reconciler.planDelta(changes,d.data.owner.acceptedRevision+1)
   d.data.reconciler.validate(d.hostPlan)
   d.data.states.validateAttempt(d.attempt)
@@ -880,11 +975,16 @@ proc prepareAccepted(d:ManagedDriver)=
     for id in d.created:createdSet.incl(id)
   for id,item in d.edits:
     let old=data.instances.getOrDefault(id)
-    if old!=nil and old.description.kind==DescriptionKind.host and old.active:
+    let oldHost=old!=nil and old.description.kind==DescriptionKind.host and old.active
+    let newHost=item!=nil and item.active and item.description.kind==DescriptionKind.host
+    let samePath=oldHost and newHost and item.id==id and item.path==old.path
+    let oldKey=if oldHost:old.description.key else:""
+    let newKey=if newHost:item.description.key else:""
+    let sameKey=oldHost and newHost and oldKey==newKey
+    if oldHost and not samePath:
       indexRemovals.add(old.path)
-      let key=old.description.key
-      if key.len>0:
-        bumpKeyDelta(keyDeltas,keyIndex,key,-1,id)
+    if oldHost and not sameKey and oldKey.len>0:
+      bumpKeyDelta(keyDeltas,keyIndex,oldKey,-1,id)
     if item==nil:
       instanceRemovals.add(id)
       # Accepted component owners and components created then erased inside
@@ -895,14 +995,14 @@ proc prepareAccepted(d:ManagedDriver)=
         removedOwners.add(id)
     else:
       instanceUpserts.add((id,item))
-      if item.active and item.description.kind==DescriptionKind.host:
+      if newHost:
         let existing=data.index.getOrDefault(item.path)
         if existing!=0 and existing!=id and not d.edits.hasKey(existing):
           fail("duplicate accepted node path")
-        indexUpserts.add((item.path,id))
-        let key=item.description.key
-        if key.len>0:
-          bumpKeyDelta(keyDeltas,keyIndex,key,1,id)
+        if not samePath:
+          indexUpserts.add((item.path,id))
+        if newKey.len>0 and not sameKey:
+          bumpKeyDelta(keyDeltas,keyIndex,newKey,1,id)
   var keyRemovals:seq[string]
   var keyUpserts:seq[(string,KeySummary)]
   for delta in keyDeltas:

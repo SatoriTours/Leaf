@@ -347,6 +347,7 @@ leaf/vendor/zippy/zippy/ziparchives.nim
 leaf/vendor/zippy/zippy/ziparchives_v1.nim
 leaf/view.nim
 leaf/view_ast.nim
+leaf/visual_change.nim
 leaf/watch.nim
 leaf/watch_files.nim
 leaf/watch_ipc.nim

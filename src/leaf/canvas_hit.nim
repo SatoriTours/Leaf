@@ -128,7 +128,7 @@ proc prepareHitSnapshot*(frame: CanvasFrame, bindings: openArray[HitBinding],
     bytes: keyBytes)
   data.bytes += sizeof(data[])
   template reserve(amount: int) =
-    if amount > maxBytes-data.bytes or amount > MaxCanvasOwnedBytes-frame.ownedBytes-data.bytes:
+    if amount > maxBytes-data.bytes or amount > MaxCanvasOwnedBytes-frame.frameBudgetBytesInternal-data.bytes:
       fail("Canvas hit metadata byte quota exceeded")
     data.bytes += amount
   reserve(0)

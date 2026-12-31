@@ -3,6 +3,7 @@ import std/[unittest, options, os, osproc, strtabs, strutils, math]
 import leaf
 import leaf/components
 import leaf/[native_layout, backend_session, ui_thread, canvas_input]
+import leaf/canvas_transition
 import leaf/backends/win32/[api, host, backend, canvas]
 from leaf/canvas_hit import target
 import ../canvas_dpi_oracle
@@ -669,6 +670,127 @@ suite "Canvas native scalar boundary":
       window.requestClose()
       check window.pump()==0
     check canvasResourceCounts()==baseline
+
+suite "Canvas incremental presentation scene reuse":
+  test "one transitioned radius reuses static SDK resources across frames":
+    let baseline = canvasResourceCounts()
+    let host = createHost("Leaf Canvas incremental", DipSize(width: 320, height: 240))
+    defer:
+      host.destroyHost()
+      check canvasResourceCounts() == baseline
+    let surface = newCanvasSurface(host.windowHandle, CanvasRenderer.software)
+    defer: surface.close()
+    proc target(radius: float64): CanvasFrame =
+      let b = newCanvasBuilder(some(vec2(200, 120)), color("#101820"))
+      let path = newPathBuilder()
+      path.moveTo(vec2(0, 0)); path.lineTo(vec2(40, 0)); path.lineTo(vec2(0, 40)); path.closePath()
+      b.beginGroup(groupTransform(translate = vec2(10, 10)), some(rectangle(0, 0, 100, 80)))
+      b.addPath(path.finishPath(), paint(fill = some(color("#5ED5B0"))))
+      b.endGroup()
+      b.addCircle(vec2(100, 60), radius, paint(fill = some(color("#5ED5B0"))))
+      b.addText("Leaf", vec2(20, 90), 14)
+      b.addInteractionInternal(CanvasInteraction(commandIndex: 1, key: "shape",
+        eventMask: 4, hitTest: true))
+      b.addInteractionInternal(CanvasInteraction(commandIndex: 3, key: "dot",
+        eventMask: 4, hitTest: true))
+      b.addTransitionInternal(CanvasTransitionDefinition(commandIndex: 3, identity: "dot",
+        properties: {CanvasProperty.radius}, durationMs: 1000))
+      b.finishFrame()
+    let firstTarget = target(10)
+    let secondTarget = target(30)
+    let initial = retargetCanvasPresentationInternal(CanvasPresentationInternal(), firstTarget, false)
+    let active = retargetCanvasPresentationInternal(initial, secondTarget, false)
+    check active.active
+    proc accept(frame: CanvasFrame) =
+      surface.prepareFrame(frame)
+      check surface.presentPrepared()
+      surface.acceptPrepared()
+      surface.maintain()
+    accept(active.frameInternal)
+    let initialCounts = canvasResourceCounts()
+    check surface.hitDrawn(vec2(15, 15)).get.target.key == "shape"
+    check surface.hitDrawn(vec2(100, 60)).get.target.key == "dot"
+    check surface.hitDrawn(vec2(117, 60)).isNone
+    let anchored = advanceCanvasPresentationInternal(active, 0)
+    check abs(anchored.frameInternal.commandAt(3).radius - 10.0) < 0.000001
+    accept(anchored.frameInternal)
+    let half = advanceCanvasPresentationInternal(anchored, 500)
+    check abs(half.frameInternal.commandAt(3).radius - 20.0) < 0.000001
+    accept(half.frameInternal)
+    check surface.hitDrawn(vec2(117, 60)).get.target.key == "dot"
+    check surface.hitDrawn(vec2(130, 60)).isNone
+    let threeQuarter = advanceCanvasPresentationInternal(half, 750)
+    check abs(threeQuarter.frameInternal.commandAt(3).radius - 25.0) < 0.000001
+    accept(threeQuarter.frameInternal)
+    let completed = advanceCanvasPresentationInternal(threeQuarter, 1000)
+    check not completed.active
+    check completed.frameInternal == secondTarget
+    check abs(completed.frameInternal.commandAt(3).radius - 30.0) < 0.000001
+    accept(completed.frameInternal)
+    check surface.acceptedFrame == secondTarget
+    check surface.hitDrawn(vec2(15, 15)).get.target.key == "shape"
+    check surface.hitDrawn(vec2(125, 60)).get.target.key == "dot"
+    check surface.hitDrawn(vec2(135, 60)).isNone
+    let updatedCounts = canvasResourceCounts()
+    check updatedCounts.geometries == initialCounts.geometries
+    check updatedCounts.textLayouts == initialCounts.textLayouts
+    check updatedCounts.layers == initialCounts.layers
+    surface.prepareFrame(half.frameInternal)
+    check surface.presentPrepared()
+    surface.discardPrepared()
+    surface.maintain()
+    check surface.acceptedFrame == secondTarget
+    check surface.hitDrawn(vec2(15, 15)).get.target.key == "shape"
+    check surface.hitDrawn(vec2(125, 60)).get.target.key == "dot"
+    check canvasResourceCounts().geometries == initialCounts.geometries
+
+  test "returning to base and rotating overrides preserves resources across retirement":
+    let baseline = canvasResourceCounts()
+    let host = createHost("Leaf Canvas rotation", DipSize(width: 320, height: 240))
+    defer:
+      host.destroyHost()
+      check canvasResourceCounts() == baseline
+    let surface = newCanvasSurface(host.windowHandle, CanvasRenderer.software)
+    defer: surface.close()
+    let b = newCanvasBuilder(some(vec2(200, 120)), color("#101820"))
+    let path = newPathBuilder()
+    path.moveTo(vec2(0, 0)); path.lineTo(vec2(40, 0)); path.lineTo(vec2(0, 40)); path.closePath()
+    b.beginGroup(groupTransform(translate = vec2(10, 10)), some(rectangle(0, 0, 100, 80)))
+    b.addPath(path.finishPath(), paint(fill = some(color("#5ED5B0"))))
+    b.endGroup()
+    b.addRect(vec2(100, 10), vec2(20, 20), 12, paint(fill = some(color("#5ED5B0"))))
+    for i in 0..<8:
+      b.addCircle(vec2(20 + float64(i) * 20, 60), 10, paint(fill = some(color("#5ED5B0"))))
+    b.addText("Leaf", vec2(20, 90), 14)
+    let base = b.finishFrame()
+    proc apply(frame: CanvasFrame) =
+      surface.prepareFrame(frame)
+      check surface.presentPrepared()
+      surface.acceptPrepared()
+      surface.maintain()
+    apply(base)
+    let counts = canvasResourceCounts()
+    for i in 0..<10:
+      let commandIndex = if i mod 2 == 0: 3 else: 4 + (i mod 8)
+      let frame = base.replaceCanvasCommandsSparseInternal([
+        CanvasCommandChange(index: commandIndex, command:
+          base.commandAt(commandIndex).withCanvasScalarInternal(CanvasProperty.radius, 16))])
+      apply(frame)
+      check surface.acceptedFrame == frame
+    apply(base)
+    check surface.acceptedFrame == base
+    let candidate = base.replaceCanvasCommandsSparseInternal([
+      CanvasCommandChange(index: 3, command:
+        base.commandAt(3).withCanvasScalarInternal(CanvasProperty.radius, 16))])
+    surface.prepareFrame(candidate)
+    check surface.presentPrepared()
+    surface.discardPrepared()
+    surface.maintain()
+    check surface.acceptedFrame == base
+    let after = canvasResourceCounts()
+    check after.geometries == counts.geometries
+    check after.textLayouts == counts.textLayouts
+    check after.layers == counts.layers
 
 suite "Canvas immutable path reuse":
   test "equal path values share one SDK geometry without sharing paint or transforms":

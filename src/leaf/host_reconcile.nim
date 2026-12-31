@@ -79,6 +79,23 @@ proc stats*(c: HostCandidate): UpdateStats = c.measurements
 proc record*(r: HostReconciler, handle: NodeHandle): Option[HostRecord] =
   let stored=r.records.getOrDefault(handle)
   if stored != nil: some(stored.record) else: none(HostRecord)
+proc hasRecord*(r: HostReconciler, handle: NodeHandle): bool =
+  r.records.getOrDefault(handle) != nil
+proc reusableStaticHost*(r: HostReconciler, handle, parent: NodeHandle,
+    nodeId: string, kind: NodeKind, boundaryId: uint64): bool =
+  let stored=r.records.getOrDefault(handle)
+  stored!=nil and stored.record.handle==handle and stored.record.parent==parent and
+    stored.record.nodeId==nodeId and stored.record.kind==kind and
+    stored.record.boundaryId==boundaryId and stored.record.row.isNone and
+    stored.record.props.eventMask==0
+proc bindAcceptedRow*(r: HostReconciler, handle: NodeHandle,
+    binding: NativeRowBinding, record: var HostRecord): bool =
+  let stored=r.records.getOrDefault(handle)
+  if stored==nil: fail("row root has no accepted host record")
+  if stored.record.row==some(binding): return false
+  record=stored.record
+  record.row=some(binding)
+  true
 proc handleFor*(r: HostReconciler, id: string): NodeHandle = r.ids.getOrDefault(id,NoHandle)
 proc children*(r: HostReconciler, handle: NodeHandle): seq[NodeHandle] =
   let stored=r.records.getOrDefault(handle)
@@ -105,6 +122,10 @@ proc planDelta*(r: HostReconciler, changes: HostChanges, nextRevision: uint64): 
     wire:HostBatch(sessionId:r.sessionId,baseRevision:r.acceptedRevision,nextRevision:nextRevision),
     root:r.root,count:r.records.len,bytes:r.bytes,boundaries:changes.boundaries)
   let c=result
+  var changedUpserts: seq[NodeHandle]
+  var changedOrders: seq[HostChildren]
+  var hasRowBindings=false
+  var upsertHandles:HashSet[NodeHandle]
   var removed: HashSet[NodeHandle]
   var touched: HashSet[NodeHandle]
   var roots: HashSet[NodeHandle]
@@ -113,12 +134,15 @@ proc planDelta*(r: HostReconciler, changes: HostChanges, nextRevision: uint64): 
     let old=r.records.getOrDefault(id)
     if id in removed or old == nil: fail("remove of unknown host")
     removed.incl(id);c.edits[id]=nil;touched.incl(id)
+    if old.record.row.isSome or old.record.kind==NodeKind.virtualList: hasRowBindings=true
     dec c.count;c.bytes-=old.record.bytes+old.children.len*sizeof(NodeHandle)
     if old.record.parent == NoHandle: roots.excl(id)
   var newIds: HashSet[string]
+  var hasNavigation=false
   for record in changes.upserts:
-    if record.handle == NoHandle or record.handle in removed or c.edits.hasKey(record.handle):
+    if record.handle == NoHandle or record.handle in removed or record.handle in upsertHandles:
       fail("duplicate host edit")
+    upsertHandles.incl(record.handle)
     let canvasReason = canvasMetadataReason(record.kind, record.props.canvas)
     if canvasReason.len != 0: fail(canvasReason)
     if (record.kind == NodeKind.navigation) != record.props.navigation.isSome:
@@ -132,43 +156,56 @@ proc planDelta*(r: HostReconciler, changes: HostChanges, nextRevision: uint64): 
     if record.kind != NodeKind.navigation and
         (record.props.eventMask and EventBackMask) != 0:
       fail("back handler requires a navigation host")
-    if record.nodeId in newIds: fail("duplicate host node id")
-    newIds.incl(record.nodeId)
     let old=r.records.getOrDefault(record.handle)
     if old != nil and old.record.kind != record.kind: fail("host kind cannot change in place")
-    let stored=StoredHost(record:record,children:(if old == nil: @[] else:old.children))
-    c.edits[record.handle]=stored
+    if record.row.isSome or record.kind==NodeKind.virtualList or
+        (old!=nil and (old.record.row.isSome or old.record.kind==NodeKind.virtualList)):
+      hasRowBindings=true
+    if (old==nil or old.record.nodeId!=record.nodeId) and record.nodeId in newIds:
+      fail("duplicate host node id")
+    if old==nil or old.record.nodeId!=record.nodeId: newIds.incl(record.nodeId)
+    if record.kind==NodeKind.navigation: hasNavigation=true
     inc c.measurements.visitedHosts
+    inc c.measurements.indexEdits
     if old == nil:
+      let stored=StoredHost(record: record, children: @[])
+      c.edits[record.handle]=stored
       inc c.count;c.bytes+=record.bytes
       touched.incl(record.handle)
-      c.wire.ops.add(HostOp(kind:HostOpKind.create,handle:record.handle,parent:record.parent,
-        nodeId:record.nodeId,nodeKind:record.kind,props:record.props,row:record.row))
-    else:
+      changedUpserts.add(record.handle)
+    elif old.record != record:
+      let stored=StoredHost(record: record, children: old.children)
+      c.edits[record.handle]=stored
       c.bytes+=record.bytes-old.record.bytes
       if record.parent != old.record.parent: touched.incl(record.handle)
       if old.record.parent == NoHandle: roots.excl(record.handle)
-      if old.record != record:
-        c.wire.ops.add(HostOp(kind:HostOpKind.update,handle:record.handle,parent:record.parent,
-          nodeId:record.nodeId,nodeKind:record.kind,props:record.props,row:record.row))
+      changedUpserts.add(record.handle)
     if record.parent == NoHandle: roots.incl(record.handle)
-    inc c.measurements.indexEdits
-  var memberships: Table[NodeHandle,HashSet[NodeHandle]]
+  const OrderScanThreshold=8
+  var wideMembers:Table[NodeHandle,HashSet[NodeHandle]]
   for order in changes.children:
     if c.orders.hasKey(order.parent): fail("duplicate final child order")
     let current=r.lookup(c,order.parent)
     if current == nil: fail("order for unknown parent")
-    var members: HashSet[NodeHandle]
-    for child in order.children:
-      if child == NoHandle or child in members: fail("duplicate or zero child")
-      members.incl(child)
-    memberships[order.parent]=members
+    if order.children.len<=OrderScanThreshold:
+      for i,child in order.children:
+        if child==NoHandle: fail("duplicate or zero child")
+        for j in 0..<i:
+          if order.children[j]==child: fail("duplicate or zero child")
+    else:
+      var members:HashSet[NodeHandle]
+      for child in order.children:
+        if child == NoHandle or child in members: fail("duplicate or zero child")
+        members.incl(child)
+      wideMembers[order.parent]=move(members)
     c.orders[order.parent]=order.children
+    if current.record.kind==NodeKind.navigation: hasNavigation=true
+    if current.record.kind==NodeKind.virtualList or current.record.row.isSome: hasRowBindings=true
     if current.children != order.children:
       c.edits[order.parent]=StoredHost(record:current.record,children:order.children)
       c.bytes+=(order.children.len-current.children.len)*sizeof(NodeHandle)
       touched.incl(order.parent)
-      c.wire.ops.add(HostOp(kind:HostOpKind.setChildren,handle:order.parent,children:order.children))
+      changedOrders.add(HostChildren(parent:order.parent,children:order.children))
   var relations=touched
   for id in touched:
     let old=r.records.getOrDefault(id)
@@ -196,58 +233,69 @@ proc planDelta*(r: HostReconciler, changes: HostChanges, nextRevision: uint64): 
         if parent != NoHandle and not c.orders.hasKey(parent): fail("new parent order missing")
       if parent != NoHandle:
         if r.lookup(c,parent) == nil: fail("unknown host parent")
-        if memberships.hasKey(parent) and id notin memberships[parent]: fail("host absent from parent order")
+        if c.orders.hasKey(parent):
+          if wideMembers.hasKey(parent):
+            if id notin wideMembers[parent]: fail("host absent from parent order")
+          else:
+            var found=false
+            for child in c.orders.getOrDefault(parent):
+              if child==id: found=true; break
+            if not found: fail("host absent from parent order")
       if id in touched:
         for child in current.children:
           let item=r.lookup(c,child)
           if item == nil or item.record.parent != id: fail("unknown child or multiple parents")
-  var navigationTouched = touched
-  for id, stored in c.edits:
-    navigationTouched.incl(id)
-    if stored != nil: navigationTouched.incl(stored.record.parent)
-    let old = r.records.getOrDefault(id)
-    if old != nil: navigationTouched.incl(old.record.parent)
-  for id in navigationTouched:
-    let current = r.lookup(c, id)
-    if current != nil and current.record.kind == NodeKind.navigation and
-        current.children.len != 1:
-      fail("navigation host requires exactly one active page")
+  if hasNavigation:
+    var navigationTouched = touched
+    for id, stored in c.edits:
+      navigationTouched.incl(id)
+      if stored != nil: navigationTouched.incl(stored.record.parent)
+      let old = r.records.getOrDefault(id)
+      if old != nil: navigationTouched.incl(old.record.parent)
+    for id in navigationTouched:
+      let current = r.lookup(c, id)
+      if current != nil and current.record.kind == NodeKind.navigation and
+          current.children.len != 1:
+        fail("navigation host requires exactly one active page")
   for id, stored in c.edits:
     if stored == nil: continue
-    var ancestor=id
-    var depth=0
-    while ancestor != NoHandle:
-      let current=r.lookup(c,ancestor)
-      if current == nil: fail("unknown host ancestor")
-      inc depth
-      if depth > MaxDepth+1: fail("host cycle or depth exceeded")
-      ancestor=current.record.parent
-    # Moving an ancestor must not bypass depth budgets for unchanged children.
     let old=r.records.getOrDefault(id)
-    if old != nil and old.record.parent != stored.record.parent:
-      var pending = @[(id,depth)]
-      while pending.len>0:
-        let item=pending.pop()
-        if item[1]>MaxDepth+1: fail("host depth exceeded")
-        for child in r.lookup(c,item[0]).children: pending.add((child,item[1]+1))
-    let duplicate=r.ids.getOrDefault(stored.record.nodeId,NoHandle)
-    if duplicate != NoHandle and duplicate != id:
-      let existing=r.lookup(c,duplicate)
-      if existing != nil and existing.record.nodeId == stored.record.nodeId:
-        fail("duplicate accepted host node id")
+    if old==nil or old.record.parent != stored.record.parent:
+      var ancestor=id
+      var depth=0
+      while ancestor != NoHandle:
+        let current=r.lookup(c,ancestor)
+        if current == nil: fail("unknown host ancestor")
+        inc depth
+        if depth > MaxDepth+1: fail("host cycle or depth exceeded")
+        ancestor=current.record.parent
+      # Moving an ancestor must not bypass depth budgets for unchanged children.
+      if old!=nil:
+        var pending = @[(id,depth)]
+        while pending.len>0:
+          let item=pending.pop()
+          if item[1]>MaxDepth+1: fail("host depth exceeded")
+          for child in r.lookup(c,item[0]).children: pending.add((child,item[1]+1))
+    if old==nil or old.record.nodeId != stored.record.nodeId:
+      let duplicate=r.ids.getOrDefault(stored.record.nodeId,NoHandle)
+      if duplicate != NoHandle and duplicate != id:
+        let existing=r.lookup(c,duplicate)
+        if existing != nil and existing.record.nodeId == stored.record.nodeId:
+          fail("duplicate accepted host node id")
   if c.count>MaxNodes or c.bytes>MaxTreeBytes or (c.count>0 and roots.len!=1) or (c.count==0 and roots.len!=0):
     fail("host description budget or root invalid")
   c.root=NoHandle
   for root in roots: c.root=root
-  var boundaryEdits: Table[uint64,HostBoundary]
-  for boundary in changes.boundaries:
-    if boundary.id == 0 or boundaryEdits.hasKey(boundary.id): fail("duplicate or zero boundary id")
-    boundaryEdits[boundary.id]=boundary
+  var boundaryIndex: Table[uint64,int]
+  for index,boundary in changes.boundaries:
+    if boundary.id == 0 or boundaryIndex.hasKey(boundary.id): fail("duplicate or zero boundary id")
+    boundaryIndex[boundary.id]=index
     if boundary.root != NoHandle and r.lookup(c,boundary.root) == nil: fail("dangling boundary root")
-    c.wire.ops.add(HostOp(kind:HostOpKind.boundary,boundary:boundary))
   proc boundaryAt(id:uint64):HostBoundary =
-    if boundaryEdits.hasKey(id):boundaryEdits.getOrDefault(id) else:r.boundaries.getOrDefault(id)
-  for id,boundary in boundaryEdits:
+    let index=boundaryIndex.getOrDefault(id,-1)
+    if index>=0: changes.boundaries[index] else: r.boundaries.getOrDefault(id)
+  for id in boundaryIndex.keys:
+    var boundary=changes.boundaries[boundaryIndex.getOrDefault(id)]
     if boundary.root == NoHandle: continue
     var current=id
     var depth=0
@@ -257,17 +305,34 @@ proc planDelta*(r: HostReconciler, changes: HostChanges, nextRevision: uint64): 
       inc depth
       if depth>MaxDepth:fail("boundary cycle or depth exceeded")
       current=value.parent
-  if removed.len>0 or boundaryEdits.len>0:
+  if removed.len>0 or boundaryIndex.len>0:
     for id,previous in r.boundaries:
+      if boundaryIndex.hasKey(id): continue
+      if previous.root == NoHandle: continue
+      if previous.root notin removed and
+          (previous.parent==0 or not boundaryIndex.hasKey(previous.parent)): continue
       let boundary=boundaryAt(id)
       if boundary.root != NoHandle and (r.lookup(c,boundary.root)==nil or
           (boundary.parent!=0 and boundaryAt(boundary.parent).root==NoHandle)):
         fail("dangling accepted boundary")
-  if changes.window.isSome and changes.window != r.window:
+  let windowChanged=changes.window.isSome and changes.window != r.window
+  c.wire.ops=newSeqOfCap[HostOp](changedUpserts.len+changedOrders.len+
+    changes.boundaries.len+changes.removals.len+(if windowChanged:1 else:0))
+  for handle in changedUpserts:
+    let stored=c.edits.getOrDefault(handle)
+    let record=stored.record
+    c.wire.ops.add(HostOp(kind:(if r.records.getOrDefault(handle)==nil:HostOpKind.create else:HostOpKind.update),
+      handle:record.handle,parent:record.parent,nodeId:record.nodeId,nodeKind:record.kind,
+      props:record.props,row:record.row))
+  for order in changedOrders:
+    c.wire.ops.add(HostOp(kind:HostOpKind.setChildren,handle:order.parent,children:order.children))
+  for boundary in changes.boundaries:
+    c.wire.ops.add(HostOp(kind:HostOpKind.boundary,boundary:boundary))
+  if windowChanged:
     c.wire.ops.add(HostOp(kind:HostOpKind.window,window:changes.window.get))
   for id in changes.removals: c.wire.ops.add(HostOp(kind:HostOpKind.remove,handle:id))
   c.measurements.ops=uint64(c.wire.ops.len)
-  r.validateRowBindings(c)
+  if hasRowBindings: r.validateRowBindings(c)
   r.sealDelta(c)
 proc validateRowBindings(r: HostReconciler, c: HostCandidate) =
   ## Candidate-only typed-row consistency over the *whole* candidate view, not
@@ -281,13 +346,15 @@ proc validateRowBindings(r: HostReconciler, c: HostCandidate) =
     # Check the accepted binding before any `continue`: a pure Some->None edit
     # (or a removal) leaves the list record, its metadata and its membership
     # untouched, so only the accepted side names the list that must be re-gated.
-    let accepted = r.record(id)
-    if accepted.isSome and accepted.get.row.isSome:
-      touched.incl(accepted.get.row.get.listHandle)
+    let accepted = r.records.getOrDefault(id)
+    if accepted != nil and accepted.record.row.isSome:
+      touched.incl(accepted.record.row.get.listHandle)
     if stored == nil: continue
     if stored.record.kind == virtualList: touched.incl(id)
     if stored.record.row.isSome: touched.incl(stored.record.row.get.listHandle)
-  for parent in c.orders.keys: touched.incl(parent)
+  for parent in c.orders.keys:
+    let current=r.lookup(c,parent)
+    if current != nil and current.record.kind==virtualList: touched.incl(parent)
   # 1. Scalar consistency for every edited binding, including membership.
   for id, stored in c.edits:
     if stored == nil: continue

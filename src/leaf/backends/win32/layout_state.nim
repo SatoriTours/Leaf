@@ -1,7 +1,7 @@
 ## Pure Win32 invalidation policy, shared by commit classification and tests.
 ## Lists keep their transactional geometry path; containers are not opaque leaves.
 import std/options
-import ../../[core, styles, backend]
+import ../../[core, styles, backend, visual_change]
 
 proc revisionOnly*(batch: UpdateBatch): bool =
   ## A full batch and a child order both carry work even without property edits.
@@ -14,6 +14,7 @@ proc fixedLeaf*(entity: MountedEntity): bool =
     entity.props.layout.height.isSome and entity.props.layout.height.get.kind == dkFixed
 
 proc layoutAffected*(old, next: MountedEntity): bool =
+  if pureVisualChange(old, next): return false
   if old.kind != next.kind or old.parent != next.parent or old.index != next.index or
       old.props.layout != next.props.layout or old.row != next.row:
     return true
@@ -23,22 +24,15 @@ proc layoutAffected*(old, next: MountedEntity): bool =
   # A variant may switch the actual native font role. Decorations stay
   # conservative so future measurement support cannot silently skip layout.
   if old.props.standardUi != next.props.standardUi:
-    let isPulseOnly = old.props.standardUi.isSome and next.props.standardUi.isSome and
-      old.props.standardUi.get.role == UiRole.skeleton and next.props.standardUi.get.role == UiRole.skeleton and
-      old.props.standardUi.get.variant == next.props.standardUi.get.variant and
-      old.props.standardUi.get.size == next.props.standardUi.get.size
-    let isAngleOnly = old.props.standardUi.isSome and next.props.standardUi.isSome and
-      old.props.standardUi.get.role in {UiRole.spinner,UiRole.galleryIndeterminateProgress} and
-      next.props.standardUi.get.role == old.props.standardUi.get.role and
-      old.props.standardUi.get.variant == next.props.standardUi.get.variant and
-      old.props.standardUi.get.size == next.props.standardUi.get.size
+    # Shared pureVisualChange above owns the animated angle/opacity cases;
+    # slider value remains Win32's platform-specific paint-only exception.
     var sliderValueOnly=false
     if old.props.standardUi.isSome and old.props.standardUi.get.slider.isSome and
         next.props.standardUi.isSome and next.props.standardUi.get.slider.isSome:
       var previous=old.props.standardUi.get
       previous.slider.get.value=next.props.standardUi.get.slider.get.value
       sliderValueOnly=previous==next.props.standardUi.get
-    if not isPulseOnly and not isAngleOnly and not sliderValueOnly:return true
+    if not sliderValueOnly:return true
   var previous = old.props.decoration
   # Only font size/weight feed native measurement; ink, backgrounds, borders,
   # corner radius and opacity are repainted in place without relayout.

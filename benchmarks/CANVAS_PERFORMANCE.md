@@ -474,3 +474,28 @@ A0–15.625ms、B343.75–421.875ms；原始周期总量也增加。idle无额�
 626包含D注入的观察fixture，不能仅靠repo checkout复现；A624含新portable RED测试及修改的
 animation测试但未编译进benchmark，生产运行时与接受622树相同。区间口径（剔除首个启动区间、
 nearest-rank p95）已补入analysis.json。独立I1聚焦复验已关闭：0 Critical／0 Important，保留旧build节奏、脚本aggregate信任及理论持续无消息wake三项限制。证据保存后VM正常ACPI停机、临时22文件删除、验收代理closed且历史保留；无提交／推送。
+
+
+## 不可变帧与 Win32 增量场景准备（摘要）
+
+`CanvasFrame` 对局部属性变化复用不可变基帧和稀疏替换项；替换项超过 1024 个，或超过命令数的
+1/4（小帧超过 4 个）时回退到完整密封重建。`frameBudgetBytesInternal` 按仍保留的完整基帧加上
+每个稀疏项（含其自有文本/路径负载）保守计费，最终逻辑有效帧超限才拒绝；稀疏保留自身超过
+16 MiB 也回退完整重建。元数据从基帧读取，命中元数据预算使用同一保留上界。
+Win32 原生场景相对原生基场景比较并移除已回到基帧的覆盖；保留预算计入原生基场景、派生存储
+及 `RoundedGeometry` CPU 包装，接近 64 MiB 时优先回退完整场景准备；完整路径在分配前执行基线同口径预检，并在封存后按实际 retained 复核。根场景在封存时记录路径字节、
+包装数与整帧文字标记；全景缓存键按索引混合 item hash，派生仅替换受影响项并保持与全量一致。
+既有公共 API、旧帧、命中、回滚和设备重建语义不变；`leaf/graphics` 与 `leaf/canvas_transition` 可编译到 JS。
+
+可复现的正式入口仍是上文 `benchmarks/canvas_native.nim` 与 `scripts/canvas_performance.ps1`
+（Windows Release／ORC／threads／`leafCanvasMeasure`，含源码与工具链 hash、5s 预热＋30s 采样及离线校验）。
+本轮仅以 Linux Nim 2.2.6／Release／ORC 临时微探针观察 30k 命令单 radius transition 的
+`advanceCanvasPresentationInternal` 从毫秒级降至亚微秒；临时探针不是仓库资产，未建立密集构建
+性能结论，也不作正式基线、Windows 运行时或 GPU／显示 FPS 证据。本地正确性回归见
+`tests/nim/test_graphics.nim`、`tests/nim/test_canvas_transition.nim`；Windows 对应
+`tests/windows/test_canvas.nim`、`test_canvas_transition.nim`、`test_canvas_hardware_cache.nim`
+及 `benchmarks/canvas_native.nim`。本轮 Linux 套件通过，Windows 相关仅完成 MinGW x86_64
+交叉编译／链接与 C bridge 32/64 位检查，未在 Windows 运行。
+
+
+图形实验室固定场景的密集 geometry 路径也不改变冻结负载：`sampleIntoInternal`/`sampledItems` 将同帧共享因子与三角函数提至循环外并复用同半径不可变三角形，`frameFromItemsInternal`/`drawItems` 使用可选 builder 容量预分配及按帧缓存变换/颜色；命令／段数、采样顺序、随机种子、逐项变形与计费不变，逐元素对照测试与 producer/frameAt 一致性测试覆盖。该收益主要是实验室场景层，`reserveCanvasCommandsInternal` 是库层可选预分配；正式 Windows 基线需重新采集。

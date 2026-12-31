@@ -1,4 +1,4 @@
-import std/[strutils, algorithm, unicode]
+import std/[strutils, algorithm, unicode, tables]
 import ../ui
 
 type
@@ -7,8 +7,7 @@ type
   Filter = enum
     rfAll, rfPaid, rfPending, rfRefunded
   Record = object
-    id, amount, day: int
-    code, customer, region: string
+    id, amount: int
     status: Status
   Selection = tuple[revision, count: int, query: string, filter: Filter,
                     descending: bool]
@@ -19,9 +18,6 @@ type
     filter: Filter
     descending, renderAll, selectedValid: bool
     signature: Selection
-    selectionVersion: int
-    sourceVersion: int
-    sourceNode: Node
     revenue, refunds: int
     daily: array[28, int]
     regional: array[4, int]
@@ -33,15 +29,17 @@ proc snapshotReports*(state: Reports): Reports =
     offset: state.offset, query: state.query, filter: state.filter,
     descending: state.descending, renderAll: state.renderAll,
     selectedValid: state.selectedValid, signature: state.signature,
-    selectionVersion: state.selectionVersion, sourceVersion: state.sourceVersion,
-    revenue: state.revenue, refunds: state.refunds, sourceNode: state.sourceNode)
-  for record in state.records: result.records.add(record)
-  for record in state.selected: result.selected.add(record)
+    revenue: state.revenue, refunds: state.refunds,
+    daily: state.daily, regional: state.regional,
+    records: state.records, selected: state.selected)
+
+proc select(state: Reports)
 
 proc edit*(state: Reports, change: proc(v: var Reports)) =
   discard state.model.update(proc(current: Reports): Reports =
-    result = snapshotReports(current)
-    change(result))
+    result = current
+    change(result)
+    result.select())
 const
   Regions = ["华东", "华北", "华南", "西南"]
 const
@@ -52,22 +50,24 @@ const
   Variants = ["success", "warning", "danger"]
 const
   PageSize = 50
+proc recordCode(id: int): string = "ORD-" & align($id, 5, '0')
+proc recordCustomer(id: int): string = Customers[id mod 5]
+proc recordRegion(id: int): string = Regions[id mod 4]
+proc recordDay(id: int): int = id mod 28 + 1
+
 proc generateInto(state: var Reports) =
-  state.records.setLen(0)
+  state.records.setLen(state.rowCount)
   for id in 1 .. state.rowCount:
-    state.records.add(Record(id: id, code: "ORD-" & align($id, 5, '0'),
-                             customer: Customers[id mod 5],
-                             region: Regions[id mod 4], amount: 8000 +
+    state.records[id - 1] = Record(id: id, amount: 8000 +
         (id * 791 + state.revision * 937) mod 240000,
-                             status: Status((id + state.revision) mod 3),
-                             day: id mod 28 + 1))
+      status: Status((id + state.revision) mod 3))
 
 proc newReports*(rowCount = 500; renderAll = false): Reports =
   if rowCount notin [100, 500, 1000]:
     fail("unsupported report size")
-  result = Reports(rowCount: rowCount, renderAll: renderAll, descending: true,
-                   sourceVersion: -1)
+  result = Reports(rowCount: rowCount, renderAll: renderAll, descending: true)
   result.generateInto()
+  result.select()
 
 proc select(state: Reports) =
   let signature: Selection = (state.revision, state.rowCount, state.query,
@@ -80,20 +80,14 @@ proc select(state: Reports) =
     if state.filter != rfAll and ord(record.status) != ord(state.filter) - 1:
       continue
     if needle.len == 0 or
-        needle in
-        unicode.toLower(record.code & " " & record.customer & " " &
-        record.region &
-        " " &
+        needle in unicode.toLower(recordCode(record.id) & " " &
+        recordCustomer(record.id) & " " & recordRegion(record.id) & " " &
         StatusLabels[ord(record.status)]):
       state.selected.add(record)
-  let descending = state.descending
-  proc compareRecords(a, b: Record): int =
-    if descending:
-      cmp(b.amount, a.amount)
-    else:
-      cmp(a.amount, b.amount)
-
-  state.selected.sort(compareRecords)
+  if state.descending:
+    state.selected.sort(proc(a, b: Record): int = cmp(b.amount, a.amount))
+  else:
+    state.selected.sort(proc(a, b: Record): int = cmp(a.amount, b.amount))
   state.revenue = 0
   state.refunds = 0
   state.daily = default(array[28, int])
@@ -101,13 +95,12 @@ proc select(state: Reports) =
   for record in state.selected:
     if record.status == paid:
       state.revenue += record.amount
-      state.daily[record.day - 1] += record.amount
+      state.daily[record.id mod 28] += record.amount
       state.regional[record.id mod 4] += record.amount
     elif record.status == refunded:
       state.refunds += record.amount
   state.signature = signature
   state.selectedValid = true
-  inc state.selectionVersion
 
 proc refreshInto(state: var Reports) =
   inc state.revision
@@ -144,8 +137,9 @@ proc recordView(record: Record): Node =
       key: "record_" & $record.id
       gap: 10
       styles: {"min_height": "36"}
-      for i, value in [record.code, record.customer, record.region, "¥" & decimal(record.amount),
-        StatusLabels[ord(record.status)], "2026-07-" & align($record.day, 2, '0')]:
+      for i, value in [recordCode(record.id), recordCustomer(record.id),
+        recordRegion(record.id), "¥" & decimal(record.amount),
+        StatusLabels[ord(record.status)], "2026-07-" & align($recordDay(record.id), 2, '0')]:
         let cellStyle = style({"width": $[110, 80, 60, 126, 88, 110][i], "font_size": "12"})
         if i == 4:
           tag value:
@@ -155,45 +149,136 @@ proc recordView(record: Record): Node =
           text value:
             styles: cellStyle
 
-proc render*(state: Reports): Node =
-  state.select()
-  var controls, metrics, filters, headers: seq[Node]
-  for count in [100, 500, 1000]:
-    controls.add(state.sizeButton(count))
-  let sourceHint = view:
-    label("合成订单数据")
-  controls.add(sourceHint)
-  let refreshButton = view:
-    button("更新报表"):
-      key: "report_refresh"
-      onClick(e): state.refresh()
-  controls.add(refreshButton)
-  for metric in [("源数据行数", $state.rowCount, "report_count"),
-                 ("符合筛选", $state.selected.len, "report_matches"), (
-      "已支付金额", "¥" & decimal(state.revenue), "report_revenue"), (
-      "退款金额", "¥" & decimal(state.refunds), "report_refunds")]:
-    let metricCard = view:
-      card:
-        key: "metric_" & metric[2]
-        styles: grow()
-        label(metric[0])
-        title(metric[1]):
-          key: metric[2]
-          size: 23
-    metrics.add(metricCard)
-  proc renderCharts(): Node =
-    let peak = max(state.daily.max, 1)
+component ReportRowsView:
+  prop records: seq[Record]
+  view:
+    list records, key = "report_rows", rowHeight = 40,
+        styles = style({"height": "330", "width": "full"}):
+      row:
+        key: "record_" & $item.id
+        styles: {"min_height": "36", "gap": "10", "width": "full"}
+        text(recordCode(item.id)):
+          styles: {"width": "110", "font_size": "12"}
+        text(recordCustomer(item.id)):
+          styles: {"width": "80", "font_size": "12"}
+        text(recordRegion(item.id)):
+          styles: {"width": "60", "font_size": "12"}
+        text("¥" & decimal(item.amount)):
+          styles: {"width": "126", "font_size": "12"}
+        tag(StatusLabels[ord(item.status)]):
+          variant: Variants[ord(item.status)]
+          styles: {"width": "88", "font_size": "12"}
+        text("2026-07-" & align($recordDay(item.id), 2, '0')):
+          styles: {"width": "110", "font_size": "12"}
+
+let ReportsHeader = memo(defineComponent[int, int]("ReportsHeader",
+  proc(ctx: MountContext, p: int): int = p,
+  proc(ctx: ComponentContext, p: int, m: int): UiDescription =
+    host(stack(@[title("经营统计报表", size = 28),
+      label("筛选、排序、分页和全量渲染，对比大数据集的更新与滚动表现。")], "", 8))
+  ), proc(a, b: int): bool = true)
+
+let ReportsControls = memo(defineComponent[Reports, int]("ReportsControls",
+  proc(ctx: MountContext, p: Reports): int = 0,
+  proc(ctx: ComponentContext, p: Reports, m: int): UiDescription =
+    var controls: seq[Node]
+    for count in [100, 500, 1000]:
+      controls.add(p.sizeButton(count))
+    let sourceHint = view:
+      label("合成订单数据")
+    controls.add(sourceHint)
+    let refreshButton = view:
+      button("更新报表"):
+        key: "report_refresh"
+        onClick(e): p.refresh()
+    controls.add(refreshButton)
+    host(line(controls))
+  ), proc(a, b: Reports): bool =
+    a.rowCount == b.rowCount and a.model == b.model)
+
+type
+  MetricProps = object
+    heading, value, metricKey: string
+
+let ReportsMetric = memo(defineComponent[MetricProps, int]("ReportsMetric",
+  proc(ctx: MountContext, p: MetricProps): int = 0,
+  proc(ctx: ComponentContext, p: MetricProps, m: int): UiDescription =
+    card(@[host(label(p.heading)), host(title(p.value, p.metricKey, 23))],
+      "metric_" & p.metricKey, grow())
+  ), proc(a, b: MetricProps): bool =
+    a.heading == b.heading and a.value == b.value and a.metricKey == b.metricKey)
+
+let ReportsMetrics = memo(defineComponent[Reports, int]("ReportsMetrics",
+  proc(ctx: MountContext, p: Reports): int = 0,
+  proc(ctx: ComponentContext, p: Reports, m: int): UiDescription =
+    let metrics = @[
+      component(ReportsMetric, MetricProps(heading: "源数据行数",
+        value: $p.rowCount, metricKey: "report_count"), key = "count"),
+      component(ReportsMetric, MetricProps(heading: "符合筛选",
+        value: $p.selected.len, metricKey: "report_matches"), key = "matches"),
+      component(ReportsMetric, MetricProps(heading: "已支付金额",
+        value: "¥" & decimal(p.revenue), metricKey: "report_revenue"), key = "revenue"),
+      component(ReportsMetric, MetricProps(heading: "退款金额",
+        value: "¥" & decimal(p.refunds), metricKey: "report_refunds"), key = "refunds")
+    ]
+    line(metrics)
+  ), proc(a, b: Reports): bool =
+    a.rowCount == b.rowCount and a.revenue == b.revenue and
+      a.refunds == b.refunds and a.selected.len == b.selected.len)
+
+type
+  ReportsPagerProps = object
+    model: State[Reports]
+    start, finish, total, offset: int
+    renderAll: bool
+
+proc editModel(model: State[Reports], change: proc(v: var Reports)) =
+  discard model.update(proc(current: Reports): Reports =
+    result = current
+    change(result))
+
+let ReportsPager = memo(defineComponent[ReportsPagerProps, int]("ReportsPager",
+  proc(ctx: MountContext, p: ReportsPagerProps): int = 0,
+  proc(ctx: ComponentContext, p: ReportsPagerProps, m: int): UiDescription =
+    let previous = button("上一页",
+      proc(e: Event) = editModel(p.model, proc(v: var Reports) =
+        v.offset = max(0, v.offset - PageSize)),
+      key = "report_previous", disabled = p.renderAll or p.offset == 0)
+    let next = button("下一页",
+      proc(e: Event) = editModel(p.model, proc(v: var Reports) =
+        v.offset += PageSize),
+      key = "report_next", disabled = p.renderAll or p.finish >= p.total)
+    host(line(@[text($p.start & "–" & $p.finish & " / " & $p.total, "report_range"),
+      previous, next]))
+  ), proc(a, b: ReportsPagerProps): bool =
+    a.start == b.start and a.finish == b.finish and a.total == b.total and
+      a.offset == b.offset and a.renderAll == b.renderAll and a.model == b.model)
+
+proc dailyBarView(i, amount, peak: int): Node =
+  let height = max(float64(amount) * 88 / float64(peak), 1)
+  let color = if i mod 7 == 0: Accent else: "#3B6578"
+  if i mod 7 == 0:
+    view:
+      stack:
+        key: "daily_" & $i
+        styles: merged(grow(), style({"justify": "end"}))
+        segment:
+          height: height
+          color: color
+        label($(i + 1))
+  else:
+    var barStyles = merged(grow(), style({"height": $height,
+      "min_height": $height, "width": "full", "justify": "start"}))
+    barStyles["background"] = color
+    column(@[], "daily_" & $i, barStyles)
+
+let ReportsCharts = memo(defineComponent[Reports, int]("ReportsCharts",
+  proc(ctx: MountContext, p: Reports): int = 0,
+  proc(ctx: ComponentContext, p: Reports, m: int): UiDescription =
+    let peak = max(p.daily.max, 1)
     var bars, regions: seq[Node]
-    for i, amount in state.daily:
-      let dailyBar = view:
-        stack:
-          key: "daily_" & $i
-          styles: merged(grow(), style({"justify": "end"}))
-          segment:
-            height: max(float64(amount) * 88 / float64(peak), 1)
-            color: (if i mod 7 == 0: Accent else: "#3B6578")
-          label((if i mod 7 == 0: $(i + 1) else: ""))
-      bars.add(dailyBar)
+    for i, amount in p.daily:
+      bars.add(dailyBarView(i, amount, peak))
     let regionTitle = view:
       title("地区收入占比"):
         size: 17
@@ -202,12 +287,12 @@ proc render*(state: Reports): Node =
       let regionRow = view:
         line:
           label(region)
-          label("¥" & decimal(state.regional[i]))
+          label("¥" & decimal(p.regional[i]))
       regions.add(regionRow)
       let regionProgress = view:
-        progress((if state.revenue == 0: 0.0 else: float64(state.regional[i]) * 100 / float64(state.revenue)))
+        progress((if p.revenue == 0: 0.0 else: float64(p.regional[i]) * 100 / float64(p.revenue)))
       regions.add(regionProgress)
-    view:
+    let charts = view:
       line:
         card:
           key: "revenue_chart"
@@ -223,22 +308,51 @@ proc render*(state: Reports): Node =
           key: "regional_report"
           styles: {"width": "262"}
           children: regions
+    host(charts)
+  ), proc(a, b: Reports): bool =
+    a.revenue == b.revenue and a.daily == b.daily and a.regional == b.regional)
 
-  let charts = renderCharts()
-  for filter in Filter:
-    filters.add(state.filterButton(filter))
-  let fullSwitch = view:
-    switch("完整数据 / 虚拟列表", state.renderAll):
-      key: "report_full"
-      onChange(e):
-        state.edit(proc(v: var Reports) =
-          (v.renderAll = e.checked; v.offset = 0))
-  filters.add(fullSwitch)
-  for i, label in ["订单", "客户", "地区", "金额", "状态", "日期"]:
-    let header = view:
-      text(label):
-        styles: {"width": $[110, 80, 60, 126, 88, 110][i], "font_size": "12", "color": Muted}
-    headers.add(header)
+let ReportsSearch = memo(defineComponent[Reports, int]("ReportsSearch",
+  proc(ctx: MountContext, p: Reports): int = 0,
+  proc(ctx: ComponentContext, p: Reports, m: int): UiDescription =
+    let search = input(p.query,
+      proc(e: Event) = p.edit(proc(v: var Reports) =
+        (v.query = e.value; v.offset = 0)),
+      key = "report_search", placeholder = "订单号 / 客户 / 地区 / 状态",
+      styles = grow())
+    let sort = button((if p.descending: "金额 ↓" else: "金额 ↑"),
+      proc(e: Event) = p.edit(proc(v: var Reports) =
+        v.descending = not v.descending), key = "report_sort")
+    host(line(@[search, sort]))
+  ), proc(a, b: Reports): bool =
+    a.query == b.query and a.descending == b.descending and a.model == b.model)
+
+let ReportsFilters = memo(defineComponent[Reports, int]("ReportsFilters",
+  proc(ctx: MountContext, p: Reports): int = 0,
+  proc(ctx: ComponentContext, p: Reports, m: int): UiDescription =
+    var filters: seq[Node]
+    for filter in Filter:
+      filters.add(p.filterButton(filter))
+    filters.add(switch("完整数据 / 虚拟列表", p.renderAll,
+      proc(e: Event) = p.edit(proc(v: var Reports) =
+        (v.renderAll = e.checked; v.offset = 0)), key = "report_full"))
+    host(line(filters))
+  ), proc(a, b: Reports): bool =
+    a.filter == b.filter and a.renderAll == b.renderAll and a.model == b.model)
+
+let ReportsHeaders = memo(defineComponent[int, int]("ReportsHeaders",
+  proc(ctx: MountContext, p: int): int = p,
+  proc(ctx: ComponentContext, p: int, m: int): UiDescription =
+    var headers: seq[Node]
+    for i, label in ["订单", "客户", "地区", "金额", "状态", "日期"]:
+      let header = view:
+        text(label):
+          styles: {"width": $[110, 80, 60, 126, 88, 110][i], "font_size": "12", "color": Muted}
+      headers.add(header)
+    host(line(headers))
+  ), proc(a, b: int): bool = true)
+
+proc render*(state: Reports): UiDescription =
   let first = if state.renderAll:
     0
   else:
@@ -247,25 +361,9 @@ proc render*(state: Reports): Node =
     state.selected.len
   else:
     min(first + PageSize, state.selected.len)
-  var rows: Node
+  var rows: UiDescription
   if state.renderAll and state.selected.len > 0:
-    if state.sourceNode == nil or state.sourceVersion != state.selectionVersion:
-      let selected = state.selected
-      var keys: seq[string]
-      for record in selected:
-        keys.add("record_" & $record.id)
-      proc buildRecord(i: int): Node =
-        recordView(selected[i])
-
-      state.sourceNode = view:
-        virtualList:
-          key: "report_rows"
-          keys: keys
-          builder: buildRecord
-          rowHeight: 40
-          styles: {"height": "330", "width": "full"}
-      state.sourceVersion = state.selectionVersion
-    rows = state.sourceNode
+    rows = reportRowsView(state.selected)
   else:
     var visible: seq[Node]
     for i in first ..< finish:
@@ -275,57 +373,44 @@ proc render*(state: Reports): Node =
         label("没有符合条件的订单。"):
           key: "report_empty"
       visible.add(emptyReport)
-    rows = view:
+    let visibleRows = view:
       stack:
         key: "report_rows"
         gap: 4
         styles: {"height": "330", "overflow": "scroll"}
         children: visible
+    rows = host(visibleRows)
   let start = if finish == first:
     0
   else:
     first + 1
-  view:
-    page("经营统计报表", "筛选、排序、分页和全量渲染，对比大数据集的更新与滚动表现。"):
-      height: 1260
-      line:
-        children: controls
-      line:
-        children: metrics
-      charts
-      card:
-        key: "report_table"
-        line:
-          input(state.query):
-            key: "report_search"
-            placeholder: "订单号 / 客户 / 地区 / 状态"
-            styles: grow()
-            onChange(e): state.edit(proc(v: var Reports) =
-              (v.query = e.value; v.offset = 0))
-          button((if state.descending: "金额 ↓" else: "金额 ↑")):
-            key: "report_sort"
-            onClick(e): state.edit(proc(v: var Reports) = v.descending = not v.descending)
-        line:
-          gap: 10
-          children: filters
-        line:
-          gap: 10
-          children: headers
-        separator()
-        rows
-        line:
-          label($start & "–" & $finish & " / " & $state.selected.len):
-            key: "report_range"
-          button("上一页"):
-            key: "report_previous"
-            disabled: state.renderAll or state.offset == 0
-            onClick(e): state.edit(proc(v: var Reports) = v.offset = max(0, v.offset - PageSize))
-          button("下一页"):
-            key: "report_next"
-            disabled: state.renderAll or finish >= state.selected.len
-            onClick(e): state.edit(proc(v: var Reports) = v.offset += PageSize)
-      line:
-        label("当前数据范围")
-        text($(finish - first)):
-          key: "report_rendered"
-        label("行 / " & (if state.renderAll: "完整数据，按视口构建" else: "50 行分页") & " · 更新 " & $state.revision & " 次")
+  let pager = component(ReportsPager, ReportsPagerProps(model: state.model,
+    start: start, finish: finish, total: state.selected.len,
+    offset: state.offset, renderAll: state.renderAll), key = "pager")
+  let footer = host(line(@[
+    label("当前数据范围"),
+    text($(finish - first), "report_rendered"),
+    label("行 / " & (if state.renderAll: "完整数据，按视口构建" else: "50 行分页") &
+      " · 更新 " & $state.revision & " 次")
+  ]))
+  let tableChildren: seq[UiDescription] = @[
+    component(ReportsSearch, state, key = "search"),
+    component(ReportsFilters, state, key = "filters"),
+    component(ReportsHeaders, 0, key = "headers"),
+    host(separator()),
+    rows,
+    pager
+  ]
+  let content: seq[UiDescription] = @[
+    component(ReportsHeader, 0, key = "header"),
+    component(ReportsControls, state, key = "controls"),
+    component(ReportsMetrics, state, key = "metrics"),
+    component(ReportsCharts, state, key = "charts"),
+    card(tableChildren, "report_table"),
+    footer
+  ]
+  hostShell(column(@[], "", merged(style({"width": "full", "gap": "12"}),
+    style({"padding": "32", "height": "full", "min_height": "0",
+      "overflow": "scroll", "color": Ink}))), @[
+    hostShell(column(@[], "page_content", merged(style({"width": "full", "gap": "24"}),
+      style({"min_height": "1260"}))), content)])

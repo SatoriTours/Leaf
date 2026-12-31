@@ -1,6 +1,6 @@
 ## Owned, backend-neutral Canvas values. Builders are mutable only until sealed;
 ## frames expose no writable command, path, string or collection storage.
-import std/[math, options, unicode, strutils, sets]
+import std/[algorithm, math, options, unicode, strutils, sets]
 export options
 
 const
@@ -76,16 +76,24 @@ type
     key*, parentIdentity*: string
     eventMask*: uint32
     hitTest*: bool
-  CanvasFrame* = object
-    owned: CanvasStorage
-  CanvasStorage = ref object
-    data: seq[CanvasCommand]
+  CanvasCommandChange* = object
+    index*: int
+    command*: CanvasCommand
+  CanvasMetadata = ref object
     interactions: seq[CanvasInteraction]
     transitions: seq[CanvasTransitionDefinition]
     designSize: Option[Vec2]
     clearColor: Color
     focusEnabled: bool
-    bytes, segments: int
+    logicalBytes: int
+  CanvasFrame* = object
+    owned: CanvasStorage
+  CanvasStorage = ref object
+    data: seq[CanvasCommand]
+    base: CanvasStorage
+    overrides: seq[CanvasCommandChange]
+    meta: CanvasMetadata
+    bytes, segments, count: int
   CanvasBuilder* = ref object
     data: seq[CanvasCommand]
     interactions: seq[CanvasInteraction]
@@ -95,7 +103,7 @@ type
     clearColor: Color
     limits: CanvasLimits
     focusEnabled: bool
-    bytes, segments, depth, bindingCount: int
+    bytes, segments, metadataBytes, depth, bindingCount: int
     identityKeys: HashSet[string]
     sealed: bool
 
@@ -247,6 +255,16 @@ proc newCanvasBuilder*(viewBox = none(Vec2), background = CanvasBackground,
   CanvasBuilder(designSize: viewBox, clearColor: background, limits: limits)
 proc writable(builder: CanvasBuilder) =
   if builder == nil or builder.sealed: graphicsFail("Canvas builder is sealed or missing")
+proc reserveCanvasCommandsInternal*(builder: CanvasBuilder, count: int) =
+  ## Pre-size an empty builder within its own command and byte limits.
+  builder.writable()
+  if count < 0 or count > builder.limits.maxCommands:
+    graphicsFail("Canvas command quota exceeded")
+  let remainingBytes = builder.limits.maxBytes - builder.bytes
+  if remainingBytes < 0 or count > remainingBytes div sizeof(CanvasCommand):
+    graphicsFail("Canvas owned frame byte quota exceeded")
+  if count > 0 and builder.data.len == 0:
+    builder.data = newSeqOfCap[CanvasCommand](count)
 proc append(builder: CanvasBuilder, command: sink CanvasCommand, extraBytes = 0, segments = 0, reserve = 0) =
   builder.writable()
   let bytes = sizeof(CanvasCommand) + extraBytes
@@ -305,20 +323,71 @@ proc setFocusableInternal*(builder: CanvasBuilder, enabled: bool) =
 proc finishFrame*(builder: CanvasBuilder): CanvasFrame =
   builder.writable()
   if builder.depth != 0: graphicsFail("Canvas has an unclosed group")
-  result = CanvasFrame(owned: CanvasStorage(data: move(builder.data), designSize: builder.designSize,
-    clearColor: builder.clearColor, focusEnabled: builder.focusEnabled, bytes: builder.bytes, segments: builder.segments,
-    interactions: move(builder.interactions), transitions: move(builder.transitions)))
+  let count = builder.data.len
+  let metadata = CanvasMetadata(interactions: move(builder.interactions),
+    transitions: move(builder.transitions), designSize: builder.designSize,
+    clearColor: builder.clearColor, focusEnabled: builder.focusEnabled,
+    logicalBytes: builder.metadataBytes)
+  result = CanvasFrame(owned: CanvasStorage(data: move(builder.data), meta: metadata,
+    count: count, bytes: builder.bytes, segments: builder.segments))
   builder.sealed = true
 proc isNil*(frame: CanvasFrame): bool = frame.owned.isNil
-proc commandCount*(frame: CanvasFrame): int = (if frame.isNil: 0 else: frame.owned.data.len)
+proc commandCount*(frame: CanvasFrame): int = (if frame.isNil: 0 else: frame.owned.count)
 proc pathSegmentCount*(frame: CanvasFrame): int = (if frame.isNil: 0 else: frame.owned.segments)
 proc ownedBytes*(frame: CanvasFrame): int = (if frame.isNil: 0 else: frame.owned.bytes)
-proc viewBox*(frame: CanvasFrame): Option[Vec2] = frame.owned.designSize
-proc background*(frame: CanvasFrame): Color = frame.owned.clearColor
-proc focusable*(frame: CanvasFrame): bool = not frame.isNil and frame.owned.focusEnabled
+proc commandByteSegments(command: CanvasCommand): tuple[bytes, segments: int] =
+  case command.drawKind
+  of DrawKind.path:
+    let segments = command.pathValue.segmentCount
+    (sizeof(CanvasCommand) + segments * sizeof(PathSegment), segments)
+  of DrawKind.text:
+    (sizeof(CanvasCommand) + command.textValue.len + command.fontValue.len, 0)
+  else:
+    (sizeof(CanvasCommand), 0)
+proc overrideStorageBytes(command: CanvasCommand): int =
+  ## Full retained cost of one sparse entry: command payload plus change index.
+  sizeof(CanvasCommandChange) + commandByteSegments(command).bytes - sizeof(CanvasCommand)
+proc frameBudgetBytesInternal*(frame: CanvasFrame): int =
+  ## Conservative retained storage: full immutable base plus each sparse override.
+  if frame.isNil: return 0
+  let storage = frame.owned
+  if storage.base == nil: return storage.bytes
+  result = storage.base.bytes
+  for change in storage.overrides:
+    result += overrideStorageBytes(change.command)
+proc storageRoot(storage: CanvasStorage): CanvasStorage =
+  if storage.base != nil: storage.base else: storage
+proc viewBox*(frame: CanvasFrame): Option[Vec2] = frame.owned.storageRoot.meta.designSize
+proc background*(frame: CanvasFrame): Color = frame.owned.storageRoot.meta.clearColor
+proc focusable*(frame: CanvasFrame): bool = not frame.isNil and frame.owned.storageRoot.meta.focusEnabled
+proc overridePosition(storage: CanvasStorage, index: int): int =
+  var low = 0
+  var high = storage.overrides.len - 1
+  while low <= high:
+    let middle = low + ((high - low) shr 1)
+    let current = storage.overrides[middle].index
+    if current == index: return middle
+    if current < index: low = middle + 1 else: high = middle - 1
+  -1
+proc effectiveCommand(storage: CanvasStorage, index: int): CanvasCommand =
+  if storage.base == nil: return storage.data[index]
+  let position = storage.overridePosition(index)
+  if position >= 0: storage.overrides[position].command
+  else: storage.base.data[index]
 iterator commands*(frame: CanvasFrame): CanvasCommand =
   if not frame.isNil:
-    for command in frame.owned.data: yield command
+    let storage = frame.owned
+    if storage.base == nil:
+      for command in storage.data: yield command
+    else:
+      var overrideIndex = 0
+      for index, command in storage.base.data:
+        if overrideIndex < storage.overrides.len and
+            storage.overrides[overrideIndex].index == index:
+          yield storage.overrides[overrideIndex].command
+          inc overrideIndex
+        else:
+          yield command
 proc kind*(command: CanvasCommand): DrawKind = command.drawKind
 proc paint*(command: CanvasCommand): Paint = command.drawing
 proc position*(command: CanvasCommand): Vec2 =
@@ -353,13 +422,40 @@ proc `==`*(a, b: CanvasCommand): bool =
 proc `==`*(a,b:Degrees):bool {.borrow.}
 proc `==`*(a, b: CanvasFrame): bool =
   if a.isNil or b.isNil: return a.isNil and b.isNil
-  a.owned.focusEnabled == b.owned.focusEnabled and a.owned.designSize == b.owned.designSize and a.owned.clearColor == b.owned.clearColor and a.owned.data == b.owned.data and a.owned.interactions == b.owned.interactions and a.owned.transitions == b.owned.transitions
+  let left = a.owned
+  let right = b.owned
+  if left == right: return true
+  let leftRoot = storageRoot(left)
+  let rightRoot = storageRoot(right)
+  let leftMeta = leftRoot.meta
+  let rightMeta = rightRoot.meta
+  if leftMeta.focusEnabled != rightMeta.focusEnabled or
+      leftMeta.designSize != rightMeta.designSize or
+      leftMeta.clearColor != rightMeta.clearColor or left.count != right.count or
+      left.bytes != right.bytes or left.segments != right.segments or
+      leftMeta.interactions != rightMeta.interactions or
+      leftMeta.transitions != rightMeta.transitions:
+    return false
+  if leftRoot == rightRoot:
+    var i = 0
+    var j = 0
+    while i < left.overrides.len or j < right.overrides.len:
+      let li = if i < left.overrides.len: left.overrides[i].index else: high(int)
+      let rj = if j < right.overrides.len: right.overrides[j].index else: high(int)
+      let index = min(li, rj)
+      if effectiveCommand(left, index) != effectiveCommand(right, index): return false
+      if li == index: inc i
+      if rj == index: inc j
+    return true
+  for index in 0..<left.count:
+    if effectiveCommand(left, index) != effectiveCommand(right, index): return false
+  true
 
 proc commandAt*(frame: CanvasFrame, index: int): CanvasCommand =
   ## A value copy preserves sealed storage while allowing indexed hit queries.
   if frame.isNil or index < 0 or index >= frame.commandCount:
     graphicsFail("Canvas command index is outside the frame")
-  frame.owned.data[index]
+  effectiveCommand(frame.owned, index)
 
 
 proc commandCount*(builder: CanvasBuilder): int =
@@ -386,9 +482,10 @@ proc addInteractionInternal*(builder: CanvasBuilder, entry: CanvasInteraction) =
   builder.interactions.add(entry)
   if entry.eventMask != 0: inc builder.bindingCount
   builder.bytes += bytes
+  builder.metadataBytes += bytes
 iterator interactions*(frame: CanvasFrame): CanvasInteraction =
   if not frame.isNil:
-    for entry in frame.owned.interactions: yield entry
+    for entry in frame.owned.storageRoot.meta.interactions: yield entry
 
 proc canvasTweenValueInternal*[T](value:T):T=value
 proc supportedCanvasPropertiesInternal*(kind:DrawKind):set[CanvasProperty]=
@@ -420,9 +517,10 @@ proc addTransitionInternal*(builder:CanvasBuilder,definition:CanvasTransitionDef
   builder.transitionKeys.incl(definition.identity)
   builder.transitions.add(definition)
   builder.bytes+=bytes
+  builder.metadataBytes+=bytes
 iterator transitionDefinitionsInternal*(frame:CanvasFrame):CanvasTransitionDefinition=
   if not frame.isNil:
-    for definition in frame.owned.transitions:yield definition
+    for definition in frame.owned.storageRoot.meta.transitions:yield definition
 
 proc withCanvasScalarInternal*(command:CanvasCommand,property:CanvasProperty,value:float64):CanvasCommand=
   result=command
@@ -477,6 +575,203 @@ proc replaceCanvasCommandsInternal*(frame:CanvasFrame,commands:seq[CanvasCommand
     of DrawKind.text:builder.addText(command.text,command.position,command.fontSize,command.paint.fill.get,command.font)
     of DrawKind.beginGroup:builder.beginGroup(command.transform,command.clip)
     of DrawKind.endGroup:builder.endGroup()
-  for entry in frame.interactions:builder.addInteractionInternal(entry)
-  for definition in frame.transitionDefinitionsInternal:builder.addTransitionInternal(definition)
-  builder.finishFrame()
+  let sourceMeta = frame.owned.storageRoot.meta
+  if sourceMeta.logicalBytes > MaxCanvasFrameBytes - builder.bytes:
+    graphicsFail("Canvas owned frame byte quota exceeded")
+  let totalBytes = builder.bytes + sourceMeta.logicalBytes
+  result = builder.finishFrame()
+  result.owned.meta = sourceMeta
+  result.owned.bytes = totalBytes
+
+type PendingSparseChange = object
+  index, order: int
+  command: CanvasCommand
+
+proc validateCommandReplacement(old, replacement: CanvasCommand) =
+  if replacement.kind != old.kind:
+    graphicsFail("presentation command kind changed")
+  case replacement.kind
+  of DrawKind.rectangle:
+    valid(replacement.position)
+    valid(replacement.size)
+    nonnegative(replacement.size.x)
+    nonnegative(replacement.size.y)
+    nonnegative(replacement.radius)
+    valid(replacement.paint)
+  of DrawKind.circle:
+    valid(replacement.center)
+    nonnegative(replacement.radius)
+    valid(replacement.paint)
+  of DrawKind.line:
+    valid(replacement.start)
+    valid(replacement.finish)
+    if replacement.paint.stroke.isNone:
+      graphicsFail("a shape needs fill or stroke")
+    valid(replacement.paint.stroke.get)
+    nonnegative(replacement.paint.strokeWidth)
+  of DrawKind.path:
+    if replacement.path.isNil or replacement.path.segmentCount == 0:
+      graphicsFail("Canvas path is missing or empty")
+    valid(replacement.paint)
+  of DrawKind.text:
+    valid(replacement.position)
+    if replacement.paint.fill.isNone:
+      graphicsFail("a shape needs fill or stroke")
+    valid(replacement.paint.fill.get)
+    if not finite(replacement.fontSize) or replacement.fontSize <= 0:
+      graphicsFail("Canvas font size must be finite and positive")
+    for value in [replacement.text, replacement.font]:
+      if value.len > 1_048_576 or validateUtf8(value) != -1 or '\0' in value:
+        graphicsFail("Canvas text must be bounded, valid UTF-8 without NUL")
+    if replacement.font.len == 0:
+      graphicsFail("Canvas font family is empty")
+  of DrawKind.beginGroup:
+    valid(replacement.transform)
+    if replacement.clip.isSome: valid(replacement.clip.get)
+  of DrawKind.endGroup: discard
+
+const MaxSparseCanvasOverrides = 1024
+proc sparseOverridesAllowed(count, overrides: int): bool =
+  if overrides > MaxSparseCanvasOverrides: return false
+  if overrides > 4 and overrides * 4 > count: return false
+  true
+
+proc sparseFallback(frame: CanvasFrame,
+    changes: openArray[CanvasCommandChange]): CanvasFrame =
+  var commands = newSeqOfCap[CanvasCommand](frame.commandCount)
+  for command in frame.commands: commands.add(command)
+  for change in changes:
+    if change.index < 0 or change.index >= commands.len:
+      graphicsFail("Canvas command index is outside the frame")
+    commands[change.index] = change.command
+  frame.replaceCanvasCommandsInternal(commands)
+
+proc replaceCanvasCommandsSparseInternal*(frame: CanvasFrame,
+    changes: openArray[CanvasCommandChange]): CanvasFrame =
+  ## Reuse the sealed immutable base and validate only the changed commands.
+  if frame.isNil: graphicsFail("Canvas frame is missing")
+  if changes.len == 0: return frame
+  let source = frame.owned
+  let root = storageRoot(source)
+  if changes.len > MaxSparseCanvasOverrides:
+    return sparseFallback(frame, changes)
+  var pending = newSeqOfCap[PendingSparseChange](changes.len)
+  for order, change in changes:
+    if change.index < 0 or change.index >= root.count:
+      graphicsFail("Canvas command index is outside the frame")
+    pending.add(PendingSparseChange(index: change.index, order: order,
+      command: change.command))
+  pending.sort(proc(a, b: PendingSparseChange): int =
+    result = cmp(a.index, b.index)
+    if result == 0: result = cmp(a.order, b.order))
+  var finals: seq[PendingSparseChange]
+  for item in pending:
+    if finals.len > 0 and finals[^1].index == item.index: finals[^1] = item
+    else: finals.add(item)
+  var mergedCount = 0
+  var countI = 0
+  var countJ = 0
+  while countI < source.overrides.len or countJ < finals.len:
+    if countJ >= finals.len or (countI < source.overrides.len and
+        source.overrides[countI].index < finals[countJ].index):
+      inc countI
+    elif countI >= source.overrides.len or finals[countJ].index < source.overrides[countI].index:
+      inc countJ
+    else:
+      inc countI
+      inc countJ
+    inc mergedCount
+  if not sparseOverridesAllowed(root.count, mergedCount):
+    return sparseFallback(frame, changes)
+  var totalBytes = source.bytes
+  var totalSegments = source.segments
+  for change in finals:
+    let old = effectiveCommand(source, change.index)
+    validateCommandReplacement(old, change.command)
+    let previous = commandByteSegments(old)
+    let next = commandByteSegments(change.command)
+    totalBytes += next.bytes - previous.bytes
+    totalSegments += next.segments - previous.segments
+  if totalBytes > MaxCanvasFrameBytes:
+    graphicsFail("Canvas owned frame byte quota exceeded")
+  if totalSegments > MaxCanvasPathSegments:
+    graphicsFail("Canvas path segment quota exceeded")
+  var retainedBytes = root.bytes
+  var mergeI = 0
+  var mergeJ = 0
+  while mergeI < source.overrides.len or mergeJ < finals.len:
+    var command: CanvasCommand
+    if mergeJ >= finals.len or (mergeI < source.overrides.len and
+        source.overrides[mergeI].index < finals[mergeJ].index):
+      command = source.overrides[mergeI].command
+      inc mergeI
+    elif mergeI >= source.overrides.len or finals[mergeJ].index < source.overrides[mergeI].index:
+      command = finals[mergeJ].command
+      inc mergeJ
+    else:
+      command = finals[mergeJ].command
+      inc mergeI
+      inc mergeJ
+    retainedBytes += overrideStorageBytes(command)
+    if retainedBytes > MaxCanvasFrameBytes:
+      return sparseFallback(frame, changes)
+  var merged = newSeq[CanvasCommandChange](mergedCount)
+  var i = 0
+  var j = 0
+  var outIndex = 0
+  while i < source.overrides.len or j < finals.len:
+    if j >= finals.len or (i < source.overrides.len and
+        source.overrides[i].index < finals[j].index):
+      merged[outIndex] = source.overrides[i]
+      inc i
+    elif i >= source.overrides.len or finals[j].index < source.overrides[i].index:
+      merged[outIndex] = CanvasCommandChange(index: finals[j].index, command: finals[j].command)
+      inc j
+    else:
+      merged[outIndex] = CanvasCommandChange(index: finals[j].index, command: finals[j].command)
+      inc i
+      inc j
+    inc outIndex
+  CanvasFrame(owned: CanvasStorage(base: root, overrides: merged, count: root.count,
+    bytes: totalBytes, segments: totalSegments))
+
+proc samePreparationResource(previous, next: CanvasCommand): bool =
+  if previous.kind != next.kind: return false
+  case previous.kind
+  of DrawKind.path:
+    if previous.pathValue.isNil or next.pathValue.isNil:
+      previous.pathValue.isNil and next.pathValue.isNil
+    else:
+      previous.pathValue.owned == next.pathValue.owned
+  of DrawKind.text:
+    previous.textValue == next.textValue and previous.fontValue == next.fontValue and
+      previous.fontSizeValue == next.fontSizeValue
+  of DrawKind.beginGroup:
+    previous.clipValue == next.clipValue
+  else: true
+
+proc framePreparationChangesInternal*(previous, next: CanvasFrame): Option[seq[int]] =
+  ## Sparse command indices when both immutable frames share one validated base
+  ## and changed commands keep native resource identity.
+  if previous.isNil or next.isNil: return none(seq[int])
+  let leftStorage = previous.owned
+  let rightStorage = next.owned
+  if leftStorage.count != rightStorage.count: return none(seq[int])
+  let leftRoot = storageRoot(leftStorage)
+  let rightRoot = storageRoot(rightStorage)
+  if leftRoot != rightRoot: return none(seq[int])
+  var resultIndices: seq[int]
+  var i = 0
+  var j = 0
+  while i < leftStorage.overrides.len or j < rightStorage.overrides.len:
+    let leftIndex = if i < leftStorage.overrides.len: leftStorage.overrides[i].index else: high(int)
+    let rightIndex = if j < rightStorage.overrides.len: rightStorage.overrides[j].index else: high(int)
+    let index = min(leftIndex, rightIndex)
+    let left = effectiveCommand(leftStorage, index)
+    let right = effectiveCommand(rightStorage, index)
+    if left != right:
+      if not samePreparationResource(left, right): return none(seq[int])
+      resultIndices.add(index)
+    if leftIndex == index: inc i
+    if rightIndex == index: inc j
+  some(resultIndices)

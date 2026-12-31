@@ -34,10 +34,11 @@ static uint32_t pathBuckets(int32_t count) {
   while(capacity<(uint32_t)count*2) capacity*=2;
   return capacity;
 }
+typedef LeafCanvasRoundedGeometryResource RoundedGeometry;
 typedef struct NativeCommand {
   LeafCanvasCommandData data;
   ID2D1PathGeometry *path;
-  ID2D1RoundedRectangleGeometry *rounded;
+  RoundedGeometry *rounded;
   IDWriteTextLayout *text;
   ID2D1RectangleGeometry *clip;
   ID2D1Layer *layer;
@@ -51,16 +52,33 @@ typedef struct SceneItemDesc {
   float alpha;
   uint8_t isGroup, uniformAlpha, transformSimple, cacheSafe;
 } SceneItemDesc;
+typedef struct SceneOverride {
+  int32_t index;
+  NativeCommand command;
+} SceneOverride;
+typedef struct SceneItemOverride {
+  int32_t index;
+  SceneItemDesc item;
+} SceneItemOverride;
 struct LeafCanvasScene {
   LeafCanvasSurface *owner;
   LeafCanvasScene *next, *previous;
+  LeafCanvasScene *base;
   NativeCommand *commands;
+  SceneOverride *overrides;
+  int32_t overrideCount, overrideCapacity;
+  SceneItemOverride *itemOverrides;
+  int32_t itemOverrideCount;
   ScenePath *paths, **pathTable;
   uint32_t pathCapacity;
   int32_t count;
   SceneItemDesc *items;
   int32_t itemCount;
   uint64_t fullHash;
+  uint64_t pathBytes;
+  uint64_t roundedBytes;
+  uint32_t refs;
+  bool hasText;
   bool ready;
 };
 typedef enum CacheKind { cacheFull, cacheRun, cacheItem } CacheKind;
@@ -127,6 +145,40 @@ static volatile LONG cacheTargets, cacheBitmaps;
 #define GEO(p) ((ID2D1Geometry*)(p))
 #define RELEASE(p) CALL(((IUnknown*)(p)),Release)
 #define DROP(p, counter) do { if(p) { RELEASE(p); (p)=0; InterlockedDecrement(&(counter)); } } while(0)
+static void dropRoundedGeometry(RoundedGeometry *rounded) {
+  if(!rounded || --rounded->refs>0) return;
+  if(rounded->geometry) { RELEASE((ID2D1RoundedRectangleGeometry*)rounded->geometry);InterlockedDecrement(&geometries); }
+  free(rounded);
+}
+static LeafCanvasScene *sceneRoot(LeafCanvasScene *scene) {
+  return scene && scene->base ? scene->base : scene;
+}
+static const NativeCommand *sceneCommand(const LeafCanvasScene *scene,int32_t index) {
+  if(!scene->base) return &scene->commands[index];
+  const SceneOverride *overrides=scene->overrides;
+  int32_t low=0,high=scene->overrideCount-1;
+  while(low<=high) {
+    const int32_t middle=low+((high-low)>>1);
+    if(overrides[middle].index==index) return &overrides[middle].command;
+    if(overrides[middle].index<index) low=middle+1; else high=middle-1;
+  }
+  return &scene->base->commands[index];
+}
+static const SceneItemDesc *sceneItem(const LeafCanvasScene *scene,int32_t index) {
+  if(!scene->base) return &scene->items[index];
+  const SceneItemOverride *overrides=scene->itemOverrides;
+  int32_t low=0,high=scene->itemOverrideCount-1;
+  while(low<=high) {
+    const int32_t middle=low+((high-low)>>1);
+    if(overrides[middle].index==index) return &overrides[middle].item;
+    if(overrides[middle].index<index) low=middle+1; else high=middle-1;
+  }
+  return &scene->base->items[index];
+}
+static bool sceneHasItems(const LeafCanvasScene *scene) {
+  const LeafCanvasScene *root=scene->base?scene->base:scene;
+  return root->items!=NULL;
+}
 static const GUID factoryIid={0x06152247,0x6f50,0x465a,{0x92,0x45,0x11,0x8b,0xfd,0x3b,0x60,0x07}};
 static const GUID writeIid={0xb859ee5a,0xd838,0x4b5b,{0xa2,0xe8,0x1a,0xdc,0x7d,0x93,0xdb,0x48}};
 static D2D1_POINT_2F point(float x,float y) { return (D2D1_POINT_2F){x,y}; }
@@ -165,6 +217,14 @@ static uint64_t commandHash(const NativeCommand *command,bool skipMatrix,bool no
   h=hashBytes(h,data.matrix,sizeof(data.matrix));
   h=hashU64(h,command->resourceHash);
   return h;
+}
+static bool sameCommandData(const LeafCanvasCommandData *a,const LeafCanvasCommandData *b) {
+  return a->kind==b->kind && a->flags==b->flags &&
+    memcmp(a->values,b->values,sizeof(a->values))==0 &&
+    memcmp(a->fill,b->fill,sizeof(a->fill))==0 &&
+    memcmp(a->stroke,b->stroke,sizeof(a->stroke))==0 &&
+    a->strokeWidth==b->strokeWidth &&
+    memcmp(a->matrix,b->matrix,sizeof(a->matrix))==0;
 }
 
 static HRESULT createTarget(LeafCanvasSurface *surface) {
@@ -231,7 +291,7 @@ static HRESULT renderCommands(ID2D1RenderTarget *target,LeafCanvasSurface *surfa
     CALL(target,PushAxisAlignedClip,&box,D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
   }
   for(int i=start;i<end;++i) {
-    NativeCommand *command=&scene->commands[i];
+    const NativeCommand *command=sceneCommand(scene,i);
     LeafCanvasCommandData local=command->data;
     if(normalizeAlpha) {
       if(local.flags&1) local.fill[3]=1.0f;
@@ -408,7 +468,7 @@ static bool itemBounds(LeafCanvasScene *scene,const SceneItemDesc *item,float *b
   int depth=0;
   bool any=false;
   for(int i=item->start;i<item->end;++i) {
-    NativeCommand *command=&scene->commands[i];
+    const NativeCommand *command=sceneCommand(scene,i);
     const LeafCanvasCommandData *data=&command->data;
     if(data->kind==5) {
       if(depth>=64) return false;
@@ -483,7 +543,7 @@ static bool itemBounds(LeafCanvasScene *scene,const SceneItemDesc *item,float *b
   return true;
 }
 static bool savePreviousItems(LeafCanvasSurface *surface,LeafCanvasScene *scene) {
-  if(scene->itemCount<0 || scene->itemCount>LEAF_CANVAS_PREV_MAX_ITEMS || !scene->items) {
+  if(scene->itemCount<0 || scene->itemCount>LEAF_CANVAS_PREV_MAX_ITEMS || !sceneHasItems(scene)) {
     surface->prevValid=false;
     return false;
   }
@@ -493,8 +553,7 @@ static bool savePreviousItems(LeafCanvasSurface *surface,LeafCanvasScene *scene)
     if(!grown) { surface->prevValid=false;return false; }
     surface->prevItems=grown;surface->prevCapacity=scene->itemCount;
   }
-  if(scene->itemCount) memcpy(surface->prevItems,scene->items,
-    (size_t)scene->itemCount*sizeof(SceneItemDesc));
+  for(int32_t i=0;i<scene->itemCount;++i) surface->prevItems[i]=*sceneItem(scene,i);
   surface->prevCount=scene->itemCount;
   surface->prevFullHash=scene->fullHash;
   surface->prevValid=true;
@@ -508,6 +567,56 @@ static bool sameCacheParams(const CacheParams *a,const CacheParams *b) {
   if(memcmp(&a->designWidth,&b->designWidth,sizeof(float))!=0) return false;
   if(memcmp(&a->designHeight,&b->designHeight,sizeof(float))!=0) return false;
   return true;
+}
+static void fillSceneItem(const LeafCanvasScene *scene,SceneItemDesc *item,
+    int32_t start,int32_t end,bool isGroup) {
+  item->start=start;item->end=end;item->isGroup=isGroup?1:0;
+  if(isGroup) {
+    const LeafCanvasCommandData *data=&sceneCommand(scene,start)->data;
+    for(int k=0;k<6;++k) item->matrix[k]=data->matrix[k];
+    item->transformSimple=(fabsf(item->matrix[1])<1e-6f && fabsf(item->matrix[2])<1e-6f &&
+      item->matrix[0]>0.0f && item->matrix[3]>0.0f)?1:0;
+  } else {
+    item->matrix[0]=1.0f;item->matrix[1]=0.0f;item->matrix[2]=0.0f;
+    item->matrix[3]=1.0f;item->matrix[4]=0.0f;item->matrix[5]=0.0f;
+    item->transformSimple=1;
+  }
+  int paintUnits=0;int firstPaint=-1;bool safe=true;
+  for(int32_t k=start;k<end;++k) {
+    const LeafCanvasCommandData *data=&sceneCommand(scene,k)->data;
+    if(data->kind==4 || ((data->flags&2)&&data->strokeWidth>0)) safe=false;
+    const int paints=((data->flags&1)?1:0)+((data->flags&2)?1:0);
+    if(paints>0) {
+      paintUnits+=paints;
+      if(firstPaint<0) firstPaint=k;
+    }
+  }
+  uint64_t exactHash=14695981039346656037ULL;
+  uint64_t bodyHash=14695981039346656037ULL;
+  uint64_t noAlphaHash=14695981039346656037ULL;
+  float alpha=1.0f;
+  for(int32_t k=start;k<end;++k) {
+    const NativeCommand *command=sceneCommand(scene,k);
+    const bool skipMatrix=isGroup && k==start && command->data.kind==5;
+    const uint64_t exactCommand=commandHash(command,false,false);
+    const uint64_t bodyCommand=skipMatrix?commandHash(command,true,false):exactCommand;
+    exactHash=hashU64(exactHash,exactCommand);
+    bodyHash=hashU64(bodyHash,bodyCommand);
+    if(paintUnits==1) {
+      const uint64_t normalized=paintUnits==1 && k==firstPaint?
+        commandHash(command,skipMatrix,true):bodyCommand;
+      noAlphaHash=hashU64(noAlphaHash,normalized);
+      if(k==firstPaint) {
+        const LeafCanvasCommandData *data=&command->data;
+        alpha=(data->flags&1)?data->fill[3]:data->stroke[3];
+      }
+    }
+  }
+  if(paintUnits!=1) noAlphaHash=0;
+  item->exactHash=exactHash;item->bodyHash=bodyHash;item->noAlphaHash=noAlphaHash;
+  item->cacheSafe=safe?1:0;
+  item->uniformAlpha=(safe && paintUnits==1)?1:0;
+  item->alpha=alpha;
 }
 static HRESULT buildSceneItems(LeafCanvasScene *scene) {
   int32_t itemCount=0;
@@ -532,10 +641,9 @@ static HRESULT buildSceneItems(LeafCanvasScene *scene) {
     if(!items) return E_OUTOFMEMORY;
   }
   int32_t index=0;
-  uint64_t fullHash=14695981039346656037ULL;
+  uint64_t fullHash=0;
   for(int32_t i=0;i<scene->count;) {
-    int32_t start=i,end;
-    bool isGroup=false;
+    int32_t end;bool isGroup=false;
     if(scene->commands[i].data.kind==5) {
       isGroup=true;int depth=1;int32_t j=i+1;
       while(j<scene->count) {
@@ -546,57 +654,51 @@ static HRESULT buildSceneItems(LeafCanvasScene *scene) {
       }
       end=j;
     } else end=i+1;
-    SceneItemDesc *item=&items[index++];
-    item->start=start;item->end=end;item->isGroup=isGroup?1:0;
-    if(isGroup) {
-      for(int k=0;k<6;++k) item->matrix[k]=scene->commands[start].data.matrix[k];
-      item->transformSimple=(fabsf(item->matrix[1])<1e-6f && fabsf(item->matrix[2])<1e-6f &&
-        item->matrix[0]>0.0f && item->matrix[3]>0.0f)?1:0;
-    } else {
-      item->matrix[0]=1.0f;item->matrix[1]=0.0f;item->matrix[2]=0.0f;
-      item->matrix[3]=1.0f;item->matrix[4]=0.0f;item->matrix[5]=0.0f;
-      item->transformSimple=1;
-    }
-    int paintUnits=0;int firstPaint=-1;bool safe=true;
-    for(int32_t k=start;k<end;++k) {
-      const LeafCanvasCommandData *data=&scene->commands[k].data;
-      if(data->kind==4 || ((data->flags&2)&&data->strokeWidth>0)) safe=false;
-      const int paints=((data->flags&1)?1:0)+((data->flags&2)?1:0);
-      if(paints>0) {
-        paintUnits+=paints;
-        if(firstPaint<0) firstPaint=k;
-      }
-    }
-    uint64_t exactHash=14695981039346656037ULL;
-    uint64_t bodyHash=14695981039346656037ULL;
-    uint64_t noAlphaHash=14695981039346656037ULL;
-    float alpha=1.0f;
-    for(int32_t k=start;k<end;++k) {
-      NativeCommand *command=&scene->commands[k];
-      const bool skipMatrix=isGroup && k==start && command->data.kind==5;
-      const uint64_t exactCommand=commandHash(command,false,false);
-      const uint64_t bodyCommand=skipMatrix?commandHash(command,true,false):exactCommand;
-      exactHash=hashU64(exactHash,exactCommand);
-      bodyHash=hashU64(bodyHash,bodyCommand);
-      if(paintUnits==1) {
-        const uint64_t normalized=paintUnits==1 && k==firstPaint?
-          commandHash(command,skipMatrix,true):bodyCommand;
-        noAlphaHash=hashU64(noAlphaHash,normalized);
-        if(k==firstPaint) {
-          const LeafCanvasCommandData *data=&command->data;
-          alpha=(data->flags&1)?data->fill[3]:data->stroke[3];
-        }
-      }
-    }
-    if(paintUnits!=1) noAlphaHash=0;
-    item->exactHash=exactHash;item->bodyHash=bodyHash;item->noAlphaHash=noAlphaHash;
-    item->cacheSafe=safe?1:0;
-    item->uniformAlpha=(safe && paintUnits==1)?1:0;
-    item->alpha=alpha;
-    fullHash=hashU64(fullHash,exactHash);
+    int32_t itemIndex=index++;
+    SceneItemDesc *item=&items[itemIndex];
+    fillSceneItem(scene,item,i,end,isGroup);
+    fullHash+=leaf_canvas_mix_item((uint32_t)itemIndex,item->exactHash);
     i=end;
   }
   scene->items=items;scene->itemCount=itemCount;scene->fullHash=fullHash;
+  return S_OK;
+}
+static int32_t itemIndexForCommand(const LeafCanvasScene *root,int32_t commandIndex) {
+  int32_t low=0,high=root->itemCount-1,result=-1;
+  while(low<=high) {
+    int32_t middle=low+((high-low)>>1);
+    if(root->items[middle].start<=commandIndex) { result=middle;low=middle+1; }
+    else high=middle-1;
+  }
+  return result;
+}
+static HRESULT buildDerivedSceneItems(LeafCanvasScene *scene) {
+  const LeafCanvasScene *root=scene->base;
+  if(!root->items) return S_OK;
+  scene->itemCount=root->itemCount;
+  int32_t capacity=scene->overrideCount;
+  int32_t *affected=capacity?(int32_t*)malloc((size_t)capacity*sizeof(int32_t)):NULL;
+  if(capacity && !affected) return E_OUTOFMEMORY;
+  int32_t count=0;
+  for(int32_t i=0;i<scene->overrideCount;++i) {
+    int32_t item=itemIndexForCommand(root,scene->overrides[i].index);
+    if(item<0) { free(affected);return E_INVALIDARG; }
+    if(count==0 || affected[count-1]!=item) affected[count++]=item;
+  }
+  scene->fullHash=root->fullHash;
+  if(count>0) {
+    scene->itemOverrides=(SceneItemOverride*)calloc((size_t)count,sizeof(SceneItemOverride));
+    if(!scene->itemOverrides) { free(affected);return E_OUTOFMEMORY; }
+    scene->itemOverrideCount=count;
+    for(int32_t i=0;i<count;++i) {
+      const SceneItemDesc *bounds=&root->items[affected[i]];
+      scene->itemOverrides[i].index=affected[i];
+      fillSceneItem(scene,&scene->itemOverrides[i].item,bounds->start,bounds->end,bounds->isGroup!=0);
+      scene->fullHash=leaf_canvas_replace_item_hash(scene->fullHash,(uint32_t)affected[i],
+        bounds->exactHash,scene->itemOverrides[i].item.exactHash);
+    }
+  }
+  free(affected);
   return S_OK;
 }
 int32_t leaf_canvas_new(void *window,int32_t software,LeafCanvasSurface **output) {
@@ -637,25 +739,58 @@ int32_t leaf_canvas_new(void *window,int32_t software,LeafCanvasSurface **output
   if(FAILED(status)) { leaf_canvas_release(surface); return status; }
   *output=surface; return S_OK;
 }
+static HRESULT createRoundedGeometry(LeafCanvasScene *scene,const LeafCanvasCommandData *data,
+    RoundedGeometry **output) {
+  *output=NULL;
+  if(data->kind!=0 || !(data->flags&8)) return S_OK;
+  RoundedGeometry *resource=(RoundedGeometry*)calloc(1,sizeof(RoundedGeometry));
+  if(!resource) return E_OUTOFMEMORY;
+  D2D1_ROUNDED_RECT box={rectangle(data->values[0],data->values[1],
+    data->values[0]+data->values[2],data->values[1]+data->values[3]),data->values[4],data->values[4]};
+  ID2D1RoundedRectangleGeometry *geometry=NULL;
+  HRESULT status=CALL(scene->owner->factory,CreateRoundedRectangleGeometry,&box,&geometry);
+  if(FAILED(status) || !geometry) {
+    if(geometry) RELEASE(geometry);
+    free(resource);
+    return FAILED(status)?status:E_OUTOFMEMORY;
+  }
+  resource->geometry=(void*)geometry;
+  InterlockedIncrement(&geometries);
+  resource->refs=1;
+  *output=resource;
+  return S_OK;
+}
 void leaf_canvas_scene_release(LeafCanvasScene *scene) {
   if(!scene) return;
-  for(int32_t i=0;i<scene->count;++i) {
-    NativeCommand *command=&scene->commands[i];
-    DROP(command->rounded,geometries); DROP(command->text,textLayouts);
-    DROP(command->clip,geometries); DROP(command->layer,layers);
+  if(scene->refs>1) { scene->refs--;return; }
+  LeafCanvasScene *base=scene->base;
+  if(base) {
+    for(int32_t i=0;i<scene->overrideCount;++i)
+      dropRoundedGeometry(scene->overrides[i].command.rounded);
+  } else {
+    for(int32_t i=0;i<scene->count;++i) {
+      NativeCommand *command=&scene->commands[i];
+      dropRoundedGeometry(command->rounded);
+      DROP(command->text,textLayouts);
+      DROP(command->clip,geometries); DROP(command->layer,layers);
+    }
+    while(scene->paths) {
+      ScenePath *entry=scene->paths;scene->paths=entry->next;
+      PathKey *key=entry->key;
+      if(--key->refs==0) { DROP(key->geometry,geometries);free(key); }
+      free(entry);
+    }
+    free(scene->pathTable);
+    free(scene->items);
+    free(scene->commands);
   }
+  free(scene->overrides);
+  free(scene->itemOverrides);
   if(scene->previous) scene->previous->next=scene->next;
-  else scene->owner->scenes=scene->next;
+  else if(scene->owner) scene->owner->scenes=scene->next;
   if(scene->next) scene->next->previous=scene->previous;
-  while(scene->paths) {
-    ScenePath *entry=scene->paths;scene->paths=entry->next;
-    PathKey *key=entry->key;
-    if(--key->refs==0) { DROP(key->geometry,geometries);free(key); }
-    free(entry);
-  }
-  free(scene->pathTable);
-  free(scene->items);
-  free(scene->commands); free(scene); InterlockedDecrement(&scenes);
+  free(scene); InterlockedDecrement(&scenes);
+  if(base) leaf_canvas_scene_release(base);
 }
 void leaf_canvas_release(LeafCanvasSurface *surface) {
   if(!surface) return;
@@ -666,8 +801,12 @@ void leaf_canvas_release(LeafCanvasSurface *surface) {
   DROP(surface->write,factories); DROP(surface->factory,factories);
   free(surface); InterlockedDecrement(&surfaces);
 }
+_Static_assert(sizeof(ScenePath)+sizeof(PathKey)>=sizeof(RoundedGeometry),
+  "per-command pool reserve must cover one rounded wrapper");
 uint64_t leaf_canvas_scene_bytes(int32_t count) {
   if(count<0 || count>100000) return UINT64_MAX;
+  // Per-command path-pool reserve also bounds an optional RoundedGeometry wrapper;
+  // retained/derived helpers charge the actual wrapper pointers in roundedBytes.
   return sizeof(LeafCanvasScene)+(uint64_t)count*(sizeof(NativeCommand)+sizeof(ScenePath)+sizeof(PathKey))+
     (uint64_t)pathBuckets(count)*sizeof(ScenePath*);
 }
@@ -675,32 +814,170 @@ uint64_t leaf_canvas_scene_cache_bytes(int32_t count) {
   if(count<0 || count>100000) return UINT64_MAX;
   return (uint64_t)count*sizeof(SceneItemDesc);
 }
+static void insertScene(LeafCanvasSurface *surface,LeafCanvasScene *scene) {
+  scene->next=surface->scenes;
+  if(scene->next) scene->next->previous=scene;
+  surface->scenes=scene;
+  InterlockedIncrement(&scenes);
+}
+static uint64_t sceneOwnUpperBytes(const LeafCanvasScene *scene) {
+  uint64_t storage=0;
+  if(scene->base) {
+    storage=(uint64_t)scene->overrideCapacity*sizeof(SceneOverride)+
+      (uint64_t)scene->itemOverrideCount*sizeof(SceneItemOverride);
+  } else {
+    storage=(uint64_t)scene->count*sizeof(NativeCommand)+scene->pathBytes;
+    if(scene->pathTable) storage+=(uint64_t)scene->pathCapacity*sizeof(ScenePath*);
+    if(scene->items) storage+=(uint64_t)scene->itemCount*sizeof(SceneItemDesc);
+  }
+  return leaf_canvas_scene_owned_sum(sizeof(LeafCanvasScene),storage,scene->roundedBytes);
+}
+uint64_t leaf_canvas_scene_retained_bytes(const LeafCanvasScene *scene) {
+  if(!scene) return 0;
+  uint64_t total=sceneOwnUpperBytes(scene);
+  if(scene->base) total+=leaf_canvas_scene_retained_bytes(scene->base);
+  return total;
+}
+uint64_t leaf_canvas_scene_derived_bytes(const LeafCanvasScene *accepted,int32_t changes) {
+  if(!accepted || changes<0) return UINT64_MAX;
+  uint64_t total=leaf_canvas_scene_retained_bytes(accepted);
+  total+=leaf_canvas_scene_derived_extra_sum(sizeof(LeafCanvasScene),(uint64_t)changes,
+    sizeof(SceneOverride),sizeof(SceneItemOverride),sizeof(RoundedGeometry));
+  return total;
+}
 int32_t leaf_canvas_scene_new(LeafCanvasSurface *surface,int32_t count,LeafCanvasScene **output) {
   if(!surface || !output || count<0 || count>100000) return E_INVALIDARG;
   *output=NULL;
-  LeafCanvasScene *scene=calloc(1,sizeof(LeafCanvasScene));
+  LeafCanvasScene *scene=(LeafCanvasScene*)calloc(1,sizeof(LeafCanvasScene));
   if(!scene) return E_OUTOFMEMORY;
   if(count) {
-    scene->commands=calloc(count,sizeof(NativeCommand));
+    scene->commands=(NativeCommand*)calloc((size_t)count,sizeof(NativeCommand));
     if(!scene->commands) { free(scene); return E_OUTOFMEMORY; }
   }
-  scene->count=count;scene->owner=surface;scene->next=surface->scenes;
-  if(scene->next) scene->next->previous=scene;
-  surface->scenes=scene; InterlockedIncrement(&scenes); *output=scene;
+  scene->count=count;scene->owner=surface;scene->refs=1;
+  insertScene(surface,scene); *output=scene;
+  return S_OK;
+}
+int32_t leaf_canvas_scene_derive(LeafCanvasSurface *surface,LeafCanvasScene *accepted,
+    int32_t count,int32_t changes,LeafCanvasScene **output) {
+  if(!surface || !output || !accepted || accepted->owner!=surface || !accepted->ready ||
+      count!=accepted->count || count<0 || changes<0) return E_INVALIDARG;
+  *output=NULL;
+  LeafCanvasScene *root=sceneRoot(accepted);
+  int32_t copyCount=accepted->base?accepted->overrideCount:0;
+  int32_t capacity=copyCount+changes;
+  if(capacity>count) capacity=count;
+  LeafCanvasScene *scene=(LeafCanvasScene*)calloc(1,sizeof(LeafCanvasScene));
+  if(!scene) return E_OUTOFMEMORY;
+  scene->owner=surface;scene->base=root;scene->count=count;scene->refs=1;
+  scene->overrideCapacity=capacity;
+  if(scene->overrideCapacity>0) {
+    scene->overrides=(SceneOverride*)calloc((size_t)scene->overrideCapacity,sizeof(SceneOverride));
+    if(!scene->overrides) { free(scene);return E_OUTOFMEMORY; }
+  }
+  insertScene(surface,scene);
+  root->refs++;
+  int32_t kept=0;
+  for(int32_t i=0;i<copyCount;++i) {
+    const SceneOverride *source=&accepted->overrides[i];
+    const NativeCommand *baseCommand=&root->commands[source->index];
+    if(sameCommandData(&source->command.data,&baseCommand->data) &&
+        source->command.resourceHash==baseCommand->resourceHash) continue;
+    SceneOverride *target=&scene->overrides[kept++];
+    target->index=source->index;
+    target->command=source->command;
+    target->command.path=baseCommand->path;
+    target->command.text=baseCommand->text;
+    target->command.clip=baseCommand->clip;
+    target->command.layer=baseCommand->layer;
+    if(target->command.rounded) {
+      target->command.rounded->refs++;
+      if(target->command.rounded!=baseCommand->rounded)
+        scene->roundedBytes+=sizeof(RoundedGeometry);
+    }
+  }
+  scene->overrideCount=kept;
+  *output=scene;
+  return S_OK;
+}
+int32_t leaf_canvas_scene_derive_set(LeafCanvasScene *scene,int32_t index,
+    const LeafCanvasCommandData *data) {
+  if(!scene || !scene->base || !data || index<0 || index>=scene->count ||
+      data->kind<0 || data->kind>6 || scene->ready) return E_INVALIDARG;
+  const NativeCommand *baseCommand=&scene->base->commands[index];
+  if(!baseCommand->initialized || data->kind!=baseCommand->data.kind) return E_INVALIDARG;
+  if(data->kind==5 && ((data->flags&4)!=(baseCommand->data.flags&4) ||
+      memcmp(data->values,baseCommand->data.values,4*sizeof(float))!=0)) return E_INVALIDARG;
+  int32_t low=0,high=scene->overrideCount-1;
+  while(low<=high) {
+    int32_t middle=low+((high-low)>>1);
+    if(scene->overrides[middle].index==index) { low=middle;break; }
+    if(scene->overrides[middle].index<index) low=middle+1; else high=middle-1;
+  }
+  bool existing=low<scene->overrideCount && scene->overrides[low].index==index;
+  if(sameCommandData(data,&baseCommand->data)) {
+    if(existing) {
+      RoundedGeometry *removed=scene->overrides[low].command.rounded;
+      if(removed && removed!=baseCommand->rounded)
+        scene->roundedBytes-=sizeof(RoundedGeometry);
+      dropRoundedGeometry(removed);
+      if(low+1<scene->overrideCount)
+        memmove(&scene->overrides[low],&scene->overrides[low+1],
+          (size_t)(scene->overrideCount-low-1)*sizeof(SceneOverride));
+      scene->overrideCount--;
+    }
+    return S_OK;
+  }
+  if(!existing) {
+    if(scene->overrideCount>=scene->overrideCapacity) {
+      int32_t next=scene->overrideCapacity?scene->overrideCapacity*2:4;
+      if(next>scene->count) next=scene->count;
+      if(next<=scene->overrideCount) return E_OUTOFMEMORY;
+      SceneOverride *grown=(SceneOverride*)realloc(scene->overrides,(size_t)next*sizeof(SceneOverride));
+      if(!grown) return E_OUTOFMEMORY;
+      scene->overrides=grown;scene->overrideCapacity=next;
+    }
+    if(low<scene->overrideCount)
+      memmove(&scene->overrides[low+1],&scene->overrides[low],(size_t)(scene->overrideCount-low)*sizeof(SceneOverride));
+    memset(&scene->overrides[low],0,sizeof(SceneOverride));
+    scene->overrides[low].index=index;
+    scene->overrideCount++;
+  }
+  NativeCommand *target=&scene->overrides[low].command;
+  RoundedGeometry *oldRounded=target->rounded;
+  RoundedGeometry *newRounded=NULL;
+  if(data->kind==0 && (data->flags&8)) {
+    if(existing && oldRounded && memcmp(data->values,target->data.values,5*sizeof(float))==0) {
+      newRounded=oldRounded;
+    } else if(baseCommand->rounded && memcmp(data->values,baseCommand->data.values,5*sizeof(float))==0) {
+      newRounded=baseCommand->rounded;newRounded->refs++;
+    } else {
+      HRESULT status=createRoundedGeometry(scene,data,&newRounded);
+      if(FAILED(status)) return status;
+    }
+  }
+  target->data=*data;target->initialized=true;
+  target->path=baseCommand->path;target->text=baseCommand->text;
+  target->clip=baseCommand->clip;target->layer=baseCommand->layer;
+  target->rounded=newRounded;target->resourceHash=baseCommand->resourceHash;
+  if(oldRounded && oldRounded!=baseCommand->rounded)
+    scene->roundedBytes-=sizeof(RoundedGeometry);
+  if(newRounded && newRounded!=baseCommand->rounded)
+    scene->roundedBytes+=sizeof(RoundedGeometry);
+  if(oldRounded && oldRounded!=newRounded) dropRoundedGeometry(oldRounded);
   return S_OK;
 }
 int32_t leaf_canvas_scene_set(LeafCanvasScene *scene,int32_t index,const LeafCanvasCommandData *data) {
-  if(!scene || !data || index<0 || index>=scene->count || data->kind<0 || data->kind>6 || scene->ready) return E_INVALIDARG;
+  if(!scene || scene->base || !data || index<0 || index>=scene->count || data->kind<0 || data->kind>6 || scene->ready) return E_INVALIDARG;
   NativeCommand *command=&scene->commands[index];
   if(command->initialized) return E_UNEXPECTED;
   command->data=*data;command->initialized=true;
   command->resourceHash=0;
+  if(data->kind==4) scene->hasText=true;
   if(data->kind==0 && (data->flags&8)) {
-    D2D1_ROUNDED_RECT box={rectangle(data->values[0],data->values[1],
-      data->values[0]+data->values[2],data->values[1]+data->values[3]),data->values[4],data->values[4]};
-    HRESULT status=CALL(scene->owner->factory,CreateRoundedRectangleGeometry,&box,&command->rounded);
-    if(command->rounded) InterlockedIncrement(&geometries);
+    HRESULT status=createRoundedGeometry(scene,data,&command->rounded);
     if(FAILED(status)) return status;
+    if(command->rounded) scene->roundedBytes+=sizeof(RoundedGeometry);
   }
   if(data->kind==5 && (data->flags&4)) {
     D2D1_RECT_F box=rectangle(data->values[0],data->values[1],data->values[0]+data->values[2],data->values[1]+data->values[3]);
@@ -730,7 +1007,7 @@ static ScenePath **pathSlot(LeafCanvasScene *scene,const LeafCanvasPathSegment *
 }
 int32_t leaf_canvas_scene_path(LeafCanvasScene *scene,LeafCanvasScene *accepted,int32_t index,
     const LeafCanvasPathSegment *data,int32_t count,int32_t evenOdd) {
-  if(!scene || index<0 || index>=scene->count || !data || count<=0 || count>250000 || scene->ready ||
+  if(!scene || scene->base || index<0 || index>=scene->count || !data || count<=0 || count>250000 || scene->ready ||
       (accepted && (accepted->owner!=scene->owner || !accepted->ready))) return E_INVALIDARG;
   NativeCommand *command=&scene->commands[index];
   if(!command->initialized || command->data.kind!=3 || command->path) return E_UNEXPECTED;
@@ -765,6 +1042,7 @@ int32_t leaf_canvas_scene_path(LeafCanvasScene *scene,LeafCanvasScene *accepted,
     memcpy(key->segments,data,bytes);
   }
   entry->key=key;entry->next=scene->paths;scene->paths=entry;
+  scene->pathBytes+=sizeof(ScenePath)+sizeof(PathKey)+bytes;
   if(previous && *previous) {
     command->path=key->geometry;
     if(cell) *cell=entry;
@@ -808,7 +1086,7 @@ int32_t leaf_canvas_scene_path(LeafCanvasScene *scene,LeafCanvasScene *accepted,
   return status;
 }
 int32_t leaf_canvas_scene_text(LeafCanvasScene *scene,int32_t index,const uint16_t *text,int32_t count,const uint16_t *font,float size) {
-  if(!scene || index<0 || index>=scene->count || !text || !font || count<0 || size<=0 || scene->ready) return E_INVALIDARG;
+  if(!scene || scene->base || index<0 || index>=scene->count || !text || !font || count<0 || size<=0 || scene->ready) return E_INVALIDARG;
   NativeCommand *command=&scene->commands[index];
   if(!command->initialized || command->data.kind!=4 || command->text) return E_UNEXPECTED;
   uint64_t hash=14695981039346656037ULL;
@@ -828,6 +1106,28 @@ int32_t leaf_canvas_scene_text(LeafCanvasScene *scene,int32_t index,const uint16
 }
 int32_t leaf_canvas_scene_ready(LeafCanvasScene *scene) {
   if(!scene || scene->ready) return E_INVALIDARG;
+  if(scene->base) {
+    if(!scene->base->ready) return E_INVALIDARG;
+    for(int32_t i=0;i<scene->overrideCount;++i) {
+      const SceneOverride *entry=&scene->overrides[i];
+      if(entry->index<0 || entry->index>=scene->count || !entry->command.initialized ||
+          entry->command.data.kind!=scene->base->commands[entry->index].data.kind) return E_INVALIDARG;
+    }
+    if(scene->owner->cacheEnabled) {
+      HRESULT status=buildDerivedSceneItems(scene);
+      if(FAILED(status)) return status;
+    }
+    if(scene->overrideCapacity>scene->overrideCount) {
+      if(scene->overrideCount==0) {
+        free(scene->overrides);scene->overrides=NULL;scene->overrideCapacity=0;
+      } else {
+        SceneOverride *shrunk=(SceneOverride*)realloc(scene->overrides,
+          (size_t)scene->overrideCount*sizeof(SceneOverride));
+        if(shrunk) { scene->overrides=shrunk;scene->overrideCapacity=scene->overrideCount; }
+      }
+    }
+    scene->ready=true;return S_OK;
+  }
   int depth=0;
   for(int i=0;i<scene->count;++i) {
     NativeCommand *command=&scene->commands[i];
@@ -846,7 +1146,7 @@ int32_t leaf_canvas_scene_contains(LeafCanvasScene *scene,int32_t index,float x,
   if(!inside) return E_POINTER;
   *inside=0;
   if(!scene || !scene->ready || index<0 || index>=scene->count) return E_INVALIDARG;
-  NativeCommand *command=&scene->commands[index];
+  const NativeCommand *command=sceneCommand(scene,index);
   if(command->data.kind==4) {
     if(!command->text || !(command->data.flags&1) || command->data.fill[3]<=0) return S_OK;
     BOOL trailing=FALSE, inLayout=FALSE;
@@ -858,7 +1158,7 @@ int32_t leaf_canvas_scene_contains(LeafCanvasScene *scene,int32_t index,float x,
   }
   ID2D1Geometry *geometry=NULL;
   if(command->data.kind==3 && command->path) geometry=GEO(command->path);
-  else if(command->data.kind==0 && command->rounded) geometry=GEO(command->rounded);
+  else if(command->data.kind==0 && command->rounded) geometry=GEO(command->rounded->geometry);
   else return E_INVALIDARG;
   BOOL contains=FALSE;
   HRESULT status=S_OK;
@@ -911,25 +1211,32 @@ static bool prepareItemCache(LeafCanvasSurface *surface,LeafCanvasScene *scene,c
 }
 static uint64_t runKey(const LeafCanvasScene *scene,int32_t first,int32_t last) {
   uint64_t key=14695981039346656037ULL;
-  for(int32_t i=first;i<=last;++i) key=hashU64(key,scene->items[i].exactHash);
+  for(int32_t i=first;i<=last;++i) key=hashU64(key,sceneItem(scene,i)->exactHash);
   return key;
 }
+static const LeafCanvasScene *sceneRootConst(const LeafCanvasScene *scene) {
+  return scene->base?scene->base:scene;
+}
+static bool sceneHasAnyText(const LeafCanvasScene *scene) {
+  return sceneRootConst(scene)->hasText;
+}
 static bool rangeHasText(const LeafCanvasScene *scene,int32_t start,int32_t end) {
+  if(!sceneHasAnyText(scene)) return false;
   for(int32_t i=start;i<end;++i)
-    if(scene->commands[i].data.kind==4) return true;
+    if(sceneCommand(scene,i)->data.kind==4) return true;
   return false;
 }
 static bool prepareRunCache(LeafCanvasSurface *surface,LeafCanvasScene *scene,int32_t first,int32_t last,
     uint64_t key,const D2D1_MATRIX_3X2_F *pixelMatrix,uint32_t width,uint32_t height) {
   // Transparent interval targets cannot preserve DirectWrite ClearType; keep
   // content containing text on the direct path.
-  if(rangeHasText(scene,scene->items[first].start,scene->items[last].end)) return false;
+  if(rangeHasText(scene,sceneItem(scene,first)->start,sceneItem(scene,last)->end)) return false;
   if(findCache(surface,cacheRun,key,false,width,height)) return true;
   CachedBitmap *entry=NULL;
   // Run bitmaps stay transparent/unclipped; the single design clip is applied
   // once by renderContent when compositing all runs and items.
   HRESULT status=renderToEntry(surface,scene,cacheRun,key,false,width,height,
-    scene->items[first].start,scene->items[last].end,pixelMatrix,false,false,0,0,
+    sceneItem(scene,first)->start,sceneItem(scene,last)->end,pixelMatrix,false,false,0,0,
     false,NULL,NULL,&entry);
   return SUCCEEDED(status) && entry!=NULL;
 }
@@ -945,13 +1252,13 @@ static HRESULT renderContent(LeafCanvasSurface *surface,LeafCanvasScene *scene,I
     return S_OK;
   }
   if(surface->cacheEnabled && surface->prevValid && surface->prevCount==scene->itemCount &&
-      scene->items!=NULL && scene->itemCount>0 &&
+      sceneHasItems(scene) && scene->itemCount>0 &&
       scene->itemCount<=LEAF_CANVAS_PREV_MAX_ITEMS) {
     int32_t changedCount=0;
     int32_t runCount=0;
     bool inRun=false;
     for(int32_t i=0;i<scene->itemCount;++i) {
-      bool same=surface->prevItems[i].exactHash==scene->items[i].exactHash;
+      bool same=surface->prevItems[i].exactHash==sceneItem(scene,i)->exactHash;
       if(!same) changedCount++;
       else if(!inRun) { runCount++;inRun=true; }
       if(!same) inRun=false;
@@ -963,16 +1270,16 @@ static HRESULT renderContent(LeafCanvasSurface *surface,LeafCanvasScene *scene,I
       D2D1_MATRIX_3X2_F pixelMatrix=multiply(matrix,&pixelScale);
       int32_t i=0;
       while(i<scene->itemCount) {
-        bool same=surface->prevItems[i].exactHash==scene->items[i].exactHash;
+        bool same=surface->prevItems[i].exactHash==sceneItem(scene,i)->exactHash;
         if(same) {
           int32_t runEnd=i;
           while(runEnd+1<scene->itemCount &&
-              surface->prevItems[runEnd+1].exactHash==scene->items[runEnd+1].exactHash) runEnd++;
+              surface->prevItems[runEnd+1].exactHash==sceneItem(scene,runEnd+1)->exactHash) runEnd++;
           uint64_t key=runKey(scene,i,runEnd);
           if(prepareRunCache(surface,scene,i,runEnd,key,&pixelMatrix,width,height)) anyCache=true;
           i=runEnd+1;
         } else {
-          const SceneItemDesc *current=&scene->items[i];
+          const SceneItemDesc *current=sceneItem(scene,i);
           const SceneItemDesc *previous=&surface->prevItems[i];
           bool normalized=false;
           bool eligible=false;
@@ -996,11 +1303,11 @@ static HRESULT renderContent(LeafCanvasSurface *surface,LeafCanvasScene *scene,I
         }
         i=0;
         while(i<scene->itemCount) {
-          bool same=surface->prevItems[i].exactHash==scene->items[i].exactHash;
+          bool same=surface->prevItems[i].exactHash==sceneItem(scene,i)->exactHash;
           if(same) {
             int32_t runEnd=i;
             while(runEnd+1<scene->itemCount &&
-                surface->prevItems[runEnd+1].exactHash==scene->items[runEnd+1].exactHash) runEnd++;
+                surface->prevItems[runEnd+1].exactHash==sceneItem(scene,runEnd+1)->exactHash) runEnd++;
             uint64_t key=runKey(scene,i,runEnd);
             CachedBitmap *entry=findCache(surface,cacheRun,key,false,width,height);
             if(entry) {
@@ -1008,14 +1315,14 @@ static HRESULT renderContent(LeafCanvasSurface *surface,LeafCanvasScene *scene,I
               drawFullBitmap(target,entry,dpi);
             } else {
               HRESULT status=renderCommands(target,surface,scene,
-                scene->items[i].start,scene->items[runEnd].end,&matrixValue,false,false,true,false,
+                sceneItem(scene,i)->start,sceneItem(scene,runEnd)->end,&matrixValue,false,false,true,false,
                 designWidth,designHeight,brush);
               surface->directDraws++;
               if(FAILED(status)) { if(designClip) CALL(target,PopAxisAlignedClip);return status; }
             }
             i=runEnd+1;
           } else {
-            const SceneItemDesc *current=&scene->items[i];
+            const SceneItemDesc *current=sceneItem(scene,i);
             const SceneItemDesc *previous=&surface->prevItems[i];
             CachedBitmap *entry=NULL;
             bool normalized=false;
@@ -1094,8 +1401,8 @@ int32_t leaf_canvas_draw(LeafCanvasSurface *surface,LeafCanvasScene *scene,int32
   ID2D1RenderTarget *target=RT(surface->target);
   CALL(target,SetDpi,dpi,dpi);
   CachedBitmap *fullEntry=NULL;
-  const bool sceneHasText=rangeHasText(scene,0,scene->count);
-  if(surface->cacheEnabled && !sceneHasText && scene->items && scene->itemCount>0) {
+  const bool sceneHasText=sceneHasAnyText(scene);
+  if(surface->cacheEnabled && !sceneHasText && sceneHasItems(scene) && scene->itemCount>0) {
     CachedBitmap *full=findCache(surface,cacheFull,scene->fullHash,false,width,height);
     if(full) {
       surface->cacheHits++;
@@ -1158,12 +1465,18 @@ int32_t leaf_canvas_rebuild(LeafCanvasSurface *surface) {
   clearCaches(surface);
   surface->cacheParamsValid=false;
   surface->prevValid=false;
-  for(LeafCanvasScene *scene=surface->scenes;scene;scene=scene->next)
-    for(int i=0;i<scene->count;++i) { NativeCommand *command=&scene->commands[i];DROP(command->layer,layers); }
+  for(LeafCanvasScene *scene=surface->scenes;scene;scene=scene->next) {
+    if(scene->base) continue;
+    for(int i=0;i<scene->count;++i) {
+      NativeCommand *command=&scene->commands[i];
+      DROP(command->layer,layers);
+    }
+  }
   DROP(surface->brush,brushes);DROP(surface->target,targets);
   HRESULT status=createTarget(surface);
   if(FAILED(status)) return status;
-  for(LeafCanvasScene *scene=surface->scenes;scene;scene=scene->next)
+  for(LeafCanvasScene *scene=surface->scenes;scene;scene=scene->next) {
+    if(scene->base) continue;
     for(int i=0;i<scene->count;++i) {
       NativeCommand *command=&scene->commands[i];
       if(command->clip) {
@@ -1172,6 +1485,18 @@ int32_t leaf_canvas_rebuild(LeafCanvasSurface *surface) {
         if(FAILED(status)) return status;
       }
     }
+  }
+  for(LeafCanvasScene *scene=surface->scenes;scene;scene=scene->next) {
+    if(!scene->base) continue;
+    for(int32_t i=0;i<scene->overrideCount;++i) {
+      SceneOverride *entry=&scene->overrides[i];
+      const NativeCommand *baseCommand=&scene->base->commands[entry->index];
+      entry->command.path=baseCommand->path;
+      entry->command.text=baseCommand->text;
+      entry->command.clip=baseCommand->clip;
+      entry->command.layer=baseCommand->layer;
+    }
+  }
   return S_OK;
 }
 void leaf_canvas_validate_paint(LeafCanvasSurface *surface) {

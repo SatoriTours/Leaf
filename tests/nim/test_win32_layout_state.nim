@@ -66,6 +66,22 @@ suite "Win32 layout invalidation":
     next.props.control.progress = some(50.0)
     check not layoutAffected(progress, next)
 
+  test "shared pure visual changes skip layout while other edits stay conservative":
+    var spinner=entity(NodeKind.tag)
+    spinner.props.standardUi=some(StandardUiProps(role:UiRole.spinner,angleDegrees:some(10)))
+    var spinnerNext=spinner
+    spinnerNext.props.standardUi.get.angleDegrees=some(50)
+    check not layoutAffected(spinner,spinnerNext)
+    spinnerNext.props.control.label=some("changed")
+    check layoutAffected(spinner,spinnerNext)
+    var pulse=entity(NodeKind.tag)
+    pulse.props.standardUi=some(StandardUiProps(role:UiRole.skeleton,opacityPermille:some(500)))
+    var pulseNext=pulse
+    pulseNext.props.standardUi.get.opacityPermille=some(1000)
+    check not layoutAffected(pulse,pulseNext)
+    pulseNext.props.layout.width=some(Dimension(kind:dkFixed,value:80))
+    check layoutAffected(pulse,pulseNext)
+
   test "animated Gallery progress keeps angle-only updates off the layout path":
     var old=entity(NodeKind.tag)
     old.props.standardUi=some(StandardUiProps(role:UiRole.galleryIndeterminateProgress,angleDegrees:some(10)))

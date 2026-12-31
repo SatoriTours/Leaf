@@ -122,6 +122,11 @@ proc preparedReplayWrites*(editors:AndroidEditors): seq[AndroidEditorWrite] =
       effects.add(EditEffect(kind:setSelection,selection:entry.documentCursor.get))
     result.add(AndroidEditorWrite(handle:entry.handle,binding:entry.binding,effects:effects))
 
+proc acceptVisualRevision*(editors:AndroidEditors,revision:uint64) {.raises:[].} =
+  if editors==nil or editors.current==nil:return
+  for _,cell in editors.current.cells:
+    cell.state.acceptedRevision=revision
+
 proc acceptEditors*(editors:AndroidEditors,revision:uint64) {.raises:[].} =
   if editors.pending==nil: return
   for entry in editors.pending.models.mitems:

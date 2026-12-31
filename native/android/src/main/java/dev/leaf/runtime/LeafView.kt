@@ -69,6 +69,7 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
     private data class PopoverPlan(val frame:PopoverFrame,val surface:LeafView?,val detail:Plan?)
     internal data class PopoverTarget(val root:Long,val session:Long,val mount:Long,val revision:Long)
     private data class WindowPlan(val window:LeafDialogWindow,val frame:Frame)
+    private data class VisualUpdate(val handle:Long,val sample:Int)
     private data class Focus(val handle:Long,val edit:FocusedEdit?)
     private data class DialogRollback(val page:Focus?,val modal:Focus?,val popup:Focus?,val trigger:Long)
     private var dialog:LeafDialogWindow?=null
@@ -149,6 +150,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
     private var themedRoot=false
     private var specs = linkedMapOf<Long, Op>()
     private var prepared: Plan? = null
+    private var preparedVisual: List<VisualUpdate>? = null
+    private var preparedVisualRevision = 0L
     private var session = 0L
     private var eventMount = 0L
     private var observedRevision = 0L
@@ -342,6 +345,40 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
         val pageHandles=page.boxes.mapTo(hashSetOf()){it.handle}
         check(modal.boxes.none {it.handle in pageHandles})
         return Candidate(page,modal,flags and 1!=0,flags and 2!=0)
+    }
+
+    private fun parseVisual(bytes:ByteArray): Pair<List<VisualUpdate>, Long> {
+        check(bytes.size>=32 && bytes.size<=64*1024*1024)
+        val b=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        check(b.int==0x4a56414c) // LAVJ: accepted visual increment only
+        check(b.remaining()>=28)
+        val sid=b.long;val mount=b.long;val revision=b.long
+        check(sid!=0L && mount!=0L && revision>0L)
+        val count=b.int
+        check(count in 1..10000 && b.remaining()==count*12)
+        check(dialog==null && popupPanel==null && popupRoot==0L && popupTrigger==0L)
+        check(sid==session && mount==eventMount && revision>observedRevision)
+        val updates=ArrayList<VisualUpdate>(count)
+        val seen=HashSet<Long>(count)
+        repeat(count){
+            val handle=b.long;val sample=b.int
+            check(handle!=0L && seen.add(handle))
+            val op=specs[handle] ?: error("visual handle is not mounted")
+            val view=views[handle] ?: error("visual view is not mounted")
+            check(op.row==null)
+            val role=op.gallery?.role ?: error("visual role is missing")
+            when(role){
+                GalleryStyle.SKELETON->check(sample in 500..1000)
+                GalleryStyle.SPINNER,GalleryStyle.RAIL->{
+                    check(view is TextView)
+                    check(sample in 0..360)
+                }
+                else->error("visual role is not animated")
+            }
+            updates.add(VisualUpdate(handle,sample))
+        }
+        check(!b.hasRemaining())
+        return Pair(updates,revision)
     }
 
     /** This first host supports one unambiguous navigation container. Multiple
@@ -863,7 +900,23 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
         preparedPopup=popupPlan
     }
 
+    private fun stageVisual(bytes:ByteArray) {
+        check(prepared==null && candidateDialog==null && preparedPopup==null &&
+            preparedVisual==null) {"Leaf visual stage overlaps pending work"}
+        val (updates,revision)=parseVisual(bytes)
+        stagedFocus=focusedEdit()
+        rollbackDialog=null
+        preparedVisual=updates
+        preparedVisualRevision=revision
+    }
+
     fun stageNative(bytes: ByteArray) {
+        if(bytes.size>=4 && ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(0)==0x4a56414c){
+            stageVisual(bytes)
+            return
+        }
+        preparedVisual=null
+        preparedVisualRevision=0
         val candidate=parseCandidate(bytes)
         stagedFocus=focusedEdit()
         rollbackDialog=if(dialog!=null || candidate.modal!=null || popupPanel!=null || candidate.popup!=null)
@@ -1244,7 +1297,32 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
         dismissActionMenu();pauseToastTimers();pauseTooltip()
         super.onDetachedFromWindow()
     }
+    private fun applyVisualNative() {
+        val updates=checkNotNull(preparedVisual)
+        val revision=preparedVisualRevision
+        publishing=true
+        try {
+            dismissActionMenu()
+            for(u in updates){
+                val old=specs[u.handle] ?: error("visual handle disappeared")
+                val live=old.gallery ?: error("visual role disappeared")
+                val gallery=live.withSample(u.sample)
+                val updated=old.copy(gallery=gallery)
+                specs[u.handle]=updated
+                val view=views[u.handle] ?: error("visual view disappeared")
+                gallery.apply(view,updated.label,palette)
+                view.invalidate()
+            }
+            observedRevision=revision
+        } finally {
+            preparedVisual=null
+            preparedVisualRevision=0
+            publishing=false
+        }
+    }
+
     open fun applyNative() {
+        if(preparedVisual!=null){applyVisualNative();return}
         val plan=candidateDialog
         val previous=dialog
         val oldPopup=popupPanel
@@ -1946,6 +2024,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
     }
     fun discardNative() {
         prepared=null
+        preparedVisual=null
+        preparedVisualRevision=0
         candidateDialog?.window?.surface?.prepared=null
         candidateDialog=null
         preparedPopup=null
@@ -1953,6 +2033,7 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
     fun replayNative(bytes: ByteArray) {
         val rollback=rollbackDialog
         val magic=if(bytes.size>=4)ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).int else 0
+        check(magic!=0x4a56414c) {"visual increment cannot be replayed"}
         if(rollback!=null || dialog!=null || popupPanel!=null || magic==0x4d44414c || magic==0x4f50414c){
             try {
                 val priorTrigger=rollback?.trigger ?: restoreTrigger
@@ -2288,6 +2369,7 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
         views.values.filterIsInstance<LeafRecyclerView>().forEach {it.reset()}
         removeAllViews()
         views.clear(); specs.clear(); prepared = null
+        preparedVisual=null;preparedVisualRevision=0
         protection.clear()
         attemptIntents=emptyMap()
     }

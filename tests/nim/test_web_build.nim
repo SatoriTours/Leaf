@@ -100,6 +100,25 @@ doAssert left.widget.typeId != right.widget.typeId
     writeFile(entry, "import \"" & (sibling / "same.nim").replace('\\','/') & "\"")
     check rejected("Web component definition outside project and Leaf source roots")
 
+  test "Web SDK stages the shared visual change module and its Win32 consumer":
+    let dir = createTempDir("web-visual-change-", "")
+    defer: removeDir(dir)
+    let root = dir / "Example"
+    initProject(root)
+    writeFile(root / "src/web.nim", """import std/options
+import leaf/[backend, styles, visual_change]
+import leaf/backends/win32/layout_state
+var old: MountedEntity
+var next = old
+old.props.standardUi = some(StandardUiProps(role: UiRole.spinner, angleDegrees: some(10)))
+next.props.standardUi = some(StandardUiProps(role: UiRole.spinner, angleDegrees: some(50)))
+doAssert pureVisualChange(old, next)
+doAssert not layoutAffected(old, next)
+doAssert next.props.standardUi.get.angleDegrees.get == 50
+""")
+    let page = build(readProject(root), selection = some(resolveBuild(backendNative, "web")))
+    check fileExists(page)
+
   test "a manifest file cannot be staged under two logical identities":
     let dir = createTempDir("web-id-overlap-", "")
     defer: removeDir(dir)

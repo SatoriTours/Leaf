@@ -26,6 +26,10 @@ proc stack*(children: seq[Node], key = "", gap = 12, styles: Styles = default(St
   column(children, key, merged(style({"width": "full", "gap": $gap}), styles))
 proc line*(children: seq[Node], key = "", gap = 12, styles: Styles = default(Styles)): Node =
   row(children, key, merged(style({"width": "full", "gap": $gap}), styles))
+proc stack*(children: seq[UiDescription], key = "", gap = 12, styles: Styles = default(Styles)): UiDescription =
+  hostShell(column(@[], key, merged(style({"width": "full", "gap": $gap}), styles)), children)
+proc line*(children: seq[UiDescription], key = "", gap = 12, styles: Styles = default(Styles)): UiDescription =
+  hostShell(row(@[], key, merged(style({"width": "full", "gap": $gap}), styles)), children)
 proc card*(children: seq[Node], key = "", styles: Styles = default(Styles)): Node =
   let base = style({"padding": "20", "gap": "16", "background": Surface,
     "border_width": "1", "border_color": Border, "radius": "14"})
@@ -34,6 +38,11 @@ proc card*(children: seq[Node], key = "", styles: Styles = default(Styles)): Nod
       key: key
       styles: merged(base, styles)
       children: children
+proc card*(children: seq[UiDescription], key = "", styles: Styles = default(Styles)): UiDescription =
+  let base = style({"padding": "20", "gap": "16", "background": Surface,
+    "border_width": "1", "border_color": Border, "radius": "14"})
+  let layout = merged(base, styles)
+  hostShell(column(@[], key, merged(style({"width": "full", "gap": "12"}), layout)), children)
 proc page*(heading, description: string, children: seq[Node], height = 850): Node =
   view:
     stack:
@@ -47,6 +56,12 @@ proc page*(heading, description: string, children: seq[Node], height = 850): Nod
           title(heading, size = 28)
           label(description)
         children
+proc page*(heading, description: string, children: seq[UiDescription], height = 850): UiDescription =
+  let header = host(stack(@[title(heading, size = 28), label(description)], "", 8))
+  hostShell(column(@[], "", merged(style({"width": "full", "gap": "12"}),
+    style({"padding": "32", "height": "full", "min_height": "0", "overflow": "scroll", "color": Ink}))), @[
+    hostShell(column(@[], "page_content", merged(style({"width": "full", "gap": "24"}),
+      style({"min_height": $height}))), @[header] & children)])
 proc segment*(height: float64, width = "full", color = "", key = "", align = "start"): Node =
   var segmentStyle = style({"height": $height, "min_height": $height, "width": width, "justify": align})
   if color.len > 0: segmentStyle["background"] = color

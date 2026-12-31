@@ -48,31 +48,68 @@ proc triangle(radius: float64): PathData =
   builder.closePath()
   builder.finishPath()
 
-proc sampled(scene: LabScene, index: int, cursor: float64): LabItem =
-  result = scene.data.items[index]
+type ItemAppendCache = object
+  transformReady: bool
+  rotation: float64
+  transform: Matrix3x2
+  paintReady: bool
+  fillValue: Color
+  ink: Paint
+
+iterator sampledValues(scene: LabScene, cursor: float64): LabItem {.inline.} =
   case scene.load
-  of LabLoad.staticFrame: discard
+  of LabLoad.staticFrame:
+    for item in scene.data.items: yield item
   of LabLoad.properties:
     let angle = cursor * 2 * PI
-    result.translation = result.translation + vec2(sin(angle)*result.radius*0.5, cos(angle)*result.radius*0.5)
-    result.rotation = (cursor*360).deg
-    # Geometry/path storage remains unchanged; alpha is fixed for this scene.
-    result.fill = Color(r: 0.25+0.5*cursor, g: 0.8-0.4*cursor,
+    let sinAngle = sin(angle)
+    let cosAngle = cos(angle)
+    let rotation = (cursor*360).deg
+    let fill = Color(r: 0.25+0.5*cursor, g: 0.8-0.4*cursor,
       b: 0.6, a: scene.opacity)
+    for index in 0..<scene.data.items.len:
+      var result = scene.data.items[index]
+      result.translation = result.translation +
+        vec2(sinAngle*result.radius*0.5, cosAngle*result.radius*0.5)
+      result.rotation = rotation
+      result.fill = fill
+      yield result
   of LabLoad.geometry:
     let factor = 0.75+0.25*sin(cursor*2*PI)
-    result.radius *= factor
-    result.size = result.size * factor
-    if result.kind == DrawKind.path: result.path = triangle(result.radius)
+    var sharedPath: PathData
+    var sharedRadius = 0.0
+    var haveShared = false
+    for index in 0..<scene.data.items.len:
+      var result = scene.data.items[index]
+      result.radius *= factor
+      result.size = result.size * factor
+      if result.kind == DrawKind.path:
+        if not haveShared or result.radius != sharedRadius:
+          sharedRadius = result.radius
+          sharedPath = triangle(result.radius)
+          haveShared = true
+        result.path = sharedPath
+      yield result
 
 iterator sampledItems*(scene: LabScene, cursor: float64): LabItem =
   ## Yield values, never the mutable private seq or a mutable reference into it.
   requireCursor(cursor)
-  for index in 0..<scene.objectCount: yield scene.sampled(index,cursor)
+  for item in scene.sampledValues(cursor): yield item
 
-proc appendItem(builder: CanvasBuilder, item: LabItem) =
-  builder.beginGroup(groupTransform(translate=item.translation, rotate=item.rotation))
-  let ink = paint(fill=some(item.fill))
+proc appendItem(builder: CanvasBuilder, item: LabItem, cache: var ItemAppendCache) =
+  if not cache.transformReady or float64(item.rotation) != cache.rotation:
+    cache.transformReady = true
+    cache.rotation = float64(item.rotation)
+    cache.transform = groupTransform(rotate = item.rotation)
+  var transform = cache.transform
+  transform.dx = item.translation.x
+  transform.dy = item.translation.y
+  builder.beginGroup(transform)
+  if not cache.paintReady or item.fill != cache.fillValue:
+    cache.paintReady = true
+    cache.fillValue = item.fill
+    cache.ink = paint(fill=some(item.fill))
+  let ink = cache.ink
   case item.kind
   of DrawKind.circle: builder.addCircle(vec2(0,0),item.radius,ink)
   of DrawKind.rectangle: builder.addRect(item.size * -0.5,item.size,paint=ink)
@@ -82,20 +119,27 @@ proc appendItem(builder: CanvasBuilder, item: LabItem) =
 
 proc drawItems(scene: LabScene, cursor: float64): CanvasFrame =
   let builder = newCanvasBuilder(some(vec2(LabViewWidth,LabViewHeight)), color("#101820"))
-  for item in scene.sampledItems(cursor): builder.appendItem(item)
+  builder.reserveCanvasCommandsInternal(scene.objectCount * 3)
+  var cache: ItemAppendCache
+  for item in scene.sampledItems(cursor): builder.appendItem(item, cache)
   builder.finishFrame()
 
 proc sampleIntoInternal*(scene: LabScene, cursor: float64, items: var seq[LabItem]) =
   ## Producer-owned fixed capacity. No alias to SceneStorage and no resizing.
   requireCursor(cursor)
   if items.len != scene.objectCount: raise newException(LabError,"producer item capacity differs")
-  for index in 0..<items.len: items[index] = scene.sampled(index,cursor)
+  var index = 0
+  for item in scene.sampledValues(cursor):
+    items[index] = item
+    inc index
 
 proc frameFromItemsInternal*(scene: LabScene, items: openArray[LabItem]): CanvasFrame =
   ## Separate item/geometry sampling from builder sealing, using the same commands.
   if items.len != scene.objectCount: raise newException(LabError,"producer item capacity differs")
   let builder = newCanvasBuilder(some(vec2(LabViewWidth,LabViewHeight)), color("#101820"))
-  for item in items: builder.appendItem(item)
+  builder.reserveCanvasCommandsInternal(items.len * 3)
+  var cache: ItemAppendCache
+  for item in items: builder.appendItem(item, cache)
   builder.finishFrame()
 
 proc newLabScene*(count=16, load=LabLoad.properties, seed=LabSeed,
@@ -111,6 +155,8 @@ proc newLabScene*(count=16, load=LabLoad.properties, seed=LabSeed,
   result.data = SceneStorage(load:load,seed:seed,sizeScale:sizeScale,opacity:opacity,
     items:newSeq[LabItem](count))
   var rng = seed
+  var basePath: PathData
+  var haveBasePath = false
   for index in 0..<count:
     rng = rng*1664525'u32+1013904223'u32
     let jitterX = (float64(rng and 255)/255-0.5)*cell.x*0.15
@@ -122,7 +168,11 @@ proc newLabScene*(count=16, load=LabLoad.properties, seed=LabSeed,
         (float64(index div columns)+0.5)*cell.y+jitterY),
       radius:radius,size:vec2(radius*1.6,radius*1.6),
       fill:Color(r:0.25,g:0.8,b:0.6,a:opacity))
-    if item.kind == DrawKind.path: item.path = triangle(radius)
+    if item.kind == DrawKind.path:
+      if not haveBasePath:
+        basePath = triangle(radius)
+        haveBasePath = true
+      item.path = basePath
     result.data.items[index] = item
   result.data.fixed = result.drawItems(0)
 

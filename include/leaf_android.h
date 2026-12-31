@@ -14,6 +14,11 @@ extern "C" {
  * adds exact weight for the same widgets on API 28+. ABI9 adds typed P1
  * roles, vectors, bounded images and field links to LAV7; ABI10 (LAVA)
  * includes those same records with the LAV8 font-weight field.
+ * ABI15/16 add bounded action metadata; ABI17/18 add negotiated LAVJ visual
+ * increments for spinner/skeleton updates on the API26-27/API28+ branches.
+ * New JNI prefers optional MAX_VISUAL_ABI (17/18) and falls back to
+ * MAX_ACTION_ABI (15/16) for old host classes; baseline JNI reads only
+ * MAX_ACTION_ABI, so API26-27 never negotiates the API28+ weight branch.
  * Borrowed payloads expire when
  * command returns. All calls require the Nim initialization UI thread.
  * command tags: 1 measure, 2 stage, 3 apply, 4 discard, 5 replay, 6 rebind,

@@ -42,24 +42,24 @@ let GalleryRoot = defineComponent[string, GalleryModel]("ExampleGalleryRoot",
     navigation.add(tag("交互式示例", variant = "success"))
     navigation.add(label("Nim 状态 · 原生组件"))
     navigation.add(label("所有数据仅在内存中保存"))
-    var content: Node
+    var content: UiDescription
     case active
     of "dashboard":
       let page = ctx.value(model.dashboard)
       page.model = model.dashboard
-      content = page.render()
+      content = host(page.render())
     of "board":
       let page = ctx.value(model.board)
       page.model = model.board
-      content = page.render()
+      content = host(page.render())
     of "settings":
       let page = ctx.value(model.settings)
       page.model = model.settings
-      content = page.render()
+      content = host(page.render())
     of "signup":
       let page = ctx.value(model.signup)
       page.model = model.signup
-      content = page.render()
+      content = host(page.render())
     of "stocks":
       let page = ctx.value(model.stocks)
       page.model = model.stocks
@@ -73,12 +73,12 @@ let GalleryRoot = defineComponent[string, GalleryModel]("ExampleGalleryRoot",
       page.model = model.chat
       content = page.render()
     else: raise newException(UiError, "unknown page: " & active)
-    let body = line(@[
-      stack(navigation, "sidebar", 18, style({"width": "218", "height": "full",
-        "padding": "20", "background": Surface, "overflow": "scroll"})),
-      stack(@[content], "content", 12, grow())],
-      styles = style({"height": "full", "background": Background, "color": Ink}))
-    host(body))
+    let sidebar = stack(navigation, "sidebar", 18, style({"width": "218",
+      "height": "full", "padding": "20", "background": Surface,
+      "overflow": "scroll"}))
+    let body = row(@[], "", merged(style({"width": "full", "gap": "12"}),
+      style({"height": "full", "background": Background, "color": Ink})))
+    hostShell(body, @[host(sidebar), stack(@[content], "content", 12, grow())]))
 
 proc galleryApp*(startPage = "dashboard"): Application =
   app(component(GalleryRoot, startPage), title = "Leaf · 常用界面示例", width = 1240, height = 860)

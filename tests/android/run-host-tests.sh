@@ -26,6 +26,11 @@ fi
 mkdir -p -- "$2"
 out=$(cd -- "$2" && pwd)
 mkdir -p "$out"/{bin,frames,logs,nimcache}
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
+  -I "$root/tests/android/jni_stub" -I "$root/native/android/src/main/c" \
+  "$root/tests/android/test_view_version.c" -o "$out/bin/test_view_version" \
+  > "$out/logs/view_version.build.log" 2>&1
+timeout 15s "$out/bin/test_view_version" > "$out/logs/view_version.log" 2>&1
 export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$out/gradle-home}"
 cd "$root"
 
@@ -80,6 +85,7 @@ if [[ "$group" != actions ]]; then
   emit multiline LEAF_MULTILINE_FRAMES lists tests/android/lists/multiline_frames.nim
   emit layout_parity LEAF_ANDROID_LAYOUT_FRAMES lists tests/nim/test_android_layout_parity.nim
   emit font LEAF_FONT_FRAMES lists tests/nim/test_android_font_size.nim
+  emit visual_increment LEAF_VISUAL_FRAMES lists tests/nim/test_android_visual_increment.nim
 fi
 suites=(actions lists)
 if [[ "$group" != all ]]; then suites=("$group"); fi

@@ -1,5 +1,9 @@
 ## Release runtime evidence for the migrated real application workloads.
 ## Includes events, render, validation and visible-row construction; excludes native drawing.
+## Per scenario: 100 warmup operations, then 9 measured rounds of 100 operations.
+## Stocks dispatches only (pure-data memoized buckets with global-scale geometry);
+## reports and chat dispatch plus materialize("list", 0, 10). Results are wall time
+## for each 100-operation round plus Runtime updateStats; no layout or FPS claim.
 import std/[monotimes, times, json, algorithm]
 import leaf
 import ../example/[stocks, reports, chat]

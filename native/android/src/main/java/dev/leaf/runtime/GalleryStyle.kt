@@ -161,6 +161,10 @@ internal class GalleryStyle(val role:Int,val variant:Int,val size:Int,val invali
             return BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
         }
     }
+    fun withSample(value:Int):GalleryStyle=GalleryStyle(role,variant,size,invalid,loading,tri,paths,initials,image,value,
+        actions,toastGeneration,toastMilliseconds,toastFallback,tooltipHelp,selectedTab,toolbarCount,split,data,messageId,history,
+        document,carousel,carouselCommand,chart,workspace,workspacePanel,workspaceSplit,timeReadOnly,range,star,rgba,calendarMark,
+        selectEditable,selectOpen,choices)
     fun apply(view:View,label:String,c:List<Int>) {
         val (canvas,surface,ink,muted,accent)=c
         val onAccent=c[5];val danger=c[6];val line=c[7];val panel=c[8];val soft=c[9]

@@ -74,7 +74,16 @@ proc nativeNew(window: pointer, software: int32, output: ptr ptr NativeSurface):
 proc nativeRelease(surface: ptr NativeSurface) {.importc: "leaf_canvas_release", header: BridgeHeader.}
 proc sceneBytes(count: int32): uint64 {.importc: "leaf_canvas_scene_bytes", header: BridgeHeader.}
 proc sceneCacheBytes(count: int32): uint64 {.importc: "leaf_canvas_scene_cache_bytes", header: BridgeHeader.}
+proc fullPreflightBytes(frameBytes, sceneBytes, pathSegmentCount, nativeSegmentBytes,
+    cacheBytes: uint64, cacheEnabled: int32): uint64 {.importc: "leaf_canvas_full_preflight_bytes", header: BridgeHeader.}
+proc preflightFits(required, remaining: uint64): int32 {.importc: "leaf_canvas_preflight_fits", header: BridgeHeader.}
+proc derivedPreflightFits(frameBytes, derivedBytes, remaining: uint64): int32 {.importc: "leaf_canvas_derived_preflight_fits", header: BridgeHeader.}
+proc sceneRetainedBytes(scene: ptr NativeScene): uint64 {.importc: "leaf_canvas_scene_retained_bytes", header: BridgeHeader.}
+proc sceneDerivedBytes(accepted: ptr NativeScene, changes: int32): uint64 {.importc: "leaf_canvas_scene_derived_bytes", header: BridgeHeader.}
 proc sceneNew(surface: ptr NativeSurface, count: int32, output: ptr ptr NativeScene): int32 {.importc: "leaf_canvas_scene_new", header: BridgeHeader.}
+proc sceneDerive(surface: ptr NativeSurface, accepted: ptr NativeScene, count, changes: int32,
+  output: ptr ptr NativeScene): int32 {.importc: "leaf_canvas_scene_derive", header: BridgeHeader.}
+proc sceneDeriveSet(scene: ptr NativeScene, index: int32, data: ptr CommandData): int32 {.importc: "leaf_canvas_scene_derive_set", header: BridgeHeader.}
 proc sceneRelease(scene: ptr NativeScene) {.importc: "leaf_canvas_scene_release", header: BridgeHeader.}
 proc sceneSet(scene: ptr NativeScene, index: int32, data: ptr CommandData): int32 {.importc: "leaf_canvas_scene_set", header: BridgeHeader.}
 proc scenePath(scene, accepted: ptr NativeScene, index: int32, data: ptr NativeSegment, count, evenOdd: int32): int32 {.importc: "leaf_canvas_scene_path", header: BridgeHeader.}
@@ -238,39 +247,64 @@ proc prepareFrame*(surface: CanvasSurface, frame: CanvasFrame,
     let resourceStarted = getMonoTime()
   surface.retirePrepared()
   surface.discardPrepared()
-  # Charge an upper bound for every native segment key, even when equal paths
-  # intern to fewer entries; pools remain inside the existing 64 MiB owner quota.
-  let cacheMetadataBytes = if surface.cacheEnabled:
-      sceneCacheBytes(int32(frame.commandCount)) else: 0'u64
-  let ownBytes = uint64(frame.ownedBytes) + sceneBytes(int32(frame.commandCount)) +
-    uint64(frame.pathSegmentCount) * uint64(sizeof(NativeSegment)) + cacheMetadataBytes
-  if ownBytes > uint64(MaxCanvasOwnedBytes - surface.acceptedBytes): fail("Canvas owned data exceeds 64 MiB")
+  let frameBytes = uint64(frame.frameBudgetBytesInternal)
+  let remaining = uint64(MaxCanvasOwnedBytes - surface.acceptedBytes)
+  if frameBytes > remaining: fail("Canvas owned data exceeds 64 MiB")
+  var incremental = if surface.accepted != nil and not surface.acceptedFrame.isNil:
+      framePreparationChangesInternal(surface.acceptedFrame, frame)
+    else: none(seq[int])
+  var ownBytes = frameBytes
+  if incremental.isSome:
+    let derived = sceneDerivedBytes(surface.accepted, int32(incremental.get.len))
+    if derivedPreflightFits(frameBytes, derived, remaining) == 0:
+      incremental = none(seq[int]) # Near budget prefer one full scene over retained base.
+  if incremental.isNone:
+    let cacheMetadataBytes = if surface.cacheEnabled:
+        sceneCacheBytes(int32(frame.commandCount)) else: 0'u64
+    let required = fullPreflightBytes(frameBytes, sceneBytes(int32(frame.commandCount)),
+      uint64(frame.pathSegmentCount), uint64(sizeof(NativeSegment)), cacheMetadataBytes,
+      int32(surface.cacheEnabled))
+    if preflightFits(required, remaining) == 0:
+      fail("Canvas owned data exceeds 64 MiB")
   var scene: ptr NativeScene
-  checkStatus(sceneNew(surface.native, int32(frame.commandCount), addr scene), "Canvas scene allocation")
+  if incremental.isSome:
+    checkStatus(sceneDerive(surface.native, surface.accepted, int32(frame.commandCount),
+      int32(incremental.get.len), addr scene), "Canvas scene derivation")
+  else:
+    checkStatus(sceneNew(surface.native, int32(frame.commandCount), addr scene), "Canvas scene allocation")
   try:
-    var index = 0'i32
-    var segments: seq[NativeSegment]
-    for command in frame.commands:
-      var data = commandData(command)
-      checkStatus(sceneSet(scene, index, addr data), "Canvas command preparation")
-      if command.kind == DrawKind.path:
-        segments.setLen(command.path.segmentCount)
-        var j = 0
-        for segment in command.path.segments:
-          segments[j] = NativeSegment(kind: int32(ord(segment.kind)), points: [
-            nativeFloat(segment.first.x), nativeFloat(segment.first.y), nativeFloat(segment.second.x),
-            nativeFloat(segment.second.y), nativeFloat(segment.third.x), nativeFloat(segment.third.y)])
-          inc j
-        checkStatus(scenePath(scene, surface.accepted, index, addr segments[0], int32(segments.len),
-          int32(command.path.fillRule == FillRule.evenOdd)), "Direct2D path preparation")
-      elif command.kind == DrawKind.text:
-        let text = wide(command.text)
-        let font = wide(command.font)
-        checkStatus(sceneText(scene, index, unsafeAddr text[0], int32(text.len-1), unsafeAddr font[0],
-          nativeFloat(command.fontSize)), "DirectWrite text preparation")
-      inc index
-    reset(segments)
+    if incremental.isSome:
+      for index in incremental.get:
+        var data = commandData(frame.commandAt(index))
+        checkStatus(sceneDeriveSet(scene, int32(index), addr data), "Canvas command update")
+    else:
+      var index = 0'i32
+      var segments: seq[NativeSegment]
+      for command in frame.commands:
+        var data = commandData(command)
+        checkStatus(sceneSet(scene, index, addr data), "Canvas command preparation")
+        if command.kind == DrawKind.path:
+          segments.setLen(command.path.segmentCount)
+          var j = 0
+          for segment in command.path.segments:
+            segments[j] = NativeSegment(kind: int32(ord(segment.kind)), points: [
+              nativeFloat(segment.first.x), nativeFloat(segment.first.y), nativeFloat(segment.second.x),
+              nativeFloat(segment.second.y), nativeFloat(segment.third.x), nativeFloat(segment.third.y)])
+            inc j
+          checkStatus(scenePath(scene, surface.accepted, index, addr segments[0], int32(segments.len),
+            int32(command.path.fillRule == FillRule.evenOdd)), "Direct2D path preparation")
+        elif command.kind == DrawKind.text:
+          let text = wide(command.text)
+          let font = wide(command.font)
+          checkStatus(sceneText(scene, index, unsafeAddr text[0], int32(text.len-1), unsafeAddr font[0],
+            nativeFloat(command.fontSize)), "DirectWrite text preparation")
+        inc index
+      reset(segments)
     checkStatus(sceneReady(scene), "Canvas scene validation")
+    let retained = uint64(sceneRetainedBytes(scene))
+    if frameBytes > high(uint64) - retained: fail("Canvas owned data exceeds 64 MiB")
+    ownBytes = frameBytes + retained
+    if ownBytes > remaining: fail("Canvas owned data exceeds 64 MiB")
     when defined(leafCanvasMeasure):
       surface.resourcePreparationNs += (getMonoTime()-resourceStarted).inNanoseconds
     when defined(leafCanvasFixedDiagnostic):
@@ -319,6 +353,7 @@ proc prepareFrame*(surface: CanvasSurface, frame: CanvasFrame,
   except:
     sceneRelease(scene)
     raise
+
 proc draw(surface: CanvasSurface, scene: ptr NativeScene, frame: CanvasFrame): bool =
   surface.checkOwner()
   if surface.faulted: fail("Canvas renderer is faulted")

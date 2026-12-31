@@ -195,6 +195,41 @@ suite "component editor identity":
     discard rt.dispatch("swap",Event(kind:click))
     check rt.find("field").id!=old
 
+suite "managed host reuse semantics":
+  test "static hosts update and callback closures stay current":
+    var reuseCount:State[int]
+    var reuseEnabled:State[bool]
+    let ReuseHosts=defineComponent[int,int]("ReuseHosts",
+      proc(ctx:MountContext,p:int):int=
+        reuseCount=ctx.state(0)
+        reuseEnabled=ctx.state(true)
+        result=p,
+      proc(ctx:ComponentContext,p:int,m:int):UiDescription=
+        let n=ctx.value(reuseCount)
+        let on=ctx.value(reuseEnabled)
+        let action:Callback =
+          if on:
+            proc(e:Event)=reuseCount.set(n+1)
+          else:
+            nil
+        componentView:
+          column:
+            text("static",key="static")
+            text($n,key="value")
+            button("act",key="action",onClick=action)
+            button("toggle",key="toggle",onClick=proc(e:Event)=reuseEnabled.set(not on)))
+    let rt=newRuntime(componentApplication(component(ReuseHosts,0),"reuse"))
+    discard rt.dispatch("action",Event(kind:click))
+    discard rt.dispatch("action",Event(kind:click))
+    check rt.find("value").node.text=="2"
+    check rt.find("static").node.text=="static"
+    discard rt.dispatch("toggle",Event(kind:click))
+    expect UiError: discard rt.dispatch("action",Event(kind:click))
+    discard rt.dispatch("toggle",Event(kind:click))
+    discard rt.dispatch("action",Event(kind:click))
+    check rt.find("value").node.text=="3"
+    check rt.find("static").node.text=="static"
+
 suite "production application surface":
   test "raw render Application is rejected in a production build":
       let root = getTempDir() / ("leaf-raw-render-" & $getCurrentProcessId())

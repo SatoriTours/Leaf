@@ -1,7 +1,7 @@
 ## GTK4 desktop host for plain containers, labels, buttons, editors and
 ## native uniform or measured virtual lists. GTK owns editing/IME and the scroll adjustment.
 import std/[tables, options, os, math, strutils, sets, unicode, algorithm]
-import ../[core, backend, backend_session, diagnostics, styles, native_theme, native_layout, managed_runtime, height_index, ui_thread, watch_ipc]
+import ../[core, backend, backend_session, diagnostics, styles, native_theme, native_layout, managed_runtime, height_index, ui_thread, watch_ipc, visual_change]
 
 import ../[ui_contract,select_protocol,popover_protocol,overlay_protocol,gallery_data_protocol,gallery_message_protocol,gallery_document_protocol,gallery_carousel_protocol]
 when defined(leafOfflineSpeechOptIn):
@@ -218,7 +218,7 @@ when defined(leafProtocolProbes):
 
 proc needsLayout(old,next: MountedEntity): bool =
   # Compare after masking updates that only change native state or painting.
-  if old==next:return false
+  if pureVisualChange(old,next) or old==next:return false
   if old.parent!=next.parent or old.index!=next.index or old.row!=next.row or
       old.list!=next.list or old.select!=next.select or old.popover!=next.popover or
       old.overlay!=next.overlay or old.canvas!=next.canvas or
@@ -240,8 +240,6 @@ proc needsLayout(old,next: MountedEntity): bool =
     c.value=n.value;c.resetToken=n.resetToken
     u.invalid=nu.invalid
   if old.kind==checkbox:u.invalid=nu.invalid
-  if u.role in UiAnimatedRoles:
-    u.angleDegrees=nu.angleDegrees;u.opacityPermille=nu.opacityPermille
   let nameOnly=u.role in {UiRole.inputGroup,UiRole.buttonGroup} and u.role==nu.role
   if nameOnly:c.label=n.label
   c!=n or u!=nu or old.props.standardUi.isSome!=next.props.standardUi.isSome or

@@ -16,11 +16,20 @@ class AndroidCall {
 object AndroidViewsBridge {
     fun loadRuntime(name:String){System.loadLibrary(name);NativeBridge.initialize()}
     // Read by the JNI owner handshake; 26–27 cannot reweight an arbitrary theme face.
-    @JvmField val MAX_VIEWS_ABI = if (android.os.Build.VERSION.SDK_INT >= 28) 8 else 7
-    @JvmField val MAX_P2_ABI = if (android.os.Build.VERSION.SDK_INT >= 28) 12 else 11
-    @JvmField val MAX_GALLERY_ABI = if (android.os.Build.VERSION.SDK_INT >= 28) 10 else 9
+    internal fun maxViewsAbiForSdk(sdk:Int)=if(sdk>=28) 8 else 7
+    internal fun maxP2AbiForSdk(sdk:Int)=if(sdk>=28) 12 else 11
+    internal fun maxGalleryAbiForSdk(sdk:Int)=if(sdk>=28) 10 else 9
     // ABI15 adds the bounded menu trigger payload; ABI16 is its API28+ weight branch.
-    @JvmField val MAX_ACTION_ABI = if (android.os.Build.VERSION.SDK_INT >= 28) 16 else 15
+    // Keep MAX_ACTION_ABI at 15/16 so old JNI/old view_version negotiation is
+    // never misled into weight on API26-27. LAVJ ABI17/18 is advertised only
+    // through the separate optional field below.
+    internal fun maxActionAbiForSdk(sdk:Int)=if(sdk>=28) 16 else 15
+    internal fun maxVisualAbiForSdk(sdk:Int)=if(sdk>=28) 18 else 17
+    @JvmField val MAX_VIEWS_ABI = maxViewsAbiForSdk(android.os.Build.VERSION.SDK_INT)
+    @JvmField val MAX_P2_ABI = maxP2AbiForSdk(android.os.Build.VERSION.SDK_INT)
+    @JvmField val MAX_GALLERY_ABI = maxGalleryAbiForSdk(android.os.Build.VERSION.SDK_INT)
+    @JvmField val MAX_ACTION_ABI = maxActionAbiForSdk(android.os.Build.VERSION.SDK_INT)
+    @JvmField val MAX_VISUAL_ABI = maxVisualAbiForSdk(android.os.Build.VERSION.SDK_INT)
     external fun createOwner(): AndroidCall
     external fun createOwnerWithResources(assets: android.content.res.AssetManager,
                                          dataDirectory: ByteArray, cacheDirectory: ByteArray): AndroidCall

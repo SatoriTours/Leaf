@@ -110,12 +110,13 @@ proc platform(callbacks: AndroidCallbacks): AndroidPlatform =
   result.withP7=callbacks.abiVersion>=15
   result.withP8Documents=callbacks.abiVersion>=15
   result.withP8Visuals=callbacks.abiVersion>=15
-  result.withP8Workspace=callbacks.abiVersion in [15'u32,16'u32]
-  result.withNamedInputs=callbacks.abiVersion in [15'u32,16'u32]
-  result.withRangeColor=callbacks.abiVersion in [15'u32,16'u32]
-  result.withCalendar=callbacks.abiVersion in [15'u32,16'u32]
-  result.withSelect=callbacks.abiVersion in [15'u32,16'u32]
-  result.withFontWeight=callbacks.abiVersion in [8'u32,10'u32,12'u32,16'u32]
+  result.withP8Workspace=callbacks.abiVersion in [15'u32,16'u32,17'u32,18'u32]
+  result.withNamedInputs=callbacks.abiVersion in [15'u32,16'u32,17'u32,18'u32]
+  result.withRangeColor=callbacks.abiVersion in [15'u32,16'u32,17'u32,18'u32]
+  result.withCalendar=callbacks.abiVersion in [15'u32,16'u32,17'u32,18'u32]
+  result.withSelect=callbacks.abiVersion in [15'u32,16'u32,17'u32,18'u32]
+  result.withFontWeight=callbacks.abiVersion in [8'u32,10'u32,12'u32,16'u32,18'u32]
+  result.withVisualIncrement=callbacks.abiVersion in [17'u32,18'u32]
   result.withFontSize=callbacks.abiVersion>=7
   result.withMultiline=callbacks.abiVersion>=6
   result.withNavigation=callbacks.abiVersion>=5
@@ -128,7 +129,7 @@ proc platform(callbacks: AndroidCallbacks): AndroidPlatform =
     var size: array[2,cdouble]
     command(1, encodeAndroidFrame(AndroidFrame(withControls:callbacks.abiVersion>=3,withLists:callbacks.abiVersion>=4,
       withNavigation:callbacks.abiVersion>=5,withMultiline:callbacks.abiVersion>=6,withFontSize:callbacks.abiVersion>=7,
-      withFontWeight:callbacks.abiVersion in [8'u32,10'u32,12'u32,16'u32],withGallery:callbacks.abiVersion>=9,withP2:callbacks.abiVersion>=11,withActions:callbacks.abiVersion>=15,
+      withFontWeight:callbacks.abiVersion in [8'u32,10'u32,12'u32,16'u32,18'u32],withGallery:callbacks.abiVersion>=9,withP2:callbacks.abiVersion>=11,withActions:callbacks.abiVersion>=15,
       ops: @[UpdateOp(kind:opCreate,handle:entity.handle,parent:entity.parent,index:entity.index,nodeId:entity.nodeId,
         nodeKind:entity.kind,props:entity.props,list:entity.list,row:entity.row,navigation:entity.navigation,canvas:entity.canvas)])), available.width, available.height, addr size[0])
     for value in size:
@@ -166,7 +167,7 @@ proc platform(callbacks: AndroidCallbacks): AndroidPlatform =
 proc createOwner(callbacks:ptr AndroidCallbacks, output:ptr uint64,
     resources:HostResources=nil):int32 {.raises:[].} =
   if not onOwner() or callbacks == nil or output == nil or output[] != 0 or
-      callbacks.abiVersion notin [1'u32,2'u32,3'u32,4'u32,5'u32,6'u32,7'u32,8'u32,9'u32,10'u32,11'u32,12'u32,15'u32,16'u32] or callbacks.structSize != uint32(sizeof(AndroidCallbacks)) or
+      callbacks.abiVersion notin [1'u32,2'u32,3'u32,4'u32,5'u32,6'u32,7'u32,8'u32,9'u32,10'u32,11'u32,12'u32,15'u32,16'u32,17'u32,18'u32] or callbacks.structSize != uint32(sizeof(AndroidCallbacks)) or
       callbacks.command == nil: return 1
   if resourceFactory != nil and resources == nil: return AndroidRejected
   if nextId == high(uint64): return AndroidFailure

@@ -478,7 +478,39 @@ proc encodePlane(frame: AndroidFrame): string =
     result.u32(uint32(frame.message.unread))
   if result.len > MaxAndroidWireBytes: fail("Android wire budget exceeded")
 
+proc encodeVisualFrame(frame: AndroidFrame): string =
+  ## ABI17/18 visual increment: accepted identity and animated scalars only.
+  ## Every other payload family must be absent so mixed updates cannot use it.
+  if not frame.withGallery or not frame.withP2 or frame.dialog != nil or
+      frame.popover != nil or frame.boxes.len != 0 or frame.editorWrites.len != 0 or
+      frame.listProjections.len != 0 or frame.fields.len != 0 or
+      frame.message.handle != NoHandle or frame.ops.len notin 1..MaxNodes:
+    fail("invalid Android visual increment frame")
+  result.u32(0x4a56414c'u32) # LAVJ
+  result.u64(frame.session); result.u64(frame.mount); result.u64(frame.revision)
+  result.u32(uint32(frame.ops.len))
+  for op in frame.ops:
+    if op.kind != opUpdate or op.props.standardUi.isNone:
+      fail("Android visual increment requires standard update ops")
+    let ui=op.props.standardUi.get
+    var sample:int
+    case ui.role
+    of UiRole.skeleton:
+      if ui.opacityPermille.isNone: fail("Android skeleton opacity is missing")
+      sample=ui.opacityPermille.get
+      if sample<500 or sample>1000: fail("Android skeleton opacity must be 500..1000")
+    of UiRole.spinner, UiRole.galleryIndeterminateProgress:
+      if ui.angleDegrees.isNone: fail("Android spinner angle is missing")
+      sample=ui.angleDegrees.get
+      if sample<0 or sample>360: fail("Android spinner angle must be 0..360")
+    else:
+      fail("Android visual increment role is not animated")
+    result.u64(op.handle.raw)
+    result.u32(uint32(sample))
+  if result.len > MaxAndroidWireBytes: fail("Android wire budget exceeded")
+
 proc encodeAndroidFrame*(frame: AndroidFrame): string =
+  if frame.visual: return encodeVisualFrame(frame)
   let page=encodePlane(frame)
   if frame.popover!=nil:
     let pop=frame.popover

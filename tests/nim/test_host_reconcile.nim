@@ -71,6 +71,97 @@ suite "typed host reconciliation":
       discard r.planDelta(HostChanges(children: @[HostChildren(parent:parent,children: @[NodeHandle(999)])]),2)
     check r.revision == 1
 
+  test "duplicate node ids across new and updated hosts fail":
+    let r = newHostReconciler(31)
+    let first = r.planSnapshot(snap(column(@[text("a",key="a")],key="root")),1,hostCompatible)
+    r.accept(first)
+    let parent = first.batch.ops.filterIt(it.kind==HostOpKind.create and it.parent==NoHandle)[0].handle
+    let child = first.batch.ops.filterIt(it.kind==HostOpKind.create and it.parent==parent)[0].handle
+    expect UiError:
+      discard r.planDelta(HostChanges(upserts: @[
+        HostRecord(handle:NodeHandle(9001),parent:parent,nodeId:"dup",kind:NodeKind.text,
+          props:normalizeHostProps(text("one"),hostCompatible)),
+        HostRecord(handle:NodeHandle(9002),parent:parent,nodeId:"dup",kind:NodeKind.text,
+          props:normalizeHostProps(text("two"),hostCompatible))]),2)
+    expect UiError:
+      discard r.planDelta(HostChanges(upserts: @[
+        HostRecord(handle:NodeHandle(9003),parent:parent,nodeId:first.batch.ops.filterIt(it.handle==child)[0].nodeId,
+          kind:NodeKind.text,props:normalizeHostProps(text("taken"),hostCompatible))]),2)
+    check r.revision==1
+  test "accepted child boundary cannot dangle when parent or root changes":
+    let r = newHostReconciler(32)
+    let first = r.planSnapshot(snap(column(@[text("a",key="a"),text("b",key="b")],key="root")),1,hostCompatible)
+    r.accept(first)
+    let parent = first.batch.ops.filterIt(it.kind==HostOpKind.create and it.parent==NoHandle)[0].handle
+    let children = r.children(parent)
+    let boundaries = r.planDelta(HostChanges(boundaries: @[
+      HostBoundary(id:10,root:parent,parent:0),
+      HostBoundary(id:20,root:children[1],parent:10)]),2)
+    r.accept(boundaries)
+    expect UiError:
+      discard r.planDelta(HostChanges(boundaries: @[
+        HostBoundary(id:10,root:NoHandle,parent:0)]),3)
+    expect UiError:
+      discard r.planDelta(HostChanges(removals: @[children[1]],
+        children: @[HostChildren(parent:parent,children: @[children[0]])]),3)
+    check r.revision==2
+
+  test "duplicate host edits rejected for unchanged and mixed records":
+    let r=newHostReconciler(33)
+    let first=r.planSnapshot(snap(text("a",key="value")),1,hostCompatible)
+    r.accept(first)
+    let create=first.batch.ops.filterIt(it.kind==HostOpKind.create)[0]
+    let unchanged=HostRecord(handle:create.handle,parent:create.parent,nodeId:create.nodeId,
+      kind:create.nodeKind,props:create.props)
+    expect UiError:
+      discard r.planDelta(HostChanges(upserts: @[unchanged,unchanged]),2)
+    check r.revision==1
+    let changed=HostRecord(handle:create.handle,parent:create.parent,nodeId:create.nodeId,
+      kind:create.nodeKind,props:normalizeHostProps(text("b"),hostCompatible))
+    expect UiError:
+      discard r.planDelta(HostChanges(upserts: @[unchanged,changed]),2)
+    check r.revision==1
+    check r.record(create.handle).get.props.text=="a"
+    let valid=r.planDelta(HostChanges(upserts: @[changed]),2)
+    r.accept(valid)
+    check r.revision==2
+    check r.record(create.handle).get.props.text=="b"
+  test "wide final orders keep linear membership and reject invalid children":
+    let r=newHostReconciler(34)
+    let first=r.planSnapshot(snap(tree(300)),1,hostCompatible)
+    r.accept(first)
+    let root=first.batch.ops.filterIt(it.kind==HostOpKind.create and it.parent==NoHandle)[0]
+    let children=first.batch.ops.filterIt(it.kind==HostOpKind.create and it.parent==root.handle)
+    check children.len==300
+    var records:seq[HostRecord]
+    for i,op in children:
+      records.add(HostRecord(handle:op.handle,parent:op.parent,nodeId:op.nodeId,kind:op.nodeKind,
+        props:normalizeHostProps(text("v" & $i),hostCompatible)))
+    var reversed:seq[NodeHandle]
+    for i in countdown(children.len-1,0): reversed.add(children[i].handle)
+    let wide=r.planDelta(HostChanges(upserts:records,
+      children: @[HostChildren(parent:root.handle,children:reversed)]),2)
+    check wide.batch.ops.countIt(it.kind==HostOpKind.update)==children.len
+    check wide.batch.ops.countIt(it.kind==HostOpKind.setChildren)==1
+    r.accept(wide)
+    check r.revision==2
+    let child=children[0].handle
+    expect UiError:
+      discard r.planDelta(HostChanges(children: @[HostChildren(parent:root.handle,
+        children: @[child,child])]),3)
+    check r.revision==2
+    let r2=newHostReconciler(35)
+    let nested=column(@[column(@[text("x",key="x")],key="a"),column(@[],key="b")],key="root")
+    let base=r2.planSnapshot(snap(nested),1,hostCompatible)
+    r2.accept(base)
+    let top=base.batch.ops.filterIt(it.kind==HostOpKind.create and it.parent==NoHandle)[0]
+    let cols=base.batch.ops.filterIt(it.kind==HostOpKind.create and it.parent==top.handle)
+    let textNode=base.batch.ops.filterIt(it.kind==HostOpKind.create and it.nodeKind==NodeKind.text)[0]
+    expect UiError:
+      discard r2.planDelta(HostChanges(children: @[HostChildren(parent:cols[1].handle,
+        children: @[textNode.handle])]),2)
+    check r2.revision==1
+
   test "typed root depth matches legal legacy depth64":
     var node=text("leaf")
     for i in 0..<64:node=column(@[node])

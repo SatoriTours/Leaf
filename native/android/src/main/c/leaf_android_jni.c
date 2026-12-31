@@ -12,6 +12,7 @@
 #include <android/asset_manager_jni.h>
 #include "leaf_android.h"
 #include "leaf_jni_internal.h"
+#include "leaf_android_version.h"
 
 typedef struct AndroidContext {
     uint64_t owner;
@@ -154,61 +155,14 @@ static void finish(JNIEnv *env,AndroidContext *ctx,int32_t status) {
         leaf_jni_fail(env,"java/lang/IllegalStateException","Leaf Android native operation failed");
 }
 /* The original V6 bridge had no version field. Old JNI already advertises
- * its own version; new JNI must also respect the parser in the loaded host. */
-static jint view_version(JNIEnv *env,jobject bridge) {
-    jclass cls=(*env)->GetObjectClass(env,bridge);
-    if(!cls)return 0;
-    jclass missing=(*env)->FindClass(env,"java/lang/NoSuchFieldError");
-    if(!missing)return 0;
-    jfieldID actions=(*env)->GetStaticFieldID(env,cls,"MAX_ACTION_ABI","I");
-    if(actions) {
-        jint max=(*env)->GetStaticIntField(env,cls,actions);
-        return max<16 ? max : 16;
-    }
-    jthrowable no_actions=(*env)->ExceptionOccurred(env);
-    if(!no_actions)return 0;
-    (*env)->ExceptionClear(env);
-    if(!(*env)->IsInstanceOf(env,no_actions,missing)) {
-        (*env)->Throw(env,no_actions);return 0;
-    }
-    jfieldID p2=(*env)->GetStaticFieldID(env,cls,"MAX_P2_ABI","I");
-    if(p2) {
-        jint max=(*env)->GetStaticIntField(env,cls,p2);
-        return max<12 ? max : 12;
-    }
-    jthrowable no_p2=(*env)->ExceptionOccurred(env);
-    if(!no_p2)return 0;
-    (*env)->ExceptionClear(env);
-    if(!(*env)->IsInstanceOf(env,no_p2,missing)) {
-        (*env)->Throw(env,no_p2);return 0;
-    }
-    jfieldID gallery=(*env)->GetStaticFieldID(env,cls,"MAX_GALLERY_ABI","I");
-    if(gallery) {
-        jint max=(*env)->GetStaticIntField(env,cls,gallery);
-        return max<10 ? max : 10;
-    }
-    jthrowable absent=(*env)->ExceptionOccurred(env);
-    if(!absent)return 0;
-    (*env)->ExceptionClear(env);
-    if(!(*env)->IsInstanceOf(env,absent,missing)) {
-        (*env)->Throw(env,absent);return 0;
-    }
-    jfieldID field=(*env)->GetStaticFieldID(env,cls,"MAX_VIEWS_ABI","I");
-    if(!field) {
-        jthrowable error=(*env)->ExceptionOccurred(env);
-        if(!error)return 0;
-        (*env)->ExceptionClear(env);
-        if((*env)->IsInstanceOf(env,error,missing))return 6;
-        (*env)->Throw(env,error);return 0;
-    }
-    jint max=(*env)->GetStaticIntField(env,cls,field);
-    return max<8 ? max : 8;
-}
+ * its own version; new JNI must also respect the parser in the loaded host.
+ * MAX_VISUAL_ABI is an optional newer field so a new host paired with baseline
+ * JNI still negotiates MAX_ACTION_ABI 15/16 and never implies API26-27 weight. */
 static jobject create_owner(JNIEnv *env,jobject bridge,jobject assets,jbyteArray data,jbyteArray cache) {
     if(!leaf_jni_check_owner(env)) return NULL;
     CallResult r=result(env);
     if(!r.object || (*env)->ExceptionCheck(env)) return NULL;
-    jint version=view_version(env,bridge);
+    jint version=leaf_android_view_version(env,bridge);
     if((*env)->ExceptionCheck(env))return NULL;
     AndroidContext *ctx=calloc(1,sizeof(*ctx));
     if(!ctx) { leaf_jni_fail(env,"java/lang/OutOfMemoryError","Leaf context allocation failed");return NULL; }

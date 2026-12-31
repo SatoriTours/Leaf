@@ -1,7 +1,7 @@
 import std/unittest
 import leaf
 import leaf/components
-import leaf/[backend, backend_session, native_host_adapter]
+import leaf/[backend, backend_session, native_host_adapter, canvas_transition, canvas_hit]
 import leaf/backends/headless
 import std/tables
 
@@ -314,3 +314,72 @@ suite "Canvas transition existing backend transaction":
     check frame.commandAt(0).radius == 20
     let handle = session.handleFor(rt.find("mixed").id)
     check recording.entities[handle].canvas.get == frame
+
+suite "Canvas transition sparse immutable snapshots":
+  test "same timing, hits and target fallback through sparse presentation frames":
+    proc target(radius: float64): CanvasFrame =
+      let builder = newCanvasBuilder(some(vec2(200, 120)), background = color("#101820"))
+      let path = newPathBuilder()
+      path.moveTo(vec2(0, 0)); path.lineTo(vec2(40, 0)); path.lineTo(vec2(0, 40)); path.closePath()
+      builder.beginGroup(groupTransform(translate = vec2(10, 10)), some(rectangle(0, 0, 100, 80)))
+      builder.addPath(path.finishPath(), paint(fill = some(color("#5ED5B0"))))
+      builder.endGroup()
+      builder.addCircle(vec2(100, 60), radius, paint(fill = some(color("#5ED5B0"))))
+      builder.addText("Leaf", vec2(20, 90), 14)
+      builder.addInteractionInternal(CanvasInteraction(commandIndex: 1, key: "shape",
+        eventMask: 4, hitTest: true))
+      builder.addInteractionInternal(CanvasInteraction(commandIndex: 3, key: "dot",
+        eventMask: 4, hitTest: true))
+      builder.addTransitionInternal(CanvasTransitionDefinition(commandIndex: 3, identity: "dot",
+        properties: {CanvasProperty.radius}, durationMs: 1000))
+      builder.finishFrame()
+    proc circleHit(frame: CanvasFrame, point: Vec2): bool =
+      let snapshot = prepareHitSnapshot(frame, [HitBinding(commandIndex: 3,
+        key: "dot", policy: HitPolicy.automatic)])
+      snapshot.hitTest(point).isSome
+    let firstTarget = target(10)
+    let secondTarget = target(30)
+    let initial = retargetCanvasPresentationInternal(CanvasPresentationInternal(), firstTarget, false)
+    let active = retargetCanvasPresentationInternal(initial, secondTarget, false)
+    check active.active
+    let first = active.frameInternal
+    let anchored = advanceCanvasPresentationInternal(active, 0)
+    let half = advanceCanvasPresentationInternal(anchored, 500)
+    let threeQuarter = advanceCanvasPresentationInternal(half, 750)
+    let completed = advanceCanvasPresentationInternal(threeQuarter, 1000)
+    check abs(first.commandAt(3).radius - 10.0) < 0.000001
+    check abs(anchored.frameInternal.commandAt(3).radius - 10.0) < 0.000001
+    check abs(half.frameInternal.commandAt(3).radius - 20.0) < 0.000001
+    check abs(threeQuarter.frameInternal.commandAt(3).radius - 25.0) < 0.000001
+    check not completed.active
+    check completed.frameInternal == secondTarget
+    check abs(completed.frameInternal.commandAt(3).radius - 30.0) < 0.000001
+    check not circleHit(first, vec2(117, 60))
+    check circleHit(half.frameInternal, vec2(117, 60))
+    check not circleHit(half.frameInternal, vec2(130, 60))
+    check circleHit(completed.frameInternal, vec2(125, 60))
+    check not circleHit(completed.frameInternal, vec2(135, 60))
+    check first.commandCount == 5
+    check first.commandAt(0).transform == secondTarget.commandAt(0).transform
+    check first.commandAt(1).path == secondTarget.commandAt(1).path
+    check first.commandAt(4).text == secondTarget.commandAt(4).text
+    check first.commandAt(2).kind == DrawKind.endGroup
+    check first.ownedBytes == half.frameInternal.ownedBytes
+    var interactions = 0
+    for entry in half.frameInternal.interactions:
+      check entry.key in ["shape", "dot"]
+      inc interactions
+    check interactions == 2
+    var transitions = 0
+    for definition in half.frameInternal.transitionDefinitionsInternal:
+      check definition.identity == "dot"
+      inc transitions
+    check transitions == 1
+    var iteration: seq[CanvasCommand]
+    for command in half.frameInternal.commands: iteration.add(command)
+    for index in 0..<half.frameInternal.commandCount:
+      check iteration[index] == half.frameInternal.commandAt(index)
+    check framePreparationChangesInternal(first, anchored.frameInternal).get.len == 0
+    check framePreparationChangesInternal(anchored.frameInternal, half.frameInternal).get == @[3]
+    check framePreparationChangesInternal(half.frameInternal, threeQuarter.frameInternal).get == @[3]
+    check framePreparationChangesInternal(threeQuarter.frameInternal, completed.frameInternal).get == @[3]

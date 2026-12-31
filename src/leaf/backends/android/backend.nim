@@ -4,7 +4,7 @@
 ## only by a platform that supplies the editor effects. A list platform must
 ## explicitly opt in to typed row geometry; the older ABI never gains it.
 import std/[tables, sets, algorithm, math, options, strutils, sequtils]
-import ../../[core, styles, backend, backend_session, native_layout, native_edit]
+import ../../[core, styles, backend, backend_session, native_layout, native_edit, visual_change]
 import ../../[gallery_action_protocol, overlay_protocol, popover_protocol, scroll_area_protocol, structured_input_protocol, gallery_navigation_protocol, gallery_data_protocol, gallery_message_protocol, gallery_document_protocol]
 import ../../[select_protocol,temporal_protocol,format_input_protocol,native_theme,ui_contract,graphics,gallery_chart_protocol,gallery_carousel_protocol]
 import ../../ui/[theme,fields]
@@ -31,6 +31,7 @@ type
   AndroidFrame* = object
     session*, mount*, revision*: uint64
     ops*: seq[UpdateOp]
+    visual*: bool
     boxes*: seq[LayoutBox]
     editorWrites*: seq[AndroidEditorWrite]
     withControls*: bool
@@ -59,9 +60,12 @@ type
     theme*: NativeTheme
     menu*: proc(handle:NodeHandle,generation:uint64) {.closure.}
     withDisclosure*, withP5Navigation*, withP5Layouts*, withP6Data*, withP7*, withP8Documents*, withP8Visuals*, withP8Workspace*, withNamedInputs*, withRangeColor*, withCalendar*, withSelect*: bool
+    withVisualIncrement*: bool
   PreparedFrame = ref object
     entities: Table[NodeHandle, MountedEntity]
     frame, replay: AndroidFrame
+    visualOnly: bool
+    replayIndex: Table[NodeHandle, int]
     page, modal: Table[NodeHandle, MountedEntity]
     modalRoot: NodeHandle
     popupBody: Table[NodeHandle,MountedEntity]
@@ -1461,6 +1465,69 @@ proc protectedRows(s:AndroidState,entities:Table[NodeHandle,MountedEntity]):
 proc syncToastGates(s: AndroidState, entities: Table[NodeHandle, MountedEntity])
 proc settleToastState(s: AndroidState, handle: NodeHandle, sequence:uint64)
 
+proc tryPrepareVisual(s: AndroidState, batch: UpdateBatch): bool =
+  ## Strict ABI17/18 fast path: one or more pure spinner/skeleton updates on
+  ## the accepted page without overlays, rows or structural work. Any sibling
+  ## update falls back to the complete validated prepare below.
+  if not s.platform.withVisualIncrement or s.accepted == nil or
+      not batch.isDelta or batch.ops.len == 0 or batch.finalOrders.len != 0 or
+      not s.platform.withGallery or not s.platform.withP2 or
+      s.accepted.modalRoot != NoHandle or s.accepted.popupRoot != NoHandle or
+      s.accepted.popupBody.len != 0:
+    return false
+  var updates: seq[UpdateOp]
+  var seen = initHashSet[NodeHandle]()
+  for op in batch.ops:
+    if op.kind != opUpdate or op.handle in seen or
+        not s.accepted.page.hasKey(op.handle) or
+        not s.accepted.entities.hasKey(op.handle) or
+        not s.accepted.replayIndex.hasKey(op.handle):
+      return false
+    let old = s.accepted.entities.getOrDefault(op.handle)
+    if old.handle != op.handle or old.row.isSome or op.row.isSome or
+        op.nodeKind != old.kind or op.nodeId != old.nodeId or
+        op.parent != old.parent or op.index != old.index:
+      return false
+    op.checkAndroidFonts(s.platform.withFontSize, s.platform.withFontWeight)
+    if op.props.control.multiline.get(false) and
+        (not s.platform.withMultiline or op.nodeKind != input):
+      fail("Android multiline requires an ABI6 input")
+    var next = old
+    next.props = op.props
+    next.overlay = op.overlay
+    next.popover = op.popover
+    next.select = op.select
+    next.canvas = op.canvas
+    next.navigation = op.navigation
+    next.list = op.list
+    next.row = op.row
+    if not pureVisualChange(old, next):
+      return false
+    let ui = next.props.standardUi.get
+    case ui.role
+    of UiRole.skeleton:
+      if ui.opacityPermille.isNone or ui.opacityPermille.get notin 500..1000:
+        return false
+    of UiRole.spinner, UiRole.galleryIndeterminateProgress:
+      if ui.angleDegrees.isNone or ui.angleDegrees.get notin 0..360:
+        return false
+    else:
+      return false
+    updates.add(op)
+    seen.incl(op.handle)
+  if updates.len == 0: return false
+  let candidate = PreparedFrame(visualOnly: true)
+  candidate.frame = AndroidFrame(session: s.session, mount: s.mount,
+    revision: batch.revision, ops: updates, visual: true,
+    withControls: s.platform.withControls, withLists: s.platform.withLists,
+    withFontWeight: s.platform.withFontWeight, withFontSize: s.platform.withFontSize,
+    withMultiline: s.platform.withMultiline, withNavigation: s.platform.withNavigation,
+    withGallery: s.platform.withGallery, withP2: s.platform.withP2,
+    withActions: s.platform.withActions)
+  s.pending = candidate
+  s.platform.stage(candidate.frame)
+  true
+
 proc prepare(s: AndroidState, batch: UpdateBatch) =
   if s.disposed or s.geometryFaulted or s.pending != nil:
     fail("Android backend is disposed, faulted or already prepared")
@@ -1469,6 +1536,7 @@ proc prepare(s: AndroidState, batch: UpdateBatch) =
   if s.menu.isSome:
     s.menu=none(MenuReceipt);s.menuActions = @[]
   s.retired = nil # Destruction is outside the publish window.
+  if s.tryPrepareVisual(batch): return
   let candidate = PreparedFrame()
   if s.accepted != nil:
     for handle, entity in s.accepted.entities: candidate.entities[handle] = entity
@@ -1602,6 +1670,8 @@ proc prepare(s: AndroidState, batch: UpdateBatch) =
       ops:pageOps,boxes:boxes,withControls:s.platform.withControls,
       withLists:s.platform.withLists,withFontWeight:s.platform.withFontWeight,withFontSize:s.platform.withFontSize,withMultiline:s.platform.withMultiline,withNavigation:s.platform.withNavigation,withActions:s.platform.withActions,listProjections:projections)
     candidate.replay = s.fullFrame(candidate.page,batch.revision,boxes,projections)
+    for index, op in candidate.replay.ops:
+      candidate.replayIndex[op.handle] = index
     for f in [addr candidate.frame,addr candidate.replay]:
       f.withGallery=s.platform.withGallery
       f.withP2=s.platform.withP2
@@ -1700,6 +1770,53 @@ proc validBinding(s:AndroidState,handle:NodeHandle,generation:uint64):bool =
       generation==s.editors.bindingGeneration(handle)
   generation==1
 
+proc applyVisualScalar(props: var NormalizedProps, source: ptr UpdateOp) {.inline.} =
+  ## Mutate only the authenticated animated scalar. Borrow the staged op and
+  ## never copy props/entities, allocate, or touch any other field at accept.
+  if source[].props.standardUi.isNone or props.standardUi.isNone or
+      props.standardUi.get.role != source[].props.standardUi.get.role:
+    return
+  case source[].props.standardUi.get.role
+  of UiRole.skeleton:
+    props.standardUi.get.opacityPermille = source[].props.standardUi.get.opacityPermille
+  of UiRole.spinner, UiRole.galleryIndeterminateProgress:
+    props.standardUi.get.angleDegrees = source[].props.standardUi.get.angleDegrees
+  else:
+    discard
+
+proc acceptAndroidFrame(s: AndroidState, revision: uint64) {.raises: [].} =
+  # All tables/geometry/replay descriptions were prepared. Do not copy the
+  # incoming table or call Java here. Retired state pins old strings/arrays.
+  if s.pending != nil and s.pending.visualOnly:
+    # Visual increments patch only verified accepted scalars in place;
+    # rollback before acceptance still replays the previous accepted frame.
+    let pending = s.pending
+    s.pending = nil
+    for i in 0..<pending.frame.ops.len:
+      let op = addr pending.frame.ops[i]
+      s.accepted.entities.withValue(op[].handle, entity):
+        applyVisualScalar(entity[].props, op)
+      s.accepted.page.withValue(op[].handle, pageEntity):
+        applyVisualScalar(pageEntity[].props, op)
+      let index = s.accepted.replayIndex.getOrDefault(op[].handle, -1)
+      if index >= 0 and index < s.accepted.replay.ops.len and
+          s.accepted.replay.ops[index].handle == op[].handle:
+        applyVisualScalar(s.accepted.replay.ops[index].props, op)
+    s.accepted.frame.revision = revision
+    s.accepted.replay.revision = revision
+    if s.editors != nil: s.editors.acceptVisualRevision(revision)
+  elif s.pending != nil:
+    swap(s.retired, s.accepted)
+    swap(s.accepted, s.pending)
+  # Receipts never survive an accepted frame; raises:[] forbids native calls.
+  s.menu=none(MenuReceipt);s.menuActions = @[]
+  s.dismissQueued=0;s.popoverQueued=0;s.commandQueued=0;s.disclosureQueued=0;s.tabQueued=0;s.splitQueued=0;s.dataQueued=0
+  s.historyQueued=0;s.unreadQueued=0;s.documentLinkQueued=0
+  s.carouselGate=CarouselGate()
+  s.workspaceQueued=0;s.rangeQueued=0;s.calendarQueued=0
+  if s.lists!=nil:discard s.lists.publishListLayout()
+  if s.editors!=nil: s.editors.acceptEditors(revision)
+
 proc newAndroidAdapter*(platform: AndroidPlatform, size: DipSize,
     scale=1.0,fontEpoch=1'u64): AndroidAdapter =
   checkSize(size)
@@ -1773,18 +1890,9 @@ proc newAndroidAdapter*(platform: AndroidPlatform, size: DipSize,
       fail("Android apply has no matching preparation")
     s.platform.apply()
   protocol.accepted = proc(entities: Table[NodeHandle, MountedEntity], revision: uint64) {.raises:[].} =
-    # All tables/geometry/replay descriptions were prepared. Do not copy the
-    # incoming table or call Java here. Retired state pins old strings/arrays.
-    swap(s.retired, s.accepted)
-    swap(s.accepted, s.pending)
-    # Receipts never survive an accepted frame; raises:[] forbids native calls.
-    s.menu=none(MenuReceipt);s.menuActions = @[]
-    s.dismissQueued=0;s.popoverQueued=0;s.commandQueued=0;s.disclosureQueued=0;s.tabQueued=0;s.splitQueued=0;s.dataQueued=0
-    s.historyQueued=0;s.unreadQueued=0;s.documentLinkQueued=0
-    s.carouselGate=CarouselGate()
-    s.workspaceQueued=0;s.rangeQueued=0;s.calendarQueued=0
-    if s.lists!=nil:discard s.lists.publishListLayout()
-    if s.editors!=nil: s.editors.acceptEditors(revision)
+    acceptAndroidFrame(s, revision)
+  protocol.acceptedDelta = proc(delta: HostAcceptedDelta) {.raises:[].} =
+    acceptAndroidFrame(s, delta.revision)
   protocol.discardPrepared = proc() =
     s.platform.discardStage()
     s.pending = nil
@@ -2095,6 +2203,7 @@ proc flushGeometry(adapter:AndroidAdapter,size:DipSize):bool =
     let layout=s.lists.prepareListLayout(previous.page,size,s.platform.measure,
       s.scale,s.fontEpoch,s.protectedRows(previous.page))
     let candidate=PreparedFrame(entities:previous.entities,page:previous.page,modal:previous.modal,modalRoot:previous.modalRoot,
+      replayIndex:previous.replayIndex,
       popupRoot:previous.popupRoot,popupTrigger:previous.popupTrigger,popupContent:previous.popupContent,
       popupBody:previous.popupBody,commandQuery:previous.commandQuery,commandViewport:previous.commandViewport,
       commandOptions:previous.commandOptions,commandRunnable:previous.commandRunnable,namedEditor:previous.namedEditor,selectQuery:previous.selectQuery,

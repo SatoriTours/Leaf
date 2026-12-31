@@ -109,3 +109,88 @@ suite "graphics laboratory frozen scenes":
     for phase in [-0.1,1.1,Inf,NaN]:
       expect LabError: scene.sampleIntoInternal(phase,items)
       check items[0].id == -123
+
+proc referenceTriangle(radius: float64): PathData =
+  let builder = newPathBuilder()
+  builder.moveTo(vec2(0,-radius))
+  builder.lineTo(vec2(radius,radius))
+  builder.lineTo(vec2(-radius,radius))
+  builder.closePath()
+  builder.finishPath()
+
+proc referenceFrame(items: openArray[LabItem]): CanvasFrame =
+  let builder = newCanvasBuilder(some(vec2(LabViewWidth, LabViewHeight)), color("#101820"))
+  for item in items:
+    builder.beginGroup(groupTransform(translate = item.translation, rotate = item.rotation))
+    let ink = paint(fill = some(item.fill))
+    case item.kind
+    of DrawKind.circle: builder.addCircle(vec2(0, 0), item.radius, ink)
+    of DrawKind.rectangle: builder.addRect(item.size * -0.5, item.size, paint = ink)
+    of DrawKind.path: builder.addPath(item.path, ink)
+    else: raise newException(LabError, "unexpected workload primitive")
+    builder.endGroup()
+  builder.finishFrame()
+
+suite "graphics laboratory optimized sampling contract":
+  test "hoisted sampling and builder cache match element-wise reference frames":
+    const Count = 300
+    let staticScene = newLabScene(count = Count, load = LabLoad.staticFrame)
+    var baseItems = newSeq[LabItem](Count)
+    staticScene.sampleIntoInternal(0, baseItems)
+    for load in [LabLoad.properties, LabLoad.geometry]:
+      let scene = newLabScene(count = Count, load = load)
+      for cursor in [0.0, 0.125, 0.5, 0.625, 1.0]:
+        var items = newSeq[LabItem](Count)
+        scene.sampleIntoInternal(cursor, items)
+        check referenceFrame(items) == scene.frameAt(cursor)
+        var index = 0
+        for item in scene.sampledItems(cursor):
+          check item == items[index]
+          inc index
+        check index == Count
+        for i in 0..<Count:
+          let base = baseItems[i]
+          let item = items[i]
+          check item.id == base.id and item.kind == base.kind
+          case load
+          of LabLoad.properties:
+            let angle = cursor * 2 * PI
+            check item.translation == base.translation + vec2(sin(angle)*base.radius*0.5,
+              cos(angle)*base.radius*0.5)
+            check item.rotation == (cursor*360).deg
+            check item.fill == Color(r: 0.25+0.5*cursor, g: 0.8-0.4*cursor,
+              b: 0.6, a: scene.opacity)
+            check item.radius == base.radius
+            check item.path == base.path
+          of LabLoad.geometry:
+            let factor = 0.75 + 0.25 * sin(cursor * 2 * PI)
+            check item.radius == base.radius * factor
+            check item.size == base.size * factor
+            check item.translation == base.translation and item.rotation == base.rotation
+            check item.fill == base.fill
+            if item.kind == DrawKind.path:
+              check item.path == referenceTriangle(base.radius * factor)
+            else:
+              check item.path.isNil
+          else: discard
+
+  test "geometry frames preserve old paths and really deform every primitive kind":
+    let scene = newLabScene(count = 100, load = LabLoad.geometry)
+    let baseScene = newLabScene(count = 100, load = LabLoad.staticFrame)
+    var baseItems = newSeq[LabItem](100)
+    baseScene.sampleIntoInternal(0, baseItems)
+    let first = scene.frameAt(0.25)
+    let firstPath = first.commandAt(7).path
+    let factor = 0.75 + 0.25 * sin(0.25 * 2 * PI)
+    check firstPath == referenceTriangle(baseItems[2].radius * factor)
+    check first.commandAt(1).radius == baseItems[0].radius * factor
+    check first.commandAt(4).size == baseItems[1].size * factor
+    var oldSegments: seq[PathSegment]
+    for segment in firstPath.segments: oldSegments.add(segment)
+    let second = scene.frameAt(0.625)
+    check first.commandAt(7).path == firstPath
+    check firstPath != second.commandAt(7).path
+    var newSegments: seq[PathSegment]
+    for segment in first.commandAt(7).path.segments: newSegments.add(segment)
+    check newSegments == oldSegments
+    check first.commandCount == 300 and first.pathSegmentCount == 132
