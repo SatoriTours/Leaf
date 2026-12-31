@@ -40,8 +40,14 @@ proc layoutAffected*(old, next: MountedEntity): bool =
       sliderValueOnly=previous==next.props.standardUi.get
     if not isPulseOnly and not isAngleOnly and not sliderValueOnly:return true
   var previous = old.props.decoration
+  # Only font size/weight feed native measurement; ink, backgrounds, borders,
+  # corner radius and opacity are repainted in place without relayout.
   previous.color = next.props.decoration.color
   previous.background = next.props.decoration.background
+  previous.borderColor = next.props.decoration.borderColor
+  previous.radius = next.props.decoration.radius
+  previous.borderWidth = next.props.decoration.borderWidth
+  previous.opacity = next.props.decoration.opacity
   if previous != next.props.decoration or
       old.props.control.variant != next.props.control.variant:
     return true

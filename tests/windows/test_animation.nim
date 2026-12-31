@@ -2,7 +2,7 @@ when not defined(windows): {.error: "Animation Host tests require real Windows".
 import std/[unittest, monotimes, times, strutils, atomics, os]
 import leaf
 import leaf/components
-import leaf/[native_layout, ui_thread]
+import leaf/[native_layout, ui_thread, frame_clock]
 import leaf/backends/win32/[api, calls, host, backend, canvas]
 
 component NativeAnimation:
@@ -39,6 +39,7 @@ suite "real shared animation timer":
     var window: Win32Host
     var timerArms, frameCreates, frameArms, frameCloses, frameWaits = 0
     var invalidDue, idleObserved = false
+    var maxDue100ns = 0'i64
     let createFrame = nativeCalls.createFrameTimer
     let armFrame = nativeCalls.armFrameTimer
     let closeFrame = nativeCalls.closeFrameTimer
@@ -48,7 +49,8 @@ suite "real shared animation timer":
       createFrame(highResolution)
     nativeCalls.armFrameTimer = proc(timer:HANDLE,due100ns:int64):BOOL =
       inc frameArms
-      invalidDue=invalidDue or due100ns>=0 or due100ns< -83_334
+      if due100ns>=0: invalidDue=true
+      elif -due100ns > maxDue100ns: maxDue100ns = -due100ns
       armFrame(timer,due100ns)
     nativeCalls.closeFrameTimer = proc(timer:HANDLE):BOOL =
       inc frameCloses
@@ -94,6 +96,11 @@ suite "real shared animation timer":
     check frameWaits > 0
     check frameCloses == 1
     check not invalidDue
+    let expectedRefresh = window.diagnostics.frameRefreshHz
+    check expectedRefresh in 24..1000
+    let intervalNs = frameIntervalNs(expectedRefresh)
+    check maxDue100ns > 0
+    check maxDue100ns <= (intervalNs + 99) div 100
     check idleObserved
     check window.diagnostics.frameClockQuality == frameClockHighResolution
     rt.closeRuntime()

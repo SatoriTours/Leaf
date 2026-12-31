@@ -16,6 +16,7 @@ type
     queuedToken: uint64
   AndroidProtectionDelivery* = ref object
     lists: Table[NodeHandle,ProtectionQueue]
+    retryNeeded: bool
   AndroidProtectionQueueResult* = object
     queued*, refused*: int
 
@@ -37,6 +38,7 @@ proc queueProtectionViewports*(delivery:AndroidProtectionDelivery,
   ## duplicate facts and changing reasons within one row need no new delivery.
   ## A refused queue insertion keeps an unacknowledged entry for a later turn.
   if delivery==nil or lists==nil or session==nil:return
+  delivery.retryNeeded=false
   let layout=lists.acceptedListLayout
   if layout==nil:
     delivery.lists.clear()
@@ -84,3 +86,7 @@ proc queueProtectionViewports*(delivery:AndroidProtectionDelivery,
   for handle in delivery.lists.keys:
     if handle notin live:obsolete.add(handle)
   for handle in obsolete:delivery.lists.del(handle)
+  if result.refused>0: delivery.retryNeeded=true
+
+proc protectionRetryNeeded*(delivery:AndroidProtectionDelivery):bool =
+  delivery!=nil and delivery.retryNeeded

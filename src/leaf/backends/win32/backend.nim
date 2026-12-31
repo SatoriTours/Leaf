@@ -25,7 +25,7 @@ type
   Win32Diagnostics* = object
     creates*, destroys*, setTexts*, measures*, layouts*, callbackErrors*: uint64
     when defined(leafProtocolProbes):
-      revisionOnlyBatches*, turnOrderVisits*, turnWorkVisits*: uint64
+      revisionOnlyBatches*, turnOrderVisits*, turnWorkVisits*, commandEditorVisits*: uint64
     liveWindows*, liveFonts*, liveSubclasses*, liveRoots*: int
     liveOverlays*, overlayShows*, overlayDismissRequests*: int
     liveCarouselHosts*,liveSpeechTimers*,liveSpeechSessions*:int
@@ -62,7 +62,7 @@ type
 
   ControlWork = enum
     canvasOwner, canvasService, capturedPointer, workspaceEditor, editorReset,
-    livePublish, carouselOwner, radioOwner, radioOption
+    livePublish, carouselOwner, radioOwner, radioOption, canvasPresent
   NativeControl = ref object
     window: HWND
     cookie: uint
@@ -177,6 +177,7 @@ type
     session: BackendSession
     closed, rebound, bound, dirty, fontDirty: bool
     preparedRevisionOnly, preparedCanvas: bool
+    canvasesNeedAllPresent: bool
     retiredMeasures: seq[NativeMeasure]
     depth: int
     measurement: NativeMeasure
@@ -187,6 +188,8 @@ type
     fontEpoch: uint64
       ## Advances only after the fresh font is installed on native controls.
     controls: Table[NodeHandle, NativeControl]
+    windowControls: Table[HWND, NativeControl]
+    commandEditors: HashSet[NodeHandle]
     turnWork: array[ControlWork, HashSet[NodeHandle]]
     turnOrderDirty: bool
     prepared: Table[NodeHandle, NativeControl]
@@ -366,6 +369,9 @@ proc finalizeControl(control: NativeControl) {.raises: [].} =
   if control == nil: return
   controlsByCookie.del(control.cookie)
   listsByCookie.del(control.cookie)
+  if control.owner != nil and control.window != nil:
+    if control.owner.windowControls.getOrDefault(control.window) == control:
+      control.owner.windowControls.del(control.window)
   control.window = nil
   control.appliedDocument=none(DocumentSnapshot)
   control.carouselGate=CarouselGate()
@@ -374,11 +380,32 @@ proc finalizeControl(control: NativeControl) {.raises: [].} =
   control.capture = nil
 
 proc removeLiveControl(win: Win32Backend, handle: NodeHandle) {.raises: [].} =
-  if handle in win.controls:
+  let control = win.controls.getOrDefault(handle)
+  if control != nil:
+    if control.window != nil and win.windowControls.getOrDefault(control.window) == control:
+      win.windowControls.del(control.window)
     win.controls.del(handle)
     win.turnOrderDirty = true
+  win.commandEditors.excl(handle)
   # A rejected prepared Canvas may own work before it enters the live table.
   for kind in ControlWork: win.turnWork[kind].excl(handle)
+
+proc controlByWindow(win: Win32Backend, window: HWND): NativeControl {.raises:[].} =
+  if window == nil: return nil
+  result = win.windowControls.getOrDefault(window)
+  if result != nil and (result.window != window or
+      win.controls.getOrDefault(result.handle) != result):
+    win.windowControls.del(window)
+    result = nil
+proc noteActiveEditor(win: Win32Backend, control: NativeControl) {.raises:[].} =
+  if control == nil: return
+  let ui = control.entity.props.standardUi
+  if ui.isSome and ui.get.editKeys == StructuredKeys.command:
+    win.commandEditors.incl(control.handle)
+  else:
+    win.commandEditors.excl(control.handle)
+proc markCanvasPresent(win: Win32Backend, handle: NodeHandle) =
+  win.turnWork[canvasPresent].incl(handle)
 
 func roleWork(entity: MountedEntity): set[ControlWork] =
   if entity.props.standardUi.isSome:
@@ -391,8 +418,12 @@ func roleWork(entity: MountedEntity): set[ControlWork] =
 
 proc installLiveControl(win: Win32Backend, control: NativeControl) =
   win.controls[control.handle] = control
+  if control.window != nil: win.windowControls[control.window] = control
   win.turnOrderDirty = true
-  if control.canvas != nil: win.turnWork[canvasOwner].incl(control.handle)
+  win.noteActiveEditor(control)
+  if control.canvas != nil:
+    win.turnWork[canvasOwner].incl(control.handle)
+    win.markCanvasPresent(control.handle)
   if control.entity.kind in {NodeKind.input, NodeKind.checkbox, NodeKind.toggle}:
     win.turnWork[workspaceEditor].incl(control.handle)
   for kind in roleWork(control.entity): win.turnWork[kind].incl(control.handle)
@@ -3072,18 +3103,18 @@ proc tabNotification(win:Win32Backend,receiver:HWND,lp:LPARAM):bool =
   if lp==0:return false
   let notice=cast[ptr TabNotice](lp)
   if notice.code!=cast[UINT](-551'i32):return false # TCN_SELCHANGE
-  for control in win.controls.values:
-    if control.window!=notice.hwndFrom or not control.entity.uiRoleIs(UiRole.galleryTabStrip):continue
-    if receiver!=control.parentWindow or notice.idFrom!=uint(control.commandId) or
-        controlsByCookie.getOrDefault(control.cookie)!=control:return false
-    if control.setterDepth!=0:return true
-    let requested=int(win.calls.send(control.window,tabSelected,0,0))
-    let ui=control.entity.props.standardUi.get
-    inc control.setterDepth
-    try:discard win.calls.send(control.window,tabSelect,WPARAM(cast[uint](choiceIndex(ui.navItems,ui.selectedId))),0)
-    finally:dec control.setterDepth
-    win.tabRequest(control,requested)
-    return true
+  let control = win.controlByWindow(notice.hwndFrom)
+  if control == nil or not control.entity.uiRoleIs(UiRole.galleryTabStrip): return false
+  if receiver!=control.parentWindow or notice.idFrom!=uint(control.commandId) or
+      controlsByCookie.getOrDefault(control.cookie)!=control:return false
+  if control.setterDepth!=0:return true
+  let requested=int(win.calls.send(control.window,tabSelected,0,0))
+  let ui=control.entity.props.standardUi.get
+  inc control.setterDepth
+  try:discard win.calls.send(control.window,tabSelect,WPARAM(cast[uint](choiceIndex(ui.navItems,ui.selectedId))),0)
+  finally:dec control.setterDepth
+  win.tabRequest(control,requested)
+  return true
 
 proc emitData(win:Win32Backend,control:NativeControl,gesture:DataNotice) =
   if gesture.id!="":
@@ -3092,15 +3123,15 @@ proc emitData(win:Win32Backend,control:NativeControl,gesture:DataNotice) =
 proc galleryDataNotice(win:Win32Backend,receiver:HWND,lp:LPARAM):Option[LRESULT] =
   if lp==0:return
   let notice=cast[ptr TabNotice](lp)
-  for control in win.controls.values:
-    if control.dataView==nil or control.window!=notice.hwndFrom or control.parentWindow!=receiver or
-        notice.idFrom!=uint(control.commandId) or controlsByCookie.getOrDefault(control.cookie)!=control:continue
-    if control.setterDepth!=0:return
-    let gesture=receiveData(control.window,control.dataView,lp)
-    if not gesture.consumed:return
-    if control.armed and win.modalAllows(control.handle) and IsWindowEnabled(control.window)!=0:
-      win.emitData(control,gesture)
-    return some(LRESULT(ord(gesture.veto)))
+  let control = win.controlByWindow(notice.hwndFrom)
+  if control == nil or control.dataView==nil or control.parentWindow!=receiver or
+      notice.idFrom!=uint(control.commandId) or controlsByCookie.getOrDefault(control.cookie)!=control:return
+  if control.setterDepth!=0:return
+  let gesture=receiveData(control.window,control.dataView,lp)
+  if not gesture.consumed:return
+  if control.armed and win.modalAllows(control.handle) and IsWindowEnabled(control.window)!=0:
+    win.emitData(control,gesture)
+  return some(LRESULT(ord(gesture.veto)))
 
 proc liveLinkSnapshot(win:Win32Backend,control:NativeControl):Option[DocumentSnapshot] =
   if control==nil or win.session==nil or not win.bound or win.closed or win.depth!=0 or
@@ -3147,20 +3178,20 @@ proc documentNotification(win:Win32Backend,receiver:HWND,lp:LPARAM):bool =
   if lp==0:return false
   let notice=cast[ptr TabNotice](lp)
   if notice.code notin [richSelectionNotice,richLinkNotice]:return false
-  for control in win.controls.values:
-    if control.window!=notice.hwndFrom or control.entity.document.isNone or
-        control.parentWindow!=receiver or notice.idFrom!=uint(control.commandId) or
-        controlsByCookie.getOrDefault(control.cookie)!=control:continue
-    if control.setterDepth!=0:return true
-    if notice.code==richLinkNotice:
-      let link=linkNoticeRange(lp)
-      if link.click:win.documentLink(control,link.range)
-    elif control.entity.document.get.mode==DocumentMode.editor and
-        control.entity.props.control.enabled.get(true) and
-        not control.entity.props.standardUi.get.readOnly and
-        control.editor.phase==compositionNone and control.readText()==control.entity.inputText:
-      discard win.enqueueControlEvent(control,change,selectionOnly=true)
-    return true
+  let control = win.controlByWindow(notice.hwndFrom)
+  if control == nil or control.entity.document.isNone or
+      control.parentWindow!=receiver or notice.idFrom!=uint(control.commandId) or
+      controlsByCookie.getOrDefault(control.cookie)!=control:return false
+  if control.setterDepth!=0:return true
+  if notice.code==richLinkNotice:
+    let link=linkNoticeRange(lp)
+    if link.click:win.documentLink(control,link.range)
+  elif control.entity.document.get.mode==DocumentMode.editor and
+      control.entity.props.control.enabled.get(true) and
+      not control.entity.props.standardUi.get.readOnly and
+      control.editor.phase==compositionNone and control.readText()==control.entity.inputText:
+    discard win.enqueueControlEvent(control,change,selectionOnly=true)
+  return true
 
 proc tabInput(win:Win32Backend,control:NativeControl,message:UINT,wp:WPARAM,lp:LPARAM):bool =
   let ui=control.entity.props.standardUi.get
@@ -3287,8 +3318,8 @@ proc command(win: Win32Backend, receiver: HWND, wp: WPARAM, lp: LPARAM): bool =
   let code = UINT((wp shr 16) and 0xffff)
   when defined(leafProtocolProbes):
     var bound = false
-  for control in win.controls.values:
-    if control.window != window: continue
+  let control = win.controlByWindow(window)
+  if control != nil:
     when defined(leafProtocolProbes):
       bound = true
     if receiver != control.parentWindow or GetParent(window) != control.parentWindow:
@@ -6496,6 +6527,8 @@ proc showControl(win: Win32Backend, control: NativeControl, visible: bool,
         " wsVis=", (ws and 0x10000000) != 0,
         " body=", win.popoverBody(control.entity.handle)
   if control.appliedVisible == some(visible): return
+  if visible and control.canvas != nil:
+    win.markCanvasPresent(control.handle)
   if not visible and control.speech!=nil:win.silenceSpeech(control)
   if not visible and win.hasWorkspace:win.workspaceFocusBeforeHide(control)
   let w=control.window
@@ -6537,6 +6570,7 @@ proc placeControl(win: Win32Backend, control: NativeControl,
   let reading = control.entity.kind == NodeKind.text and
     control.entity.props.control.readingRole != ReadingRole.none
   if control.appliedPosition != some(position):
+    let previousPosition = control.appliedPosition
     if win.calls.windowPos(control.window, nil, int32(position.x), int32(position.y),
         int32(position.width), int32(position.height),
         SWP_NOZORDER or SWP_NOACTIVATE) == 0: nativeError(positionOperation)
@@ -6558,6 +6592,10 @@ proc placeControl(win: Win32Backend, control: NativeControl,
         (control.entity.kind == NodeKind.button or control.entity.props.control.variant == some(variantSelected))
       if (reflow and widthChanged) or (rounded and (widthChanged or previous.height != position.height)):
         control.pendingReflowPaint = true
+    if control.canvas != nil and
+        (previousPosition.isNone or previousPosition.get.width != position.width or
+         previousPosition.get.height != position.height):
+      win.markCanvasPresent(control.handle)
     control.appliedPosition = some(position)
   control.refreshMedia(position.width,position.height)
   if control.appliedClip != some(clip) or control.appliedParts != extra:
@@ -6710,9 +6748,13 @@ proc layoutScrollAreas(win: Win32Backend) =
 proc applyScrollIntents(win: Win32Backend) =
   # Model values are read only on the ordinary turn, after accept. Reuse the
   # owned viewport and scroll intent ordering rather than remounting EDIT/rows.
-  for editor in win.controls.values:
+  # Only registered command editors participate; ordinary controls never scan.
+  for handle in win.commandEditors:
+    when defined(leafProtocolProbes): inc win.stats.commandEditorVisits
+    let editor = win.controls.getOrDefault(handle)
+    if editor == nil or not editor.armed: continue
     let ui=editor.entity.props.standardUi
-    if not editor.armed or ui.isNone or ui.get.editKeys!=StructuredKeys.command or
+    if ui.isNone or ui.get.editKeys!=StructuredKeys.command or
         editor.commandScrollQuery==editor.entity.label:continue
     let root=win.commandGroup(editor.handle)
     if root==NoHandle:continue
@@ -7076,18 +7118,27 @@ proc restoreContainerLayout(win: Win32Backend) =
   win.discardContainerLayout()
 
 proc presentCanvases(win: Win32Backend, pendingOnly = false) =
-  let work = if pendingOnly: canvasService else: canvasOwner
-  for control in win.workControls(work):
+  for control in win.workControls(canvasPresent):
     if pendingOnly and not control.canvas.hasPrepared: continue
-    try: discard control.canvas.present()
+    try:
+      discard control.canvas.present()
+      win.turnWork[canvasPresent].excl(control.handle)
     except UiError:
       if not win.applying and not win.restoring and not pendingOnly and control.canvas.needsRebuild:
+        win.turnWork[canvasPresent].excl(control.handle)
         win.turnWork[canvasService].incl(control.handle)
         discard PostMessageW(win.host.windowHandle, WM_HOST_TICK, 0, 0)
       else: raise
 
+proc markAllCanvasPresent(win: Win32Backend) =
+  if not win.canvasesNeedAllPresent: return
+  win.canvasesNeedAllPresent = false
+  for handle in win.turnWork[canvasOwner]:
+    if win.controls.hasKey(handle): win.markCanvasPresent(handle)
+
 proc relayoutPass(win: Win32Backend, content: DipSize, dpi: int) =
   win.checkLive()
+  win.markAllCanvasPresent()
   win.layingOutContainers = true
   defer: win.layingOutContainers = false
   # Consume only this turn's input. A later failure cannot put it back on the queue.
@@ -7358,6 +7409,7 @@ proc prepareCanvases(win: Win32Backend) =
     if control.canvas.acceptedFrame != frame:
       control.canvas.prepareFrame(frame,inputSession=win.sessionId,inputMount=control.bindingToken)
       win.turnWork[canvasService].incl(handle)
+      win.markCanvasPresent(handle)
       win.preparedCanvas = true
 
 proc prepareModels(win: Win32Backend) =
@@ -8208,6 +8260,7 @@ proc apply(win: Win32Backend, batch: UpdateBatch) =
     let control = win.controls.getOrDefault(handle)
     if control != nil:
       control.entity = entity
+      win.noteActiveEditor(control)
       win.trackReset(control, entity)
   var stale: seq[NodeHandle]
   for handle in win.retiring.keys:
@@ -8338,6 +8391,8 @@ proc restore(win: Win32Backend, entities: Table[NodeHandle, MountedEntity]) =
   for handle, control in win.controls: watermarks[handle] = control.editor.consumedResetToken
   let teardown = win.releaseResources(0, true, win.controlEntries(true))
   if teardown != nil: raise teardown
+  win.windowControls.clear()
+  win.commandEditors.clear()
   win.lists.clear()
   win.current.clear()
   win.restoreContainerLayout()
@@ -8849,6 +8904,8 @@ proc dispose(win: Win32Backend) =
     win.selectContext = nil
   win.releaseContexts()
   win.releaseRegions()
+  win.windowControls.clear()
+  win.commandEditors.clear()
   let first = win.releaseResources(0, true, win.controlEntries(true))
   if first != nil: raise first
   win.lists.clear()
@@ -8976,7 +9033,9 @@ proc newWin32Backend*(host: Win32Host, calls: Win32Calls = systemWin32Calls(),
     invalidate: proc(ctx: HostContext, reasons: set[NativeInvalidation]) {.raises: [].} =
       if win.workspaceDrag!=nil:win.workspaceGeometry=win.workspaceGeometry + 1'u64
       win.dirty = true
-      if fontChanged in reasons or themeChanged in reasons: win.fontDirty = true
+      if fontChanged in reasons or themeChanged in reasons:
+        win.fontDirty = true
+        win.canvasesNeedAllPresent = true
       win.cache.clear(),
     nativeTick: proc() = win.tick(),
     localBusy: proc(): bool {.raises: [].} = win.depth != 0,

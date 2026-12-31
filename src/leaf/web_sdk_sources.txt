@@ -38,6 +38,8 @@ leaf/backends/win32/capabilities.nim
 leaf/backends/win32/common_controls.h
 leaf/backends/win32/control_ids.nim
 leaf/backends/win32/focus_ring.nim
+leaf/backends/win32/frame_probe.c
+leaf/backends/win32/frame_probe.h
 leaf/backends/win32/gallery_actions.nim
 leaf/backends/win32/gallery_carousel.nim
 leaf/backends/win32/gallery_data.nim

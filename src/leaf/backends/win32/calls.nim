@@ -1,6 +1,10 @@
 ## Internal per-host call table. System defaults forward every call to Win32.
 import ./api
 
+{.compile: "frame_probe.c".}
+proc leafFrameCompositionRefreshHz(): int32 {.importc: "leaf_frame_composition_refresh_hz", header: "frame_probe.h".}
+proc leafFrameMonitorRefreshHz(window: pointer): int32 {.importc: "leaf_frame_monitor_refresh_hz", header: "frame_probe.h".}
+
 {.push stdcall, dynlib: "user32.dll", importc, raises: [].}
 proc SetPropW(window: HWND, name: WidePtr, data: HANDLE): BOOL
 {.pop.}
@@ -33,6 +37,8 @@ type Win32Calls* = object
   cancelFrameTimer*: proc(timer:HANDLE):BOOL {.closure,raises:[CatchableError].}
   closeFrameTimer*: proc(timer:HANDLE):BOOL {.closure,raises:[CatchableError].}
   waitFrameMessage*: proc(timer:HANDLE):DWORD {.closure,raises:[CatchableError].}
+  compositionRefreshRate*: proc():UINT {.closure,raises:[CatchableError].}
+  monitorRefreshRate*: proc(window:HWND):UINT {.closure,raises:[CatchableError].}
 
   immContext*: proc(window: HWND): HIMC {.closure, raises: [CatchableError].}
   immRelease*: proc(window: HWND, context: HIMC): BOOL {.closure, raises: [CatchableError].}
@@ -126,6 +132,12 @@ proc systemWin32Calls*(): Win32Calls =
     # Win10 QS_ALLINPUT (including TOUCH/POINTER), MWMO_INPUTAVAILABLE.
     # Block even without queued GUI input.
     MsgWaitForMultipleObjectsEx(1,addr handle,0xffffffff'u32,0x1cff'u32,0x0004'u32)
+  result.compositionRefreshRate = proc():UINT =
+    let value=leafFrameCompositionRefreshHz()
+    if value>0:UINT(value) else:UINT(0)
+  result.monitorRefreshRate = proc(window:HWND):UINT =
+    let value=leafFrameMonitorRefreshHz(cast[pointer](window))
+    if value>0:UINT(value) else:UINT(0)
 
   result.immContext = proc(window: HWND): HIMC = ImmGetContext(window)
   result.immRelease = proc(window: HWND, context: HIMC): BOOL = ImmReleaseContext(window, context)

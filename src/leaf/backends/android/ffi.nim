@@ -361,23 +361,28 @@ proc leaf_android_phase*(id,mount:uint64,phase:uint32):int32
         slot.resumed=true
         editorEffects(proc() = slot.adapter.setEditorsActive(true))
     of AndroidPause:
-      accepted = slot.host.pause(token)
-      if accepted:
-        slot.resumed=false
-        # Pause is a lifecycle boundary with no detach: close the current popup
-        # and drop its receipt, but keep the accepted-open high-water. Resume
-        # never reopens it.
-        if slot.adapter != nil:
-          slot.adapter.clearMenu()
-          slot.adapter.pauseToasts()
-          slot.adapter.clearDismiss()
-          slot.adapter.clearCarousel()
-          slot.adapter.clearWorkspace()
-          slot.adapter.clearRange()
-          slot.adapter.clearCalendar()
-        if slot.platform.withP2 and slot.host.runtime.animationPumpPending:
-          discard slot.host.runtime.pumpAnimations(getMonoTime().ticks.float64/1e6,false)
-        editorEffects(proc() = slot.adapter.setEditorsActive(false))
+      if slot.resumed:
+        accepted = slot.host.pause(token)
+        if accepted:
+          slot.resumed=false
+          # Pause is a lifecycle boundary with no detach: close the current popup
+          # and drop its receipt, but keep the accepted-open high-water. Resume
+          # never reopens it.
+          if slot.adapter != nil:
+            slot.adapter.clearMenu()
+            slot.adapter.pauseToasts()
+            slot.adapter.clearDismiss()
+            slot.adapter.clearCarousel()
+            slot.adapter.clearWorkspace()
+            slot.adapter.clearRange()
+            slot.adapter.clearCalendar()
+          if slot.platform.withP2 and slot.host.runtime.animationPumpPending:
+            discard slot.host.runtime.pumpAnimations(getMonoTime().ticks.float64/1e6,false)
+          editorEffects(proc() = slot.adapter.setEditorsActive(false))
+      elif slot.host.state==mobileAttached and slot.host.currentMount==token:
+        # Same accepted mount already paused: lifecycle pause is idempotent and
+        # must not repeat boundary effects or report a stale rejection.
+        accepted=true
     of AndroidTurn:
       # Pending reset bindings block old queued events. Flush only after a real
       # foreground turn; paused/stale calls must produce no native effects.
@@ -413,6 +418,28 @@ proc leaf_android_phase*(id,mount:uint64,phase:uint32):int32
     else: return 1
     if accepted: 0 else: AndroidRejected
   except Exception: AndroidFailure
+
+proc leaf_android_pending*(id,mount:uint64):int32 {.exportc,dynlib,cdecl,raises:[].} =
+  ## Read-only scheduler hint for a resumed foreground mount: 1 while another
+  ## ordinary turn is required by existing runtime/list/session work, else 0.
+  ## It never pumps, commits, allocates work or mutates stale/paused owners.
+  if not onOwner() or not owners.hasKey(id):return 0
+  let slot=owners.getOrDefault(id)
+  if slot.host==nil or slot.adapter==nil or not slot.resumed:return 0
+  try:
+    if slot.host.state!=mobileAttached:return 0
+    let runtime=slot.host.runtime
+    if runtime.runtimeClosedInternal or runtime.eventsFrozen:return 0
+    let token=MobileMount(hostIdentity:slot.host.identity,generation:mount)
+    let session=slot.host.backendSession(token)
+    if session==nil or session.disposed or session.closing or session.faulted or
+        session.frozen or not session.ownsBackend(slot.adapter.protocol):return 0
+    if runtime.taskPumpPending():return 1
+    if slot.platform.withP2 and runtime.animationPumpPending():return 1
+    if session.queuedEvents>0 or session.pendingRowRequests()>0:return 1
+    if slot.adapter.pendingDeliveryWork():return 1
+    0
+  except Exception:return 0
 
 proc leaf_android_back*(id,activityMount:uint64,fact:ptr AndroidBackFact):int32
     {.exportc,dynlib,cdecl,raises:[].} =

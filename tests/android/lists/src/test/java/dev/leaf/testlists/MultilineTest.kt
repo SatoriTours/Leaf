@@ -31,7 +31,7 @@ data class InputFact(val kind:Int,val value:String,val phase:Int,val anchor:Int,
 @Implements(value=AndroidViewsBridge::class,isInAndroidSdk=false)
 class InputSink {
     @Implementation fun loadRuntime(name:String){}
-    companion object { var next=0;val sizes=mutableListOf<Int>();val facts=mutableListOf<InputFact>();val checks=mutableListOf<String>();val clicks=mutableListOf<Long>();val phases=mutableListOf<Int>();val backPhases=mutableListOf<Int>() }
+    companion object { var next=0;var pendingWork=false;val sizes=mutableListOf<Int>();val facts=mutableListOf<InputFact>();val checks=mutableListOf<String>();val clicks=mutableListOf<Long>();val phases=mutableListOf<Int>();val backPhases=mutableListOf<Int>() }
     @Implementation fun createOwnerWithResources(a:AssetManager,data:ByteArray,cache:ByteArray)=AndroidCall().apply {owner=1}
     @Implementation fun attach(owner:Long,view:LeafView,w:Double,h:Double,scale:Double)=AndroidCall().apply {mount=7}
     @Implementation fun close(owner:Long){}
@@ -44,6 +44,7 @@ class InputSink {
         backPhases+=p;return true
     }
     @Implementation fun phase(owner:Long,m:Long,p:Int):Boolean {phases+=p;return true}
+    @Implementation fun pending(owner:Long,m:Long):Boolean=pendingWork
     @Implementation fun event(owner:Long,a:Long,s:Long,m:Long,h:Long,q:Long,r:Long,b:Long,k:Int):Boolean {
         clicks+=h;return true
     }

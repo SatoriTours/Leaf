@@ -28,6 +28,7 @@ object AndroidViewsBridge {
     external fun resizeResult(owner:Long,mount:Long,width:Double,height:Double):AndroidCall
     external fun resize(owner:Long,mount:Long,width:Double,height:Double):Boolean
     external fun phase(owner: Long, mount: Long, phase: Int): Boolean
+    external fun pending(owner: Long, mount: Long): Boolean
     external fun event(owner: Long, activityMount: Long, session: Long, eventMount: Long,
                        handle: Long, sequence: Long, revision: Long, binding: Long, kind: Int): Boolean
     external fun menu(owner: Long, activityMount: Long, session: Long, eventMount: Long,

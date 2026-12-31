@@ -101,6 +101,14 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
             popupOwner!=null -> popupOwner!!.let {!it.publishing && !it.dialogFault && it.popupPanel===this}
             else -> dialog==null
         }
+    private fun accepted(result:Boolean):Boolean {
+        if(result) runtime.notifyWake()
+        return result
+    }
+    private fun acceptedCount(result:Int):Int {
+        if(result>=0) runtime.notifyWake()
+        return result
+    }
     private fun nextSequence():Long {
         (modalOwner ?: popupOwner)?.let {return it.nextSequence()}
         check(sequence!=Long.MAX_VALUE) {"Leaf event sequence exhausted"}
@@ -354,9 +362,9 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
     fun confirmBack(request:BackRequest):Boolean = backFact(request,2)
     private fun backFact(request:BackRequest,phase:Int):Boolean {
         if(phase!=1 && (!permitsFacts() || hasPopover()))return false
-        return AndroidViewsBridge.back(runtime.owner,activityMount,request.session,request.mount,
+        return accepted(AndroidViewsBridge.back(runtime.owner,activityMount,request.session,request.mount,
             request.handle,nextSequence(),request.revision,request.binding,request.request,
-            request.router,request.history,request.current,request.previous,request.depth,phase)
+            request.router,request.history,request.current,request.previous,request.depth,phase))
     }
 
     private fun checkManualSize(view:View) {
@@ -402,8 +410,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
             }
             if(op.gallery?.role==GalleryStyle.MESSAGE_HISTORY){
                 if(editorsActive && view.isShown && view.isAttachedToWindow)
-                    AndroidViewsBridge.messageHistory(runtime.owner,activityMount,session,eventMount,op.handle,
-                        nextSequence(),observedRevision,observedRevision,op.gallery.history)
+                    accepted(AndroidViewsBridge.messageHistory(runtime.owner,activityMount,session,eventMount,op.handle,
+                        nextSequence(),observedRevision,observedRevision,op.gallery.history))
                 return@setOnClickListener
             }
             if(popButton){
@@ -438,8 +446,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
                 return@setOnClickListener
             val binding=if(op.gallery?.role==GalleryStyle.COMMAND_ITEM || isStepperAction(op.handle) || galleryRow || calendarAction)
                 observedRevision else 1L
-            if(AndroidViewsBridge.event(runtime.owner,activityMount,session,eventMount,
-                op.handle,nextSequence(),observedRevision,binding,0) && modalOwner==null && popupOwner==null)lastClick=op.handle
+            if(accepted(AndroidViewsBridge.event(runtime.owner,activityMount,session,eventMount,
+                op.handle,nextSequence(),observedRevision,binding,0)) && modalOwner==null && popupOwner==null)lastClick=op.handle
         } else if(view !is android.widget.AdapterView<*>) {
             view.setOnClickListener(null)
             if (view !is LeafEditText && view !is CompoundButton) view.isClickable = false
@@ -463,21 +471,21 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
 
     private fun tabFact(handle:Long,view:LeafTabStrip,index:Int):Boolean {
         if(views[handle]!==view || activityMount==0L || !editorsActive || !permitsFacts())return false
-        return AndroidViewsBridge.tab(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,observedRevision,index)
+        return accepted(AndroidViewsBridge.tab(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,observedRevision,index))
     }
     private fun dataFact(handle:Long,view:View,epoch:Long,action:Int,index:Int):Boolean {
         if(views[handle]!==view || activityMount==0L || !editorsActive || !permitsFacts() ||
             observedRevision!=epoch || !view.isShown || !view.isEnabled || !view.isAttachedToWindow)return false
-        return AndroidViewsBridge.data(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),epoch,epoch,action,index)
+        return accepted(AndroidViewsBridge.data(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),epoch,epoch,action,index))
     }
 
     private fun splitFact(handle:Long,view:LeafDivider,epoch:Long,ratio:Int):Boolean {
         if(views[handle]!==view || activityMount==0L || !editorsActive || !permitsFacts() ||
             observedRevision!=epoch || !view.isShown || !view.isAttachedToWindow)return false
-        return AndroidViewsBridge.split(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),epoch,epoch,ratio)
+        return accepted(AndroidViewsBridge.split(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),epoch,epoch,ratio))
     }
 
     private fun create(op: Op, colors:List<Int>, measuring:Boolean=false): View {
@@ -533,8 +541,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
                 LeafDisclosureButton(context,{observedRevision}) {view,binding,value->checkedFact(op.handle,view,binding,value)}
             else if((op.gallery?.tri ?: -1)>=0) LeafTriCheck(context) { view,binding,value ->
                 if(views[op.handle]!==view || activityMount==0L || !permitsFacts())false
-                else AndroidViewsBridge.checkState(runtime.owner,activityMount,session,eventMount,op.handle,
-                    nextSequence(),observedRevision,binding,value)
+                else accepted(AndroidViewsBridge.checkState(runtime.owner,activityMount,session,eventMount,op.handle,
+                    nextSequence(),observedRevision,binding,value))
             } else if(op.gallery?.role==GalleryStyle.RADIO) LeafRadio(context) {view,binding,value -> checkedFact(op.handle,view,binding,value)}
               else if(op.gallery?.role==GalleryStyle.TOGGLE) LeafToggle(context) {view,binding,value -> checkedFact(op.handle,view,binding,value)}
               else LeafCheckBox(context) { view,binding,value -> checkedFact(op.handle,view,binding,value) }
@@ -875,8 +883,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
 
     private fun sendPopover(cause:Int,target:PopoverTarget?=popoverTarget()):Boolean {
         if(target==null || target!=popoverTarget() || (cause!=0 && !hasPopover()))return false
-        return AndroidViewsBridge.popover(runtime.owner,activityMount,target.session,target.mount,
-            target.root,nextSequence(),target.revision,target.revision,cause)
+        return accepted(AndroidViewsBridge.popover(runtime.owner,activityMount,target.session,target.mount,
+            target.root,nextSequence(),target.revision,target.revision,cause))
     }
 
     private fun popupFocusables()=popupPanel?.views?.values?.filter {
@@ -993,8 +1001,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
 
     private fun dismissFact(window:LeafDialogWindow,target:DialogTarget,source:Int) {
         if(target!=dialogTarget(window))return
-        AndroidViewsBridge.overlayDismiss(runtime.owner,activityMount,target.session,target.mount,
-            target.root,nextSequence(),target.revision,target.revision,source)
+        accepted(AndroidViewsBridge.overlayDismiss(runtime.owner,activityMount,target.session,target.mount,
+            target.root,nextSequence(),target.revision,target.revision,source))
     }
 
     private fun focusTicket():Focus? {
@@ -1089,8 +1097,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
             toastTimers.remove(handle)
             rememberToastFired(handle,generation)
             if(activityMount==0L || session==0L || eventMount==0L)return@Runnable
-            AndroidViewsBridge.toast(runtime.owner,activityMount,session,eventMount,handle,
-                nextSequence(),observedRevision,1,generation,1)
+            accepted(AndroidViewsBridge.toast(runtime.owner,activityMount,session,eventMount,handle,
+                nextSequence(),observedRevision,1,generation,1))
         }
         toastTimers[handle]=ToastRun(generation,run)
         toastHandler.postDelayed(run,style.toastMilliseconds.toLong())
@@ -1110,8 +1118,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
     }
     private fun toastFact(handle:Long,generation:Long,reason:Int) {
         if(activityMount==0L || session==0L || eventMount==0L || views[handle]==null || !permitsFacts())return
-        AndroidViewsBridge.toast(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,1,generation,reason)
+        accepted(AndroidViewsBridge.toast(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,1,generation,reason))
     }
     private var tooltip:PopupWindow?=null
     private var tooltipHandle=0L
@@ -1442,8 +1450,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
             if(edit.nativeCompositionOpen() || edit.text.toString()!=query.value)return false
         }
         val bytes=try{NativeBridge.encodeUtf8(key)}catch(_:CharacterCodingException){return false}
-        return AndroidViewsBridge.selectChoice(runtime.owner,activityMount,target.session,target.mount,
-            target.root,nextSequence(),target.revision,bytes)
+        return accepted(AndroidViewsBridge.selectChoice(runtime.owner,activityMount,target.session,target.mount,
+            target.root,nextSequence(),target.revision,bytes))
     }
 
     private fun describeSelect(ops:Map<Long,Op>){
@@ -2056,8 +2064,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
         val reasons=if(view is LeafEditText)view.protectionReasons() else if(view.isFocused)1 else 0
         val fact=Protection(binding,reasons)
         if(protection[handle]==fact || (protection[handle]==null && reasons==0))return
-        if(AndroidViewsBridge.protect(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,binding,reasons))protection[handle]=fact
+        if(accepted(AndroidViewsBridge.protect(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,binding,reasons)))protection[handle]=fact
     }
     /** JNI samples actual focus/spans before safeTurn can consume queued row
      * requests. Paused and stale Activity calls cannot update the receipt. */
@@ -2073,8 +2081,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
             (op.gallery?.role !in GalleryStyle.NUMBER_EDIT..GalleryStyle.TIME_EDIT &&
                 op.gallery?.role!=GalleryStyle.DATE_EDIT) || view.text.toString()!=op.value)
             return false
-        return AndroidViewsBridge.structuredSubmit(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,view.binding,code)
+        return accepted(AndroidViewsBridge.structuredSubmit(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,view.binding,code))
     }
 
     private fun inputFact(handle: Long, view: LeafEditText, kind: Int, phase: Int): Boolean {
@@ -2085,8 +2093,8 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
             val fact=view.logicalFact() ?: return false
             val bytes=try{NativeBridge.encodeUtf8(fact.value)}catch(_:CharacterCodingException){return false}
             if(bytes.size>128*1024)return false
-            val admitted=AndroidViewsBridge.documentEdit(runtime.owner,activityMount,session,eventMount,handle,
-                nextSequence(),observedRevision,view.binding,bytes,phase,kind==3,fact.anchor,fact.caret)
+            val admitted=accepted(AndroidViewsBridge.documentEdit(runtime.owner,activityMount,session,eventMount,handle,
+                nextSequence(),observedRevision,view.binding,bytes,phase,kind==3,fact.anchor,fact.caret))
             if(admitted)view.remember(fact)
             return admitted
         }
@@ -2094,15 +2102,15 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
         val command=specs[handle]?.takeIf {it.gallery?.role==GalleryStyle.COMMAND_QUERY}
         if(command!=null && kind==2){
             if(!editorsActive || phase!=0 || text!=command.value)return false
-            return AndroidViewsBridge.commandSubmit(runtime.owner,activityMount,session,eventMount,
-                handle,nextSequence(),observedRevision,view.binding)
+            return accepted(AndroidViewsBridge.commandSubmit(runtime.owner,activityMount,session,eventMount,
+                handle,nextSequence(),observedRevision,view.binding))
         }
         if (text.length > 1048576) return false
         val bytes = try { NativeBridge.encodeUtf8(text) } catch (_: CharacterCodingException) { return false }
         if (bytes.size > 1048576) return false
-        return AndroidViewsBridge.input(runtime.owner, activityMount, session, eventMount, handle,
+        return accepted(AndroidViewsBridge.input(runtime.owner, activityMount, session, eventMount, handle,
             nextSequence(), observedRevision, view.binding, kind, bytes, phase,
-            view.selectionStart.coerceAtLeast(0), view.selectionEnd.coerceAtLeast(0))
+            view.selectionStart.coerceAtLeast(0), view.selectionEnd.coerceAtLeast(0)))
     }
     /** The owner validated the trigger and asked for the transient list. The
      * popup only reports a chosen id; the owner revalidates the receipt. */
@@ -2131,74 +2139,74 @@ open class LeafView(context: Context, private val runtime: LeafRuntime) : FrameL
         val op=specs[handle] ?: return
         if(op.gallery?.role !in listOf(GalleryStyle.MENU_TRIGGER,GalleryStyle.WORKSPACE_MENU) || !op.enabled || activityMount==0L ||
             session==0L || eventMount==0L)return
-        AndroidViewsBridge.menu(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,1)
+        accepted(AndroidViewsBridge.menu(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,1))
     }
     private fun actionFact(sessionId:Long,mount:Long,revision:Long,generation:Long,
         handle:Long,id:String) {
         if(activityMount==0L || views[handle]==null || !permitsFacts())return
         val bytes=try {NativeBridge.encodeUtf8(id)} catch(_:CharacterCodingException) {return}
         if(bytes.isEmpty() || bytes.size>128)return
-        AndroidViewsBridge.action(runtime.owner,activityMount,sessionId,mount,handle,
-            nextSequence(),revision,1,generation,bytes)
+        accepted(AndroidViewsBridge.action(runtime.owner,activityMount,sessionId,mount,handle,
+            nextSequence(),revision,1,generation,bytes))
     }
     private fun calendarFact(handle:Long,day:LeafCalendarDay,code:Int):Boolean {
         if(views[handle]!==day || !editorsActive || !permitsFacts() || activityMount==0L ||
             !day.isShown || !day.isEnabled || !day.hasWindowFocus())return false
-        return AndroidViewsBridge.calendarKey(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,code)
+        return accepted(AndroidViewsBridge.calendarKey(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,code))
     }
     private fun rangeFact(handle:Long,view:LeafRangeBar,value:Int):Boolean {
         if(views[handle]!==view || !editorsActive || !permitsFacts() || activityMount==0L ||
             !view.isAttachedToWindow || !view.isShown || !view.isEnabled || !view.hasWindowFocus())return false
-        return AndroidViewsBridge.galleryRange(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,value)
+        return accepted(AndroidViewsBridge.galleryRange(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,value))
     }
     private fun checkedFact(handle:Long,view:CompoundButton,binding:Long,value:Boolean):Boolean {
         if(views[handle]!==view || activityMount==0L || !permitsFacts() ||
             (view is LeafDisclosureButton || view is LeafRatingStar) && !editorsActive)return false
-        return AndroidViewsBridge.checked(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,binding,value)
+        return accepted(AndroidViewsBridge.checked(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,binding,value))
     }
     private fun workspaceFact(root:Long,origin:View,action:Int,x:Double,y:Double):Boolean {
         val view=views[root] as? LeafWorkspace ?: return false
         if(!editorsActive || !permitsFacts() || activityMount==0L || !view.hasWindowFocus() ||
             !origin.isAttachedToWindow || !origin.isShown || !origin.isEnabled || origin.parent!==view)return false
         val source=views.entries.firstOrNull{it.value===origin}?.key ?: return false
-        return AndroidViewsBridge.workspace(runtime.owner,activityMount,session,eventMount,root,source,
-            nextSequence(),observedRevision,action,x,y)
+        return accepted(AndroidViewsBridge.workspace(runtime.owner,activityMount,session,eventMount,root,source,
+            nextSequence(),observedRevision,action,x,y))
     }
     private fun carouselFact(handle:Long,view:LeafCarousel,origin:View?,action:Int):Boolean{
         if(!editorsActive || activityMount==0L || views[handle]!==view || !permitsFacts() ||
             !view.isAttachedToWindow || !view.isShown || !view.hasWindowFocus())return false
         val source=if(origin==null)0L else views.entries.firstOrNull{it.value===origin}?.key ?: return false
-        return AndroidViewsBridge.carousel(runtime.owner,activityMount,session,eventMount,handle,source,
-            nextSequence(),observedRevision,observedRevision,action)
+        return accepted(AndroidViewsBridge.carousel(runtime.owner,activityMount,session,eventMount,handle,source,
+            nextSequence(),observedRevision,observedRevision,action))
     }
     private fun documentLinkFact(handle:Long,view:LeafDocumentReader,range:LeafDocRange):Boolean {
         val op=specs[handle] ?: return false
         if(views[handle]!==view || !editorsActive || activityMount==0L || !permitsFacts() ||
             op.gallery?.role!=GalleryStyle.DOC_TEXT || !op.enabled || !op.click || op.value!=view.displayedText)return false
-        return AndroidViewsBridge.documentLink(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,observedRevision,range.first,range.last)
+        return accepted(AndroidViewsBridge.documentLink(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,observedRevision,range.first,range.last))
     }
     private fun messageReady(handle:Long,view:LeafMessageViewport):Boolean=
         views[handle]===view && editorsActive && activityMount!=0L && permitsFacts() && view.isShown
     private fun messageScrollFact(handle:Long,view:LeafMessageViewport,offset:Double):Int{
         if(!messageReady(handle,view))return -1
-        return AndroidViewsBridge.messageScroll(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,observedRevision,offset)
+        return acceptedCount(AndroidViewsBridge.messageScroll(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,observedRevision,offset))
     }
     private fun messageUnreadFact(handle:Long,view:LeafMessageViewport,count:Int):Boolean{
         if(!messageReady(handle,view))return false
-        return AndroidViewsBridge.messageUnread(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,observedRevision,count)
+        return accepted(AndroidViewsBridge.messageUnread(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,observedRevision,count))
     }
     private fun scrollFact(handle:Long,view:LeafRecyclerView,offset:Double):Boolean {
         if(views[handle]!==view || activityMount==0L || !permitsFacts())return false
         val source=specs[handle]?.list?.source ?: return false
-        return AndroidViewsBridge.scroll(runtime.owner,activityMount,session,eventMount,handle,
-            nextSequence(),observedRevision,source,offset)
+        return accepted(AndroidViewsBridge.scroll(runtime.owner,activityMount,session,eventMount,handle,
+            nextSequence(),observedRevision,source,offset))
     }
     private fun install(write: Write) {
         val view = views.getValue(write.handle)

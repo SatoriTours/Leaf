@@ -39,8 +39,11 @@ internal class LeafWindowContent(activity:Activity,child:View,onImeChanged:()->U
 
 /** Generic single-window host. The retained non-configuration holder owns only
  * a numeric Runtime ID. Every Activity gets fresh native Views and mount token.
- * A single main-Looper frame callback drains existing TaskService safe turns
- * while resumed; pause removes it, with no worker UI access or catch-up loop. */
+ * A demand-driven main-Looper Choreographer callback drains existing
+ * TaskService safe turns and animations only while resumed and the native
+ * owner has pending work; accepted view facts, lifecycle and viewport changes
+ * wake it. Pause removes it, with no worker UI access, busy polling or
+ * catch-up loop. */
 abstract class LeafActivity : Activity() {
     protected abstract val leafLibrary: String
     protected lateinit var leafRuntime: LeafRuntime
@@ -51,6 +54,8 @@ abstract class LeafActivity : Activity() {
     private var resumed = false
     private var framePending = false
     private var stoppedByFailure = false
+    private var inFrame = false
+    private var wakeDuringFrame = false
     private var layoutPosted = false
     private var contentWidth = 0
     private var contentHeight = 0
@@ -174,24 +179,48 @@ abstract class LeafActivity : Activity() {
         else super.onBackPressed()
     }
     private val frames get() = Choreographer.getInstance()
+    // One Choreographer callback per needed ordinary turn. While tasks or
+    // animations are pending it follows the system display cadence; when idle
+    // it stops completely until a view fact, lifecycle or viewport wakes it.
     private val frame = object : Choreographer.FrameCallback {
         override fun doFrame(time: Long) {
             framePending = false
-            if (!resumed || stoppedByFailure || leafView.activityMount == 0L) return
+            if (!resumed || stoppedByFailure || !::leafView.isInitialized ||
+                leafView.activityMount == 0L) return
+            val mount = leafView.activityMount
+            var next = false
+            inFrame = true
+            wakeDuringFrame = false
             try {
-                leafRuntime.turn(leafView.activityMount)
-                backPending=false
-                refreshSystemBack()
+                val ran = leafRuntime.turn(mount)
+                if (!stoppedByFailure && ::leafView.isInitialized && leafView.activityMount == mount) {
+                    backPending=false
+                    refreshSystemBack()
+                    if (resumed && !stoppedByFailure && leafView.activityMount == mount) {
+                        val pending = ran && leafRuntime.pending(mount)
+                        next = pending || wakeDuringFrame
+                    } else next = wakeDuringFrame
+                }
+            } catch (error: Throwable) {
+                stoppedByFailure = true
+                onLeafFailure(error)
+                next = false
+            } finally {
+                inFrame = false
+                wakeDuringFrame = false
             }
-            catch (error: Throwable) { onLeafFailure(error) }
-            requestFrame()
+            if (next) requestFrame()
         }
     }
     protected open fun createLeafView(): LeafView = LeafView(this, leafRuntime)
     protected open fun onLeafAttached(view: LeafView) {}
     protected open fun onLeafFailure(error: Throwable) { Log.e("LeafRuntime", "Native host stopped", error) }
+    internal fun wake() {
+        if (inFrame) wakeDuringFrame = true else requestFrame()
+    }
     private fun requestFrame() {
-        if (resumed && !stoppedByFailure && leafView.activityMount != 0L && !framePending) {
+        if (resumed && !stoppedByFailure && ::leafView.isInitialized &&
+            leafView.activityMount != 0L && !framePending) {
             framePending = true; frames.postFrameCallback(frame)
         }
     }
@@ -199,6 +228,7 @@ abstract class LeafActivity : Activity() {
         super.onCreate(state)
         AndroidViewsBridge.loadRuntime(leafLibrary)
         leafRuntime = lastNonConfigurationInstance as? LeafRuntime ?: LeafRuntime.create(applicationContext)
+        leafRuntime.setWakeTarget(this)
         leafView = createLeafView()
         leafContent=LeafWindowContent(this,leafView){leafView.cancelPopoverKeys();refreshSystemBack()}
         leafView.tooltipVisibilityListener={ if(::leafContent.isInitialized)refreshSystemBack() }
@@ -226,10 +256,11 @@ abstract class LeafActivity : Activity() {
         layoutPosted=true
         leafView.post {
             layoutPosted=false
-            if(!isDestroyed && !isFinishing)attachForCurrentSize()
+            if(!stoppedByFailure && !isDestroyed && !isFinishing)attachForCurrentSize()
         }
     }
     private fun attachForCurrentSize() {
+        if(stoppedByFailure)return
         val width = leafView.width; val height = leafView.height
         if (width <= 0 || height <= 0 || (width == contentWidth && height == contentHeight)) return
         try {
@@ -242,6 +273,7 @@ abstract class LeafActivity : Activity() {
                 if(!resumed)return
                 if(!leafRuntime.resize(old,width/scale,height/scale))return
                 contentWidth=width;contentHeight=height
+                requestFrame()
                 return
             }
             val mount = leafRuntime.attach(leafView, width/scale, height/scale, scale)
@@ -275,7 +307,7 @@ abstract class LeafActivity : Activity() {
         resumed = false
         backRegistration?.dispose();backRegistration=null
         backPending=false
-        frames.removeFrameCallback(frame); framePending = false
+        frames.removeFrameCallback(frame); framePending = false; wakeDuringFrame = false
         if (::leafView.isInitialized && leafView.activityMount != 0L)try {
             leafRuntime.pauseWindow(leafView.activityMount,isChangingConfigurations && !stoppedByFailure)
         }catch(error:Throwable){onLeafFailure(error)}
@@ -288,6 +320,7 @@ abstract class LeafActivity : Activity() {
         return leafRuntime
     }
     override fun onDestroy() {
+        frames.removeFrameCallback(frame); framePending = false; wakeDuringFrame = false
         invalidateBackRegistration()
         if(::leafView.isInitialized){leafView.pauseTooltip();leafView.dismissActionMenu();leafView.pauseToastTimers()}
         try {
@@ -295,8 +328,11 @@ abstract class LeafActivity : Activity() {
             if (mount != 0L && leafRuntime.detach(mount)) leafView.activityMount = 0
         } catch (error: Throwable) { onLeafFailure(error) }
         finally {if(::leafView.isInitialized)leafView.closeDialogWindow()}
-        if (::leafRuntime.isInitialized && !isChangingConfigurations) {
-            try { leafRuntime.close() } catch (error: Throwable) { onLeafFailure(error) }
+        if (::leafRuntime.isInitialized) {
+            leafRuntime.clearWakeTarget(this)
+            if (!isChangingConfigurations) {
+                try { leafRuntime.close() } catch (error: Throwable) { onLeafFailure(error) }
+            }
         }
         super.onDestroy()
     }

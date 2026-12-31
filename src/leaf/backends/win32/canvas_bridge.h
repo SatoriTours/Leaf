@@ -14,6 +14,7 @@ typedef struct LeafCanvasCommandData {
 typedef struct LeafCanvasPathSegment { int32_t kind; float points[6]; } LeafCanvasPathSegment;
 typedef struct LeafCanvasCounts {
   int32_t surfaces, scenes, geometries, textLayouts, layers, brushes, targets, factories;
+  int32_t cacheTargets, cacheBitmaps;
 } LeafCanvasCounts;
 int32_t leaf_canvas_new(void *window, int32_t software, LeafCanvasSurface **output);
 void leaf_canvas_release(LeafCanvasSurface *surface);
@@ -30,6 +31,10 @@ int32_t leaf_canvas_draw(LeafCanvasSurface *surface, LeafCanvasScene *scene, int
 int32_t leaf_canvas_rebuild(LeafCanvasSurface *surface);
 void leaf_canvas_validate_paint(LeafCanvasSurface *surface);
 void leaf_canvas_counts(LeafCanvasCounts *output);
+int32_t leaf_canvas_cache_stats(LeafCanvasSurface *surface,uint64_t *hits,uint64_t *misses,
+  uint64_t *composites,uint64_t *directs,uint32_t *itemWidth,uint32_t *itemHeight);
+#define LEAF_CANVAS_STATUS_HARDWARE_UNAVAILABLE ((int32_t)0x8899F001)
+uint64_t leaf_canvas_scene_cache_bytes(int32_t commands);
 #ifdef LEAF_CANVAS_CYCLE_PROBE
 int32_t leaf_canvas_draw_cycle_counts(LeafCanvasSurface *surface, uint64_t *record, uint64_t *endDraw);
 #endif

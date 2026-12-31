@@ -46,7 +46,18 @@ class ActionSink {
         dataDirectory:ByteArray,cacheDirectory:ByteArray)=AndroidCall().apply {owner=1}
     @Implementation fun attach(owner:Long,view:dev.leaf.runtime.LeafView,width:Double,
         height:Double,scale:Double)=AndroidCall().apply {mount=7}
-    @Implementation fun phase(owner:Long,mount:Long,phase:Int):Boolean=true
+    @Implementation fun phase(owner:Long,mount:Long,phase:Int):Boolean {
+        phases+=phase
+        if(phase==3){
+            if(throwOnPhase)throw IllegalStateException("injected turn failure")
+            return acceptTurn
+        }
+        if(phase==2)return acceptPause
+        return true
+    }
+    @Implementation fun pending(owner:Long,mount:Long):Boolean=
+        if(pendingQueue.isEmpty())pendingWork else pendingQueue.removeFirst()
+    @Implementation fun resizeResult(owner:Long,mount:Long,w:Double,h:Double)=AndroidCall()
     @Implementation fun back(owner:Long,activityMount:Long,session:Long,eventMount:Long,
         handle:Long,sequence:Long,revision:Long,binding:Long,request:Long,router:Long,
         history:Long,current:Long,previous:Long,depth:Int,phase:Int):Boolean {
@@ -210,7 +221,13 @@ class ActionSink {
         val clicks=mutableListOf<ClickFact>()
         val toasts=mutableListOf<ToastFact>()
         val backPhases=mutableListOf<Int>()
-        fun reset(){menus.clear();actions.clear();clicks.clear();toasts.clear();backPhases.clear();dismissals.clear();inputs.clear();popovers.clear();checks.clear();commands.clear();tabs.clear();splits.clear();dataFacts.clear();offsets.clear();submissions.clear();messageOffsets.clear();messageCounts.clear();historyFacts.clear();documentLinks.clear();documentEdits.clear();carouselFacts.clear();workspaceFacts.clear();structuredKeys.clear();ranges.clear();calendarKeys.clear();selectChoices.clear();messageNativeCount=0;acceptDismiss=false}
+        val phases=mutableListOf<Int>()
+        val pendingQueue=java.util.ArrayDeque<Boolean>()
+        var pendingWork=false
+        var acceptTurn=true
+        var acceptPause=true
+        var throwOnPhase=false
+        fun reset(){menus.clear();actions.clear();clicks.clear();toasts.clear();backPhases.clear();phases.clear();pendingQueue.clear();dismissals.clear();inputs.clear();popovers.clear();checks.clear();commands.clear();tabs.clear();splits.clear();dataFacts.clear();offsets.clear();submissions.clear();messageOffsets.clear();messageCounts.clear();historyFacts.clear();documentLinks.clear();documentEdits.clear();carouselFacts.clear();workspaceFacts.clear();structuredKeys.clear();ranges.clear();calendarKeys.clear();selectChoices.clear();messageNativeCount=0;acceptDismiss=false;pendingWork=false;acceptTurn=true;acceptPause=true;throwOnPhase=false}
     }
 }
 

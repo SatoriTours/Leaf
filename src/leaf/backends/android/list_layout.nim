@@ -220,6 +220,16 @@ proc listProjectionNeeded*(lists:AndroidLists):bool =
           (owner.failedIntent.isNone or owner.failedIntent.get!=owner.geometry.intentGeneration):
         return true
 
+proc pendingListWork*(lists:AndroidLists):bool =
+  ## Unqueued row viewports or an unprojected scroll intent require a later
+  ## ordinary turn. Accepted facts are marked and do not keep the host awake.
+  if lists==nil:return false
+  if lists.accepted!=nil:
+    for projection in lists.accepted.projections:
+      if not projection.geometry.rowsReady and projection.owner.queuedToken!=projection.token:
+        return true
+  lists.listProjectionNeeded()
+
 proc captureListAttempt*(lists:AndroidLists):seq[AndroidListAttempt] =
   if lists.accepted!=nil:
     for projection in lists.accepted.projections:

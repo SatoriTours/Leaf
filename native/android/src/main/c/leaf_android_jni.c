@@ -336,6 +336,12 @@ JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_phase(JNIEnv
     int32_t status=leaf_android_phase((uint64_t)owner,(uint64_t)mount,(uint32_t)phase);
     finish(env,ctx,status);return status==0;
 }
+JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_pending(JNIEnv *env,jobject self,
+        jlong owner,jlong mount) {
+    (void)self;
+    if(!leaf_jni_check_owner(env))return JNI_FALSE;
+    return leaf_android_pending((uint64_t)owner,(uint64_t)mount)!=0 ? JNI_TRUE : JNI_FALSE;
+}
 JNIEXPORT jboolean JNICALL Java_dev_leaf_runtime_AndroidViewsBridge_event(JNIEnv *env,jobject self,
         jlong owner,jlong activityMount,jlong session,jlong eventMount,jlong handle,
         jlong sequence,jlong revision,jlong binding,jint kind) {

@@ -26,7 +26,20 @@ The script generates LAV payloads from this checkout's actual owner turns.
 `fixture-map.tsv` records each producer and environment variable; additionally
 both list focus cases share the Tree/VirtualList producer. Gallery (ABI 9–12),
 Notes IME and Multiline write their separate names to the lists frame directory;
-ResizeActivity exercises Activity with a JNI substitute and needs no frame
-producer of its own. The few focused ActionMenu/Popup contract tests still use
-their own inline inputs. JVM results do not cover APK installation, live JNI,
-system IME, Back delivery on a device, or accessibility service behavior.
+ResizeActivity and RefreshActivity exercise Activity with a JNI substitute and
+need no frame producer of their own. RefreshActivity covers demand-driven
+Choreographer scheduling: idle frames stop, accepted facts coalesce, pending
+work follows the frame cadence, and pause/resume, rejected turns, native errors
+and destruction cannot leave or replay stale callbacks. The few focused
+ActionMenu/Popup contract tests still use their own inline inputs. JVM results
+do not cover APK installation, live JNI, system IME, Back delivery on a device,
+or accessibility service behavior.
+
+The native scheduler hint leaf_android_pending has separate Nim host tests for
+queued events, retained task completion, animation demand/completion, list
+settling and pause/stale-mount idle reporting. They live in tests/nim so the
+default scripts/test.nim run discovers them:
+
+    nim c -r --skipUserCfg:on --hints:off --threads:on --mm:orc --path:src tests/nim/test_android_pending.nim
+    nim c -r --skipUserCfg:on --hints:off --threads:on --mm:orc --path:src tests/nim/test_android_pending_animation.nim
+    nim c -r --skipUserCfg:on --hints:off --threads:on --mm:orc --path:src tests/nim/test_android_pending_list.nim

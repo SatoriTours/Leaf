@@ -285,6 +285,20 @@ proc beginAttempt*(store:StateStore):StateAttempt=
     store.rejectAttempt(attempt)
     raise
   finally:store.phase=previous
+proc readCandidateOrAcceptedInternal*[T](state:State[T],attempt:StateAttempt = nil):T =
+  ## Internal candidate-aware read for transaction-scoped facts. During a real
+  ## prepare attempt this returns the attempted value; otherwise accepted.
+  let cell=state.cellFor()
+  if cell==nil:fail("disposed State handle")
+  state.store.uiThread()
+  let active=if attempt!=nil:attempt else:state.store.active
+  if active!=nil and active.store==state.store:
+    let candidate=active.edits.getOrDefault(state.id)
+    if candidate!=nil:
+      if not (candidate of StateCandidate[T]):fail("State candidate type mismatch")
+      return cell.copied(StateCandidate[T](candidate).value)
+  cell.copied(cell.accepted)
+
 proc readCandidate*[T](attempt:StateAttempt,state:State[T]):T=
   if attempt==nil or attempt.store!=state.store:fail("State belongs to another runtime")
   state.store.validateAttempt(attempt)

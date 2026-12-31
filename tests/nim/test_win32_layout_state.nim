@@ -40,6 +40,13 @@ suite "Win32 layout invalidation":
       after.props.decoration.color = some(Rgba(r:255,a:255))
       after.props.decoration.background = some(Rgba(b:255,a:255))
       check not layoutAffected(before,after) and not layoutAffected(after,before)
+      after = before
+      after.props.decoration.borderColor = some(Rgba(g:255,a:255))
+      after.props.decoration.radius = some(12.0)
+      after.props.decoration.borderWidth = some(2.0)
+      after.props.decoration.opacity = some(0.5)
+      check not layoutAffected(before,after)
+      after = before
       after.props.decoration.fontSize = some(32.0)
       check layoutAffected(before,after)
 

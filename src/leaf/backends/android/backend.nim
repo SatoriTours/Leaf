@@ -2046,6 +2046,14 @@ proc queueListViewports*(adapter:AndroidAdapter,session:BackendSession):int =
   let protected=adapter.queueProtectionViewports(session)
   protected.queued+s.lists.queueListViewports(session)
 
+proc pendingDeliveryWork*(adapter:AndroidAdapter):bool =
+  ## Data-only check for the platform scheduler: refused viewport/protection
+  ## queues and unprojected list intents need another ordinary turn.
+  let s=adapter.state
+  if s.disposed or s.geometryFaulted or s.lists==nil:return false
+  s.lists.pendingListWork() or
+    (s.protectionDelivery!=nil and s.protectionDelivery.protectionRetryNeeded())
+
 proc recordRowProtection*(adapter:AndroidAdapter,handle:NodeHandle,
     mount,sequence,binding:uint64,reasons:set[AndroidProtectionReason]):bool =
   let s=adapter.state

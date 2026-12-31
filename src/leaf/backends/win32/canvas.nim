@@ -27,11 +27,15 @@ type
     points: array[6, cfloat]
   CanvasResourceCounts* {.importc: "LeafCanvasCounts", header: BridgeHeader, bycopy.} = object
     surfaces*, scenes*, geometries*, textLayouts*, layers*, brushes*, targets*, factories*: int32
+    cacheTargets*, cacheBitmaps*: int32
   CanvasDiagnostics* = object
     renderer*: CanvasRenderer
     frameId*, drawAttempts*, successfulDraws*: uint64
     ownedDataBytes*: int
     rebuildPending*, faulted*: bool
+    when defined(leafProtocolProbes):
+      cacheHits*, cacheMisses*, compositeDraws*, directDraws*: uint64
+      cacheItemWidth*, cacheItemHeight*: int32
     when defined(leafCanvasMeasure):
       resourcePreparationNs*, drawSubmitNs*: int64
     when defined(leafCanvasFixedDiagnostic):
@@ -48,6 +52,7 @@ type
     window: HWND
     owner: DWORD
     renderer: CanvasRenderer
+    cacheEnabled: bool
     accepted, pending, retired: ptr NativeScene
     acceptedFrame, pendingFrame, retiredFrame, drawnFrame: CanvasFrame
     acceptedHit, pendingHit, retiredHit, drawnHit: CanvasHitSnapshot
@@ -68,6 +73,7 @@ type
 proc nativeNew(window: pointer, software: int32, output: ptr ptr NativeSurface): int32 {.importc: "leaf_canvas_new", header: BridgeHeader.}
 proc nativeRelease(surface: ptr NativeSurface) {.importc: "leaf_canvas_release", header: BridgeHeader.}
 proc sceneBytes(count: int32): uint64 {.importc: "leaf_canvas_scene_bytes", header: BridgeHeader.}
+proc sceneCacheBytes(count: int32): uint64 {.importc: "leaf_canvas_scene_cache_bytes", header: BridgeHeader.}
 proc sceneNew(surface: ptr NativeSurface, count: int32, output: ptr ptr NativeScene): int32 {.importc: "leaf_canvas_scene_new", header: BridgeHeader.}
 proc sceneRelease(scene: ptr NativeScene) {.importc: "leaf_canvas_scene_release", header: BridgeHeader.}
 proc sceneSet(scene: ptr NativeScene, index: int32, data: ptr CommandData): int32 {.importc: "leaf_canvas_scene_set", header: BridgeHeader.}
@@ -80,6 +86,9 @@ proc nativeDraw(surface: ptr NativeSurface, scene: ptr NativeScene, width, heigh
 proc nativeRebuild(surface: ptr NativeSurface): int32 {.importc: "leaf_canvas_rebuild", header: BridgeHeader.}
 proc validatePaint(surface: ptr NativeSurface) {.importc: "leaf_canvas_validate_paint", header: BridgeHeader.}
 proc nativeCounts(output: ptr CanvasResourceCounts) {.importc: "leaf_canvas_counts", header: BridgeHeader.}
+when defined(leafProtocolProbes):
+  proc nativeCacheStats(surface: ptr NativeSurface, hits, misses, composites, directs: ptr uint64,
+      itemWidth, itemHeight: ptr uint32): int32 {.importc: "leaf_canvas_cache_stats", header: BridgeHeader.}
 when defined(leafCanvasFixedDiagnostic):
   proc nativeDrawCycleCounts(surface:ptr NativeSurface,record,ending:ptr uint64):int32 {.importc:"leaf_canvas_draw_cycle_counts",header:BridgeHeader.}
 
@@ -151,8 +160,29 @@ proc canvasResourceCounts*(): CanvasResourceCounts = nativeCounts(addr result)
 proc newCanvasSurface*(window: HWND, renderer = CanvasRenderer.hardware): CanvasSurface =
   var native: ptr NativeSurface
   checkStatus(nativeNew(cast[pointer](window), int32(renderer == CanvasRenderer.software), addr native), "Direct2D Canvas creation (" & $renderer & ")")
-  CanvasSurface(native: native, window: window, owner: GetCurrentThreadId(), renderer: renderer)
+  CanvasSurface(native: native, window: window, owner: GetCurrentThreadId(), renderer: renderer,
+    cacheEnabled: renderer == CanvasRenderer.hardware)
 when defined(leafProtocolProbes):
+  const CanvasHardwareUnavailableStatus* = cast[int32](0x8899F001'u32)
+  proc newCanvasSurfaceAttemptForTest*(window: HWND,
+      renderer = CanvasRenderer.hardware): tuple[surface: CanvasSurface, status: int32] =
+    ## Try a real hardware or formal software surface without losing the native
+    ## status, so tests can distinguish unavailable hardware from real errors.
+    var native: ptr NativeSurface
+    let mode = if renderer == CanvasRenderer.software: 1'i32 else: -1'i32
+    result.status = nativeNew(cast[pointer](window), mode, addr native)
+    if result.status >= 0 and native != nil:
+      result.surface = CanvasSurface(native: native, window: window,
+        owner: GetCurrentThreadId(), renderer: renderer,
+        cacheEnabled: renderer == CanvasRenderer.hardware)
+  proc newCanvasSurfaceCachedSoftwareForTest*(window: HWND): CanvasSurface =
+    ## Test-only D2D software target that runs the same cache/composite path as
+    ## hardware. Formal CanvasRenderer.software remains cache-free.
+    var native: ptr NativeSurface
+    checkStatus(nativeNew(cast[pointer](window), 2'i32, addr native),
+      "Direct2D cached software Canvas creation")
+    CanvasSurface(native: native, window: window, owner: GetCurrentThreadId(),
+      renderer: CanvasRenderer.software, cacheEnabled: true)
   proc failNextDrawForTest*(surface: CanvasSurface, status: int32) =
     ## Inject one native HRESULT; subsequent reconstruction uses the real SDK.
     surface.checkOwner()
@@ -210,8 +240,10 @@ proc prepareFrame*(surface: CanvasSurface, frame: CanvasFrame,
   surface.discardPrepared()
   # Charge an upper bound for every native segment key, even when equal paths
   # intern to fewer entries; pools remain inside the existing 64 MiB owner quota.
+  let cacheMetadataBytes = if surface.cacheEnabled:
+      sceneCacheBytes(int32(frame.commandCount)) else: 0'u64
   let ownBytes = uint64(frame.ownedBytes) + sceneBytes(int32(frame.commandCount)) +
-    uint64(frame.pathSegmentCount) * uint64(sizeof(NativeSegment))
+    uint64(frame.pathSegmentCount) * uint64(sizeof(NativeSegment)) + cacheMetadataBytes
   if ownBytes > uint64(MaxCanvasOwnedBytes - surface.acceptedBytes): fail("Canvas owned data exceeds 64 MiB")
   var scene: ptr NativeScene
   checkStatus(sceneNew(surface.native, int32(frame.commandCount), addr scene), "Canvas scene allocation")
@@ -432,6 +464,13 @@ proc diagnostics*(surface: CanvasSurface): CanvasDiagnostics =
     result.drawSubmitCycles = surface.drawSubmitCycles
     if surface.native != nil:
       checkStatus(nativeDrawCycleCounts(surface.native,addr result.drawRecordCycles,addr result.endDrawCycles),"Canvas draw cycle diagnostics")
+  when defined(leafProtocolProbes):
+    if surface.native != nil:
+      var width, height: uint32
+      checkStatus(nativeCacheStats(surface.native,addr result.cacheHits,addr result.cacheMisses,
+        addr result.compositeDraws,addr result.directDraws,addr width,addr height),"Canvas cache diagnostics")
+      result.cacheItemWidth=int32(width)
+      result.cacheItemHeight=int32(height)
 proc releaseCanvasInternal*(surface: CanvasSurface) {.raises: [].} =
   if surface == nil or surface.native == nil: return
   # Irreversible HWND teardown may call this too. All pointers belong to this

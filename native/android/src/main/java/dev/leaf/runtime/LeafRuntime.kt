@@ -1,6 +1,7 @@
 package dev.leaf.runtime
 
 import android.os.Looper
+import java.lang.ref.WeakReference
 
 /** Retain this owner across Activity recreation. It holds a numeric owner ID
  * and transient scalar restoration data, never a View, Context or JNI environment. */
@@ -8,6 +9,14 @@ class LeafRuntime private constructor(val owner: Long) {
     private var closed = false
     private var focus:LeafView.EditorFocus?=null
     private var backRequest = 0L
+    // Weak target: the retained Runtime never owns an Activity; old destroy
+    // clears only its own identity so a replacement Activity keeps waking.
+    private var wakeTarget:WeakReference<LeafActivity>?=null
+    internal fun setWakeTarget(activity:LeafActivity){wakeTarget=WeakReference(activity)}
+    internal fun clearWakeTarget(activity:LeafActivity){
+        if(wakeTarget?.get()===activity)wakeTarget=null
+    }
+    internal fun notifyWake(){wakeTarget?.get()?.wake()}
     internal fun nextBackRequest():Long {
         mainThread(); check(!closed && backRequest!=Long.MAX_VALUE)
         return ++backRequest
@@ -61,11 +70,28 @@ class LeafRuntime private constructor(val owner: Long) {
     internal fun pauseWindow(mount:Long,rotating:Boolean){
         // detach invalidates queued events. Finish one foreground turn before
         // a configuration recreation, never pump tasks after a background pause.
-        try {if(rotating)check(turn(mount))} finally {check(pause(mount))}
+        // Always attempt pause: a rejected turn may mean the same mount was
+        // already paused, while a thrown turn error must not leave the native
+        // host resumed and remains the primary reported failure.
+        var turnFailure:Throwable?=null
+        try {
+            if(rotating) turn(mount)
+        } catch(error:Throwable){
+            turnFailure=error
+            throw error
+        } finally {
+            try {
+                check(pause(mount) || turnFailure!=null)
+            } catch(pauseError:Throwable){
+                if(turnFailure==null) throw pauseError
+                turnFailure.addSuppressed(pauseError)
+            }
+        }
     }
     fun resume(mount: Long): Boolean = AndroidViewsBridge.phase(owner, mount, 1)
     fun pause(mount: Long): Boolean = AndroidViewsBridge.phase(owner, mount, 2)
     fun turn(mount: Long): Boolean = AndroidViewsBridge.phase(owner, mount, 3)
+    internal fun pending(mount: Long): Boolean = AndroidViewsBridge.pending(owner, mount)
     fun detach(mount: Long): Boolean = AndroidViewsBridge.phase(owner, mount, 4)
     fun close() {
         mainThread()

@@ -68,6 +68,11 @@ int32_t leaf_android_resize(uint64_t owner,uint64_t mount,double width,double he
 int32_t leaf_android_resize_result(uint64_t owner,uint64_t mount,double width,double height);
 /* phases 1 resume, 2 pause, 3 turn, 4 detach; rejected/stale = 5, failure = 6 */
 int32_t leaf_android_phase(uint64_t,uint64_t,uint32_t);
+/* Read-only scheduler hint for a resumed foreground mount: 1 while pending
+ * tasks, animations, queued events/row viewports or unprojected list/protection
+ * delivery still need another ordinary turn; 0 for idle, paused, stale or
+ * unknown owners. Never pumps, commits or creates work. */
+int32_t leaf_android_pending(uint64_t owner,uint64_t mount);
 int32_t leaf_android_event(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,
                           uint64_t,uint64_t,uint64_t,uint32_t);
 /* Same eight identity fields as event. kind=1 change/2 submit, phase=0..4,

@@ -19,7 +19,11 @@ type
     timer, taskTimer: UINT_PTR
     frameTimer: HANDLE
     frameDeadline: int64
+    frameIntervalNs: int64
+    frameRefreshHz: int
     frameArmed, needsAnimationTick: bool
+    frameTimingDirty, monitorDirty, powerSuspended: bool
+    monitor: HMonitor
     frameQuality: FrameClockQuality
     taskCookie: uint
     sessionToken: uint64
@@ -37,6 +41,7 @@ type
     dispatchDepth, pumpDepth, tickDepth, releaseDepth: int
     needsTick, retryDeferred: bool
     errorCount: uint64
+    animationPumps: uint64
     pendingError: ref CatchableError
   ExplicitHostCleanup* = object of UiError
     ## A retained native lease needs an explicit owner cleanup attempt, not
@@ -50,6 +55,8 @@ type
     pendingClose*: bool
     frameClockQuality*: FrameClockQuality
     frameClockArmed*: bool
+    frameRefreshHz*: int
+    animationPumps*: uint64
 
 var roots {.threadvar.}: Table[uint, Win32Host]
 var liveWindowCount {.threadvar.}: int
@@ -162,7 +169,47 @@ proc disarmTaskTick(host: Win32Host) =
     host.taskTimer = 0
   host.needsTaskTick = false
 proc animationsVisible(host:Win32Host):bool=
-  host.window!=nil and IsWindowVisible(host.window)!=0 and IsIconic(host.window)==0
+  host.window!=nil and not host.powerSuspended and
+    IsWindowVisible(host.window)!=0 and IsIconic(host.window)==0
+proc queryRefreshHz(host: Win32Host): int =
+  var monitorHz = 0
+  if host.calls.monitorRefreshRate != nil:
+    try: monitorHz = int(host.calls.monitorRefreshRate(host.window))
+    except CatchableError: monitorHz = 0
+  if validRefreshRate(monitorHz): return monitorHz
+  var compositionHz = 0
+  if host.calls.compositionRefreshRate != nil:
+    try: compositionHz = int(host.calls.compositionRefreshRate())
+    except CatchableError: compositionHz = 0
+  resolveDisplayRefreshHz(monitorHz, compositionHz)
+proc refreshFrameTiming(host: Win32Host) =
+  if host.window == nil: return
+  var monitor: HMonitor
+  if host.monitorDirty or host.frameTimingDirty:
+    try:
+      if host.calls.monitorFromWindow != nil:
+        monitor = host.calls.monitorFromWindow(host.window, 2'u32) # MONITOR_DEFAULTTONEAREST
+    except CatchableError:
+      monitor = nil
+  var force = host.frameTimingDirty
+  if host.monitorDirty:
+    host.monitorDirty = false
+    if host.monitor == nil or monitor != host.monitor:
+      host.monitor = monitor
+      force = true
+  if not force: return
+  host.frameTimingDirty = false
+  let hz = queryRefreshHz(host)
+  if hz == host.frameRefreshHz and host.frameIntervalNs != 0: return
+  host.frameRefreshHz = hz
+  host.frameIntervalNs = frameIntervalNs(hz)
+  host.frameDeadline = 0
+  if host.frameArmed and host.frameTimer != nil:
+    let now = getMonoTime().ticks
+    let deadline = nextFrameDeadline(0, now, host.frameIntervalNs)
+    if host.calls.armFrameTimer(host.frameTimer, frameDue100ns(deadline, now)) == 0:
+      nativeError("SetWaitableTimerEx frame refresh")
+    host.frameDeadline = deadline
 proc disarmFrameTick(host:Win32Host) =
   if host.frameArmed:
     if host.calls.cancelFrameTimer(host.frameTimer)==0:nativeError("CancelWaitableTimer frame")
@@ -191,8 +238,9 @@ proc armFrameTick(host:Win32Host) =
       if host.frameTimer==nil:nativeError("CreateWaitableTimerExW compatibility frame")
       host.frameQuality=frameClockCompatibility
     else:host.frameQuality=frameClockHighResolution
+  if host.frameIntervalNs == 0: host.frameIntervalNs = frameIntervalNs(DefaultFrameRefreshHz)
   let now=getMonoTime().ticks
-  let deadline=nextFrameDeadline(host.frameDeadline,now)
+  let deadline=nextFrameDeadline(host.frameDeadline,now,host.frameIntervalNs)
   if host.calls.armFrameTimer(host.frameTimer,frameDue100ns(deadline,now))==0:
     nativeError("SetWaitableTimerEx frame")
   host.frameDeadline=deadline
@@ -279,6 +327,7 @@ proc windowProc(window: HWND, message: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.
         return 0
       of WM_SIZE:
         host.geometry()
+        host.monitorDirty = true
         if host.lease != nil: host.bridge.invalidate(host.ctx, {geometryChanged})
         host.wake()
         return 0
@@ -286,6 +335,27 @@ proc windowProc(window: HWND, message: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.
         # Visibility can change without a resize or input. Wake the ordinary
         # turn so it records the clock boundary and arms or disarms the timer.
         host.wake()
+      of 0x007E'u32: # WM_DISPLAYCHANGE: mode or monitor layout changed.
+        host.frameTimingDirty = true
+        host.monitorDirty = true
+        host.wake()
+        return 0
+      of 0x0218'u32: # WM_POWERBROADCAST: suspend/resume stops active animation time.
+        if wp == WPARAM(4): # PBT_APMSUSPEND
+          host.powerSuspended = true
+        elif wp == WPARAM(6) or wp == WPARAM(7) or wp == WPARAM(18): # RESUME CRITICAL/SUSPEND/AUTOMATIC
+          host.powerSuspended = false
+          host.frameTimingDirty = true
+          host.monitorDirty = true
+        host.wake()
+        return 1
+      of 0x0003'u32, 0x0047'u32: # WM_MOVE / WM_WINDOWPOSCHANGED
+        host.monitorDirty = true
+        if host.lease != nil and host.session != nil and not host.close.pending and
+            host.bridge.matchesSession(host.session):
+          discard host.bridge.capture(window, message, wp, lp)
+        host.wake()
+        return host.calls.defWindowProc(window, message, wp, lp)
       of WM_DPICHANGED:
         if lp != 0:
           let rect = cast[ptr RECT](lp)[]
@@ -297,12 +367,15 @@ proc windowProc(window: HWND, message: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.
                                   SWP_NOZORDER or SWP_NOACTIVATE) == 0:
             nativeError("SetWindowPos")
         host.geometry()
+        host.frameTimingDirty = true
+        host.monitorDirty = true
         if host.lease != nil: host.bridge.invalidate(host.ctx, {geometryChanged, fontChanged, themeChanged})
         host.wake()
         return 0
       of 0x0015'u32: # WM_SYSCOLORCHANGE: stock colors/brushes may have changed.
         if refreshSkin(window) == 0: nativeError("RedrawWindow system colors")
       of WM_SETTINGCHANGE, WM_THEMECHANGED:
+        host.frameTimingDirty = true
         syncCaptionTheme(host.theme, window)
         if host.lease != nil: host.bridge.invalidate(host.ctx, {fontChanged, themeChanged})
         if refreshSkin(window) == 0:
@@ -312,7 +385,7 @@ proc windowProc(window: HWND, message: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.
         if host.lease != nil and host.session != nil and not host.close.pending and
             host.bridge.matchesSession(host.session):
           discard host.bridge.capture(window, message, wp, lp)
-      of 0x0006'u32,0x0046'u32,0x0047'u32: # ACTIVATE / WINDOWPOSCHANGING / CHANGED
+      of 0x0006'u32,0x0046'u32: # ACTIVATE / WINDOWPOSCHANGING
         if host.lease != nil and host.session != nil and not host.close.pending and
             host.bridge.matchesSession(host.session):
           # Visual capture may hide an adornment before owner movement. Keep
@@ -442,7 +515,7 @@ proc safeTurn(host: Win32Host) =
       raise error
   if host.close.complete or host.busy(): return
   var primary: ref CatchableError
-  let ordinaryTick=host.needsTick
+  if host.frameTimingDirty or host.monitorDirty: host.refreshFrameTiming()
   if not host.close.pending and host.lease != nil: host.bridge.nativeTick()
   if not host.close.pending and host.needsTick and host.session != nil and host.safeTick != nil and
       (host.lease == nil or host.bridge.matchesSession(host.session)):
@@ -457,8 +530,16 @@ proc safeTurn(host: Win32Host) =
     finally: dec host.tickDepth
   if not host.close.pending and host.currentTaskSession() and not host.session.closing:
     let visible=host.animationsVisible()
-    let animationDue=visible!=host.animationVisible or
-      (visible and (host.needsAnimationTick or ordinaryTick))
+    let visibilityChanged=visible!=host.animationVisible
+    let pending=host.session.runtime.animationPumpPending()
+    # One sampling boundary per display frame. A visibility boundary or the
+    # timer signal samples immediately; queued input/task turns while a frame
+    # is already armed only update native state and let that frame coalesce
+    # them, so a burst of events cannot advance the clock twice in one frame.
+    var animationDue=visibilityChanged
+    if visible and not visibilityChanged and pending:
+      if host.needsAnimationTick: animationDue=true
+      elif not host.frameArmed: animationDue=true
     host.needsAnimationTick=false
     host.animationVisible=visible
     if host.needsTaskTick or host.session.runtime.taskPumpPending():
@@ -471,8 +552,13 @@ proc safeTurn(host: Win32Host) =
         if primary == nil: primary = error
         else: primary.msg.add("; task secondary: " & error.msg)
       finally: dec host.tickDepth
+    if not host.close.pending and not visibilityChanged and not animationDue and visible:
+      # A task/input commit can start the first animation after an idle turn.
+      if not host.frameArmed and host.session.runtime.animationPumpPending():
+        animationDue=true
     if not host.close.pending and animationDue and not host.session.closing:
       inc host.tickDepth
+      inc host.animationPumps
       try:
         discard host.session.runtime.pumpAnimations(float64(getMonoTime().ticks)/1_000_000.0,visible)
       except CatchableError as error:
@@ -528,7 +614,8 @@ proc createHost*(title: string, size: DipSize,
   if width <= 0 or height <= 0 or width > high(int32) or height > high(int32):
     fail("Win32 Host frame size overflows")
   let cookie = reserveCookie()
-  let host = Win32Host(owner: owner, theme: theme, cookie: cookie, taskCookie: reserveCookie(), calls: calls)
+  let host = Win32Host(owner: owner, theme: theme, cookie: cookie, taskCookie: reserveCookie(), calls: calls,
+    frameIntervalNs: frameIntervalNs(DefaultFrameRefreshHz), frameTimingDirty: true, monitorDirty: true)
   host.className = wide("LeafHost-" & $owner & "-" & $cookie)
   host.ctx = HostContext(sessionId: uint64(cookie),
                          mountGeneration: 1, scale: scale)
@@ -598,7 +685,8 @@ proc diagnostics*(host: Win32Host): HostDiagnostics =
   host.ownerCheck()
   HostDiagnostics(liveWindows: liveWindowCount, liveRoots: roots.len,
     callbackErrors: host.errorCount, pendingClose: host.close.pending,
-    frameClockQuality:host.frameQuality,frameClockArmed:host.frameArmed)
+    frameClockQuality:host.frameQuality,frameClockArmed:host.frameArmed,
+    frameRefreshHz:host.frameRefreshHz,animationPumps:host.animationPumps)
 proc bindSession*(host: Win32Host, session: BackendSession,
                   scopeBusy: proc(): bool {.closure, raises: [].}) =
   host.liveCheck()

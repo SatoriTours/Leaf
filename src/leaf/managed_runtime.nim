@@ -39,6 +39,10 @@ type
   OwnedAnimation=object
     owner:uint64
     binding:AnimationBinding
+  ActiveAnimation=object
+    owner:uint64
+    epoch:uint64
+    binding:AnimationBinding
   ManagedStore=ref object
     owner:Runtime
     states:StateStore
@@ -60,6 +64,8 @@ type
     animationClock:AnimationClock
     animationFinishes:seq[PendingAnimationFinish]
     animationsRetired:bool
+    activeAnimations:seq[ActiveAnimation]
+    presentationOwners:seq[uint64]
     presentationFrame:Option[float64]
     presentationFrameDue:bool
   PreparedCommit=ref object
@@ -71,6 +77,9 @@ type
     outletPatch:PreparedMapPatch[uint64,uint64]
     stateRetire:seq[PreparedOwnerDisposal]
     animationRetire:seq[AnimationBinding]
+    activeAnimations:seq[ActiveAnimation]
+    presentationOwners:seq[uint64]
+    activeAnimationsChanged,presentationOwnersChanged:bool
     stateAttempt:StateAttempt
     taskAttempt:TaskAttempt
     published:bool
@@ -95,8 +104,13 @@ type
     taskAttempt:TaskAttempt
     taskFrame:TaskIntentFrame
     metadataOnly:bool
+    animationTouchedOwners:seq[uint64]
+    presentationTouchedOwners:seq[uint64]
 when defined(leafProtocolProbes):
   var managedPublishAllocations*:int
+  var animationPendingEntryChecks*:uint64
+  var animationPrepareOwnerChecks*:uint64
+  var animationStepEntryChecks*:uint64
   var keyDeltaComparisons*:uint64
 
   proc corruptPreparedEpochForTest*(driver:RuntimeDriver)=
@@ -184,12 +198,160 @@ proc descriptionBytes(desc:UiDescription,path:string):int=
 proc copyInstance(item:Instance):Instance=
   result=Instance()
   result[]=item[]
+proc containsSorted(owners:seq[uint64],id:uint64):bool=
+  var low=0
+  var high=owners.len-1
+  while low<=high:
+    let middle=low+(high-low) div 2
+    let value=owners[middle]
+    if value==id:return true
+    if value<id:low=middle+1
+    else:high=middle-1
+  false
+proc sortUniqueOwners(values:var seq[uint64])=
+  if values.len<=1:return
+  values.sort()
+  var write=1
+  for read in 1..<values.len:
+    if values[read]!=values[write-1]:
+      values[write]=values[read]
+      inc write
+  values.setLen(write)
+proc touchAnimationOwner(d:ManagedDriver,id:uint64) {.raises:[].}=
+  if id!=0:d.animationTouchedOwners.add(id)
+proc touchPresentationOwner(d:ManagedDriver,id:uint64) {.raises:[].}=
+  if id!=0:d.presentationTouchedOwners.add(id)
+proc animationOwnerRange(base:seq[ActiveAnimation],id:uint64):(int,int)=
+  var low=0
+  var high=base.len
+  while low<high:
+    let middle=low+(high-low) div 2
+    if base[middle].owner<id:low=middle+1
+    else:high=middle
+  let first=low
+  high=base.len
+  while low<high:
+    let middle=low+(high-low) div 2
+    if base[middle].owner<=id:low=middle+1
+    else:high=middle
+  (first,low)
+proc sameActiveAnimations(d:ManagedDriver,id:uint64,base:seq[ActiveAnimation],
+    first,last:int):bool=
+  let item=d.current(id)
+  var index=first
+  if item!=nil and item.active and item.description.kind==DescriptionKind.component:
+    for binding in item.animations:
+      if binding.playing!=nil and binding.playing():
+        if index>=last:return false
+        let existing=base[index]
+        if existing.owner!=id or existing.binding!=binding or
+            existing.epoch!=item.animationEpoch:return false
+        inc index
+  index==last
+proc prepareActiveAnimations(d:ManagedDriver,changed:var bool):seq[ActiveAnimation]=
+  ## Only candidate-touched owners are inspected; untouched playing entries keep
+  ## their accepted order. A frame that samples existing animations but does
+  ## not change playing membership allocates no replacement index.
+  let base=d.data.activeAnimations
+  if d.animationTouchedOwners.len==0:
+    changed=false
+    return
+  sortUniqueOwners(d.animationTouchedOwners)
+  var needsRebuild=false
+  for id in d.animationTouchedOwners:
+    when defined(leafProtocolProbes): inc animationPrepareOwnerChecks
+    let (first,last)=animationOwnerRange(base,id)
+    if not sameActiveAnimations(d,id,base,first,last):
+      needsRebuild=true
+      break
+  if not needsRebuild:
+    changed=false
+    return
+  changed=true
+  var newEntries:seq[ActiveAnimation]
+  for id in d.animationTouchedOwners:
+    let item=d.current(id)
+    if item!=nil and item.active and item.description.kind==DescriptionKind.component:
+      for binding in item.animations:
+        if binding.playing!=nil and binding.playing():
+          newEntries.add(ActiveAnimation(owner:id,epoch:item.animationEpoch,binding:binding))
+  var kept:seq[ActiveAnimation]
+  if base.len>0:kept=newSeqOfCap[ActiveAnimation](base.len)
+  for entry in base:
+    if not containsSorted(d.animationTouchedOwners,entry.owner):kept.add(entry)
+  result=newSeqOfCap[ActiveAnimation](kept.len+newEntries.len)
+  var i=0
+  var j=0
+  while i<kept.len or j<newEntries.len:
+    if j>=newEntries.len or (i<kept.len and kept[i].owner<newEntries[j].owner):
+      result.add(kept[i]);inc i
+    else:
+      result.add(newEntries[j]);inc j
+proc presentationOwnerRange(base:seq[uint64],id:uint64):(int,int)=
+  var low=0
+  var high=base.len
+  while low<high:
+    let middle=low+(high-low) div 2
+    if base[middle]<id:low=middle+1
+    else:high=middle
+  let first=low
+  high=base.len
+  while low<high:
+    let middle=low+(high-low) div 2
+    if base[middle]<=id:low=middle+1
+    else:high=middle
+  (first,low)
+proc samePresentationOwner(d:ManagedDriver,id:uint64,base:seq[uint64],
+    first,last:int):bool=
+  let item=d.current(id)
+  let active=item!=nil and item.active and item.description.kind==DescriptionKind.host and
+    item.presentation.active
+  if active:last-first==1 else:last==first
+proc prepareActivePresentationOwners(d:ManagedDriver,changed:var bool):seq[uint64]=
+  let base=d.data.presentationOwners
+  if d.presentationTouchedOwners.len==0:
+    changed=false
+    return
+  sortUniqueOwners(d.presentationTouchedOwners)
+  var needsRebuild=false
+  for id in d.presentationTouchedOwners:
+    let (first,last)=presentationOwnerRange(base,id)
+    if not samePresentationOwner(d,id,base,first,last):
+      needsRebuild=true
+      break
+  if not needsRebuild:
+    changed=false
+    return
+  changed=true
+  var added:seq[uint64]
+  for id in d.presentationTouchedOwners:
+    let item=d.current(id)
+    if item!=nil and item.active and item.description.kind==DescriptionKind.host and
+        item.presentation.active:added.add(id)
+  var kept:seq[uint64]
+  if base.len>0:kept=newSeqOfCap[uint64](base.len)
+  for id in base:
+    if not containsSorted(d.presentationTouchedOwners,id):kept.add(id)
+  result=newSeqOfCap[uint64](kept.len+added.len)
+  var i=0
+  var j=0
+  while i<kept.len or j<added.len:
+    if j>=added.len or (i<kept.len and kept[i]<added[j]):
+      result.add(kept[i]);inc i
+    else:
+      result.add(added[j]);inc j
 proc materializeList(d:ManagedDriver,item:Instance,first,finish:int,protected:seq[int],
     refreshRows=false)
 proc deactivate(d:ManagedDriver,id:uint64)
 proc erase(d:ManagedDriver,id:uint64)=
   let old=d.current(id)
   if old==nil:return
+  case old.description.kind
+  of DescriptionKind.component:
+    if old.animations.len>0:touchAnimationOwner(d,id)
+  of DescriptionKind.host:
+    if old.presentation.active:touchPresentationOwner(d,id)
+  of DescriptionKind.pageOutlet:discard
   var children=old.children
   for slot in old.rows.values:
     if slot.id notin children:children.add(slot.id)
@@ -268,6 +430,7 @@ proc reconcile(d:ManagedDriver,desc:UiDescription,oldId,parent,owner:uint64,
       if not old.active:
         if item.animationEpoch==high(uint64):fail("animation activation exhausted")
         inc item.animationEpoch
+        if item.animations.len>0:touchAnimationOwner(d,id)
     else:
       var mount:MountContext
       d.data.states.setPhase(StatePhase.initializing)
@@ -281,6 +444,7 @@ proc reconcile(d:ManagedDriver,desc:UiDescription,oldId,parent,owner:uint64,
         if mount!=nil:
           sealMountContext(mount)
           item.animations=mount.animationBindingsInternal()
+          if item.animations.len>0:touchAnimationOwner(d,id)
           for binding in item.animations:
             d.newAnimations.add(OwnedAnimation(owner:id,binding:binding))
         d.data.states.setPhase(StatePhase.idle)
@@ -319,6 +483,7 @@ proc reconcile(d:ManagedDriver,desc:UiDescription,oldId,parent,owner:uint64,
       item.presentation=retargetCanvasPresentationInternal(previous,node.canvasFrame.get,
         d.data.owner.reducedMotionInternal,old!=nil and not old.active,
         forbidRetarget=d.data.presentationFrame.isSome)
+      if previous.active or item.presentation.active:touchPresentationOwner(d,id)
       let extra=item.presentation.extraBytesInternal
       if extra>MaxTreeBytes-d.bytes:fail("Canvas presentation exceeds managed byte budget")
       item.bytes+=extra;d.bytes+=extra
@@ -450,6 +615,12 @@ proc retainedDescription(d:ManagedDriver,id:uint64):UiDescription=
 proc deactivate(d:ManagedDriver,id:uint64)=
   let old=d.current(id)
   if old==nil or not old.active:return
+  case old.description.kind
+  of DescriptionKind.component:
+    if old.animations.len>0:touchAnimationOwner(d,id)
+  of DescriptionKind.host:
+    if old.presentation.active:touchPresentationOwner(d,id)
+  of DescriptionKind.pageOutlet:discard
   let item=old.copyInstance()
   item.active=false
   for child in item.children:d.deactivate(child)
@@ -753,6 +924,9 @@ proc prepareAccepted(d:ManagedDriver)=
     retire.add(data.states.prepareDisposeOwners(removedOwners))
   var outletRemovals=move(d.outletRemovals)
   var outletUpserts=move(d.outletUpserts)
+  var activeAnimationsChanged, presentationOwnersChanged=false
+  let activeAnimations=prepareActiveAnimations(d,activeAnimationsChanged)
+  let presentationOwners=prepareActivePresentationOwners(d,presentationOwnersChanged)
   d.commit=PreparedCommit(editEpoch:d.editEpoch,candidate:d.hostPlan,
     instancePatch:data.instances.preparePatch(instanceRemovals,instanceUpserts,
       max(MaxNodes*2,data.instances.len)),
@@ -762,7 +936,11 @@ proc prepareAccepted(d:ManagedDriver)=
       max(MaxNodes*2,data.keys.len)),
     outletPatch:data.outlets.preparePatch(outletRemovals,outletUpserts,
       max(MaxNodes,data.outlets.len)),
-    stateRetire:retire,animationRetire:animationRetire,stateAttempt:d.attempt,taskAttempt:d.taskAttempt)
+    stateRetire:retire,animationRetire:animationRetire,
+    activeAnimations:activeAnimations,presentationOwners:presentationOwners,
+    activeAnimationsChanged:activeAnimationsChanged,
+    presentationOwnersChanged:presentationOwnersChanged,
+    stateAttempt:d.attempt,taskAttempt:d.taskAttempt)
 
 proc discardPreparedCommit(d:ManagedDriver) {.raises:[].}=
   let commit=d.commit
@@ -799,35 +977,41 @@ method stage*(base:ManagedDriver,forceRoot:bool):RuntimeDriver=
       let second=data.instances.getOrDefault(b)
       cmp(if first==nil:0 else:first.depth,if second==nil:0 else:second.depth))
     for id in dirty:
-      if id in d.computed:continue
       let item=d.current(id)
+      # A parent render or forceRoot reconcile can already mark this dirty child
+      # computed before its own turn; touch it before the computed skip so its
+      # attempted playing state is never lost from the active index.
+      if item!=nil and item.active and item.description.kind==DescriptionKind.component and item.animations.len>0:
+        touchAnimationOwner(d,id)
+      if id in d.computed:continue
       if item==nil or not item.active:continue
       let before=d.hostRoot(id)
       discard d.reconcile(item.description,id,item.parent,item.owner,item.parentHost,item.path,item.depth,item.siblingIndex)
       if d.hostRoot(id)!=before:d.repairAncestors(id)
     if data.presentationFrame.isSome:
       # Same attempt as sampled tween State. No view runs for unchanged owners.
-      # Never mutate the accepted instances (including on a rejected frame).
-      var ids:HashSet[uint64]
-      for id,item in data.instances:
-        if item.active and item.presentation.active:ids.incl(id)
-      for id,item in d.edits:
-        if item!=nil and item.active and item.presentation.active:ids.incl(id)
-      for id in ids:
+      # The accepted presentation index avoids a full instance scan per frame;
+      # candidate edits can still introduce a presentation in this commit.
+      template advancePresentation(id:uint64) =
         let current=d.current(id)
-        if current==nil or not current.active or not current.presentation.active:continue
-        let item=current.copyInstance()
-        let oldExtra=item.presentation.extraBytesInternal
-        item.presentation=advanceCanvasPresentationInternal(item.presentation,data.presentationFrame.get)
-        let extra=item.presentation.extraBytesInternal
-        if extra>MaxTreeBytes-(d.bytes-oldExtra):fail("Canvas presentation exceeds managed byte budget")
-        item.bytes+=extra-oldExtra;d.bytes+=extra-oldExtra
-        d.edits[id]=item
-        var props=normalizeHostProps(item.description.hostNode,data.policy)
-        props.canvas=some(item.presentation.frameInternal)
-        inc d.measurements.normalizedHosts
-        d.changes.upserts.add(HostRecord(handle:item.handle,parent:item.parentHost,nodeId:item.path,
-          kind:item.description.hostNode.kind,props:props,boundaryId:item.owner))
+        if current!=nil and current.active and current.presentation.active:
+          let item=current.copyInstance()
+          let oldExtra=item.presentation.extraBytesInternal
+          item.presentation=advanceCanvasPresentationInternal(item.presentation,data.presentationFrame.get)
+          let extra=item.presentation.extraBytesInternal
+          if extra>MaxTreeBytes-(d.bytes-oldExtra):fail("Canvas presentation exceeds managed byte budget")
+          item.bytes+=extra-oldExtra;d.bytes+=extra-oldExtra
+          d.edits[id]=item
+          var props=normalizeHostProps(item.description.hostNode,data.policy)
+          props.canvas=some(item.presentation.frameInternal)
+          inc d.measurements.normalizedHosts
+          touchPresentationOwner(d,id)
+          d.changes.upserts.add(HostRecord(handle:item.handle,parent:item.parentHost,nodeId:item.path,
+            kind:item.description.hostNode.kind,props:props,boundaryId:item.owner))
+      for id in data.presentationOwners:advancePresentation(id)
+      for id,item in d.edits:
+        if item!=nil and item.active and item.presentation.active and not containsSorted(data.presentationOwners,id):
+          advancePresentation(id)
     if data.root==0:
       let config=data.owner.applicationConfig
       d.changes.window=some(HostWindow(title:config.title,width:config.width,height:config.height))
@@ -891,6 +1075,10 @@ method publish*(d:ManagedDriver) {.raises:[].}=
   for plan in commit.stateRetire:publishDisposeOwner(plan)
   data.tasks.publishTasks(commit.taskAttempt)
   data.outlets.publishValidated(commit.outletPatch)
+  if commit.activeAnimationsChanged:
+    data.activeAnimations=move(commit.activeAnimations)
+  if commit.presentationOwnersChanged:
+    data.presentationOwners=move(commit.presentationOwners)
   commit.published=true
   when defined(leafProtocolProbes) and defined(nimAllocStats):
     managedPublishAllocations=probeAllocCount()-before
@@ -1051,6 +1239,8 @@ method prepareCloseDeferredInternal*(d:ManagedDriver)=
 method invalidateCloseStateInternal*(d:ManagedDriver)=
   d.data.animationsRetired=true
   d.data.animationFinishes.setLen(0)
+  d.data.activeAnimations.setLen(0)
+  d.data.presentationOwners.setLen(0)
   for item in d.data.instances.values:
     for binding in item.animations:retireAnimationBindingInternal(binding)
   d.data.tasks.invalidateTaskStateInternal()
@@ -1068,13 +1258,15 @@ method taskPumpPendingDriverInternal*(d:ManagedDriver):bool=
 method pumpDeferred*(d:ManagedDriver):TaskPumpReport=
   d.data.tasks.pumpTaskService()
 method animationPumpPendingDriverInternal*(d:ManagedDriver):bool=
-  if d.data.animationsRetired:return false
-  if d.data.animationFinishes.len>0:return true
-  for item in d.data.instances.values:
-    if not item.active:continue
-    if item.presentation.active:return true
-    for binding in item.animations:
-      if binding.playing!=nil and binding.playing():return true
+  let data=d.data
+  if data.animationsRetired:return false
+  if data.animationFinishes.len>0:return true
+  for entry in data.activeAnimations:
+    when defined(leafProtocolProbes): inc animationPendingEntryChecks
+    if entry.binding.playing!=nil and entry.binding.playing():return true
+  for owner in data.presentationOwners:
+    let item=data.instances.getOrDefault(owner)
+    if item!=nil and item.active and item.presentation.active:return true
 
 method pumpAnimationsDriverInternal*(d:ManagedDriver,monotonicMs:float64,visible:bool):AnimationPumpReport=
   let data=d.data
@@ -1100,27 +1292,23 @@ method pumpAnimationsDriverInternal*(d:ManagedDriver,monotonicMs:float64,visible
       for j in i+1..<pending.len:data.animationFinishes.add(pending[j])
       raise
   if data.animationsRetired:return
-  var owners:seq[Instance]
-  for item in data.instances.values:
-    if item.active and item.animations.len>0:owners.add(item)
-  owners.sort(proc(a,b:Instance):int=cmp(a.id,b.id))
-  var active:seq[OwnedAnimation]
-  for item in owners:
-    for binding in item.animations:
-      if binding.playing!=nil and binding.playing():
-        active.add(OwnedAnimation(owner:item.id,binding:binding))
   var presentations=0
-  for item in data.instances.values:
-    if item.active:presentations+=item.presentation.activePropertyCountInternal
-  if active.len>0 or presentations>0:
+  for owner in data.presentationOwners:
+    let item=data.instances.getOrDefault(owner)
+    if item!=nil and item.active:
+      presentations+=item.presentation.activePropertyCountInternal
+  if data.activeAnimations.len>0 or presentations>0:
     var candidateFinishes:seq[PendingAnimationFinish]
+    var sampled=0
     data.presentationFrame=some(frame.activeMs)
     data.presentationFrameDue=presentations>0
     try:
       data.owner.uiTask(proc()=
-        for entry in active:
-          let item=data.instances.getOrDefault(entry.owner)
-          entry.binding.step(frame.activeMs,item.animationEpoch)
+        for entry in data.activeAnimations:
+          when defined(leafProtocolProbes): inc animationStepEntryChecks
+          if entry.binding.step==nil:continue
+          entry.binding.step(frame.activeMs,entry.epoch)
+          inc sampled
           let finish=entry.binding.finish()
           if finish.isSome and entry.binding.onFinish!=nil:
             candidateFinishes.add(PendingAnimationFinish(owner:entry.owner,
@@ -1130,7 +1318,7 @@ method pumpAnimationsDriverInternal*(d:ManagedDriver,monotonicMs:float64,visible
       data.presentationFrameDue=false
     # No token escapes a failed State/Host attempt.
     for fact in candidateFinishes:data.animationFinishes.add(fact)
-    result.sampledAnimations=active.len+presentations
+    result.sampledAnimations=sampled+presentations
   result.needsFrame=d.animationPumpPendingDriverInternal()
 
 proc componentApplication*(root:UiDescription,title:string,width=640,height=480,
