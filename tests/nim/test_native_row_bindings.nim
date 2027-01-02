@@ -857,6 +857,117 @@ proc seedList(consumer: HostConsumer, recording: RecordingBackend,
   check recording.prepareCalls == 1
 
 suite "native adapter candidate-view row gate":
+  test "a partial order cannot hide a surviving row, even with unique slots":
+    let recording = newRecordingBackend(fullCapabilities())
+    var revision: uint64
+    let consumer = nativeHostConsumer(recording.backend, sessionId = 209,
+      onAccepted = proc(delta: HostAcceptedDelta) = revision = delta.revision)
+    let list = NodeHandle(1)
+    let a = NodeHandle(2)
+    let b = NodeHandle(3)
+    let partial = HostOp(kind: HostOpKind.setChildren, handle: list, children: @[a])
+    consumer.prepare(rawBatch(209, 0, 1, @[
+      listWire(list), rowWire(a, list, 0, "a"), rowWire(b, list, 1, "b"),
+      HostOp(kind: HostOpKind.setChildren, handle: list, children: @[a, b])]))
+    consumer.apply()
+    consumer.accept(1)
+    let update = HostOp(kind: HostOpKind.update, handle: a, parent: list,
+      nodeId: "row-0", nodeKind: text, row: rowBinding(list, 7, 1, "b"))
+    let unbound = HostOp(kind: HostOpKind.create, handle: NodeHandle(4),
+      parent: list, nodeId: "extra", nodeKind: text)
+    for ops in [@[update, partial], @[partial], @[unbound]]:
+      expect UiError: consumer.prepare(rawBatch(209, 1, 2, ops))
+      consumer.discardPrepared()
+      check recording.prepareCalls == 1
+      check revision == 1
+      check recording.childrenOf(list) == @[a, b]
+      check consumer.materializeAccepted().rowFacts(list).rowKeys == @["a", "b"]
+    consumer.prepare(rawBatch(209, 1, 2, @[update, partial,
+      HostOp(kind: HostOpKind.remove, handle: b)]))
+    consumer.apply()
+    consumer.accept(2)
+    check revision == 2
+    check recording.childrenOf(list) == @[a]
+    check consumer.materializeAccepted().rowFacts(list).rowKeys == @["b"]
+
+  test "row changes require both surviving lists' orders and leave no orphans":
+    let recording = newRecordingBackend(fullCapabilities())
+    var revision: uint64
+    let consumer = nativeHostConsumer(recording.backend, sessionId = 210,
+      onAccepted = proc(delta: HostAcceptedDelta) = revision = delta.revision)
+    let list = NodeHandle(1)
+    let a = NodeHandle(2)
+    let b = NodeHandle(3)
+    let dest = NodeHandle(4)
+    var other = listWire(dest)
+    other.nodeId = "other"
+    consumer.prepare(rawBatch(210, 0, 1, @[
+      listWire(list), other, rowWire(a, list, 0, "a"), rowWire(b, list, 1, "b"),
+      HostOp(kind: HostOpKind.setChildren, handle: list, children: @[a, b])]))
+    consumer.apply()
+    consumer.accept(1)
+    consumer.prepare(rawBatch(210, 1, 2, @[
+      HostOp(kind: HostOpKind.setChildren, handle: list, children: @[b, a])]))
+    consumer.apply()
+    consumer.accept(2)
+    check recording.childrenOf(list) == @[b, a]
+    let accepted = consumer.materializeAccepted()
+    let moveB = HostOp(kind: HostOpKind.update, handle: b, parent: dest,
+      nodeId: "row-1", nodeKind: text, row: rowBinding(dest, 7, 1, "b"))
+    let sourceOrder = HostOp(kind: HostOpKind.setChildren, handle: list, children: @[a])
+    let destOrder = HostOp(kind: HostOpKind.setChildren, handle: dest, children: @[b])
+    let removeA = HostOp(kind: HostOpKind.remove, handle: a)
+    let removeList = HostOp(kind: HostOpKind.remove, handle: list)
+    for ops in [@[moveB, sourceOrder], @[moveB, destOrder], @[removeA],
+                @[removeList], @[removeA, removeList]]:
+      expect UiError: consumer.prepare(rawBatch(210, 2, 3, ops))
+      consumer.discardPrepared()
+      check recording.prepareCalls == 2 and recording.applyCalls == 2
+      check revision == 2 and consumer.materializeAccepted() == accepted
+      check recording.childrenOf(list) == @[b, a]
+    consumer.prepare(rawBatch(210, 2, 3, @[moveB, sourceOrder, destOrder]))
+    consumer.apply()
+    consumer.accept(3)
+    check recording.childrenOf(dest) == @[b]
+    consumer.prepare(rawBatch(210, 3, 4, @[
+      HostOp(kind: HostOpKind.update, handle: a, parent: list, nodeId: "row-0",
+        nodeKind: text, row: rowBinding(list, 7, 1, "b"))]))
+    consumer.apply()
+    consumer.accept(4)
+    check recording.entities[a].row.get.itemKey == "b"
+    check recording.entities[b].parent == dest
+    consumer.prepare(rawBatch(210, 4, 5, @[removeList, removeA]))
+    consumer.apply()
+    consumer.accept(5)
+    check revision == 5 and list notin recording.entities and a notin recording.entities
+    check recording.childrenOf(dest) == @[b]
+
+  test "a row-only wire checks accepted peers after a discarded order":
+    let recording = newRecordingBackend(fullCapabilities())
+    let consumer = nativeHostConsumer(recording.backend, sessionId = 208'u64)
+    let list = NodeHandle(1)
+    let a = NodeHandle(2)
+    let b = NodeHandle(3)
+    consumer.prepare(rawBatch(208, 0, 1, @[
+      listWire(list), rowWire(a, list, 0, "a"), rowWire(b, list, 1, "b"),
+      HostOp(kind: HostOpKind.setChildren, handle: list, children: @[a, b])]))
+    consumer.apply()
+    consumer.accept(1)
+    consumer.prepare(rawBatch(208, 1, 2, @[
+      HostOp(kind: HostOpKind.setChildren, handle: list, children: @[a]),
+      HostOp(kind: HostOpKind.remove, handle: b)]))
+    consumer.discardPrepared()
+    let before = recording.prepareCalls
+    for binding in [rowBinding(list, 7, 1, "new"), rowBinding(list, 7, 2, "b"),
+                    none(NativeRowBinding)]:
+      expect UiError:
+        consumer.prepare(rawBatch(208, 1, 2, @[
+          HostOp(kind: HostOpKind.update, handle: a, parent: list,
+            nodeId: "row-0", nodeKind: text, row: binding)]))
+      consumer.discardPrepared()
+    check recording.prepareCalls == before
+    check recording.entities[b].row.get.itemKey == "b"
+
   test "a row update in the same batch as its list removal is refused":
     let recording = newRecordingBackend(fullCapabilities())
     let consumer = nativeHostConsumer(recording.backend, sessionId = 201'u64)
@@ -951,3 +1062,18 @@ suite "native adapter candidate-view row gate":
     legacy.apply()
     legacy.accept(1)
     check legacyRecording.prepareCalls == 1
+    let a = NodeHandle(2)
+    let b = NodeHandle(3)
+    let extra = HostOp(kind: HostOpKind.create, handle: b, parent: NodeHandle(1),
+      nodeId: "row-1", nodeKind: text)
+    for children in [@[a], @[a, a]]:
+      expect UiError:
+        legacy.prepare(rawBatch(207, 1, 2, @[extra,
+          HostOp(kind: HostOpKind.setChildren, handle: NodeHandle(1), children: children)]))
+      legacy.discardPrepared()
+    check legacyRecording.prepareCalls == 1
+    legacy.prepare(rawBatch(207, 1, 2, @[extra,
+      HostOp(kind: HostOpKind.setChildren, handle: NodeHandle(1), children: @[b, a])]))
+    legacy.apply()
+    legacy.accept(2)
+    check legacyRecording.childrenOf(NodeHandle(1)) == @[b, a]

@@ -1,4 +1,4 @@
-import std/[unittest,tables]
+import std/[unittest,tables,strutils]
 import leaf/[core,widgets,components]
 var initializedRows=0
 var handles:Table[int,State[int]]
@@ -15,6 +15,30 @@ proc listRoot():UiDescription=
     if i==failAt:fail("row build")
     component(ListRow,i),rowHeight=24,overscan=0)
 suite "managed virtual rows":
+  test "direct viewport validates the candidate and rejection keeps the accepted snapshot":
+    let list = componentList("items", @["a","b","c"],
+      proc(i:int):UiDescription = host(text($i)), rowHeight=20, overscan=0)
+    let rt = newRuntime(componentApplication(list, "validate rows"))
+    defer: rt.closeRuntime()
+    discard rt.materialize("items",0,1)
+    check rt.updateStats().snapshotExports == 0
+    var seen: seq[int]
+    rt.setValidator(proc(s:Snapshot) =
+      let index = s.root.children[0].listIndex
+      seen.add(index)
+      if index == 1: fail("reject second row"))
+    let revision = rt.acceptedRevision
+    let accepted = rt.snapshot.root
+    expect UiError: discard rt.materialize("items",1,2)
+    check rt.acceptedRevision == revision
+    check rt.snapshot.root == accepted
+    check rt.find("items").children[0].listIndex == 0
+    check rt.materialize("items",2,3)[0].listIndex == 2
+    check rt.snapshot.root.children[0].listIndex == 2
+    check rt.acceptedRevision == revision+1
+    check seen == @[0,1,2]
+    check rt.updateStats().snapshotExports == 3
+
   test "only viewport initializes, repeats reuse and evictions dispose":
     initializedRows=0;handles.clear();failAt= -1
     let rt=newRuntime(componentApplication(listRoot(),"rows"))
@@ -49,6 +73,59 @@ let ListOwner=defineComponent[int,int]("ListOwner",
   proc(ctx:MountContext,p:int):int=p,
   proc(ctx:ComponentContext,p,m:int):UiDescription=currentList)
 suite "list source transactions":
+  test "empty, unicode and reordered keys map to their new positions":
+    proc source(keys:seq[string]):UiDescription =
+      componentList("items",keys,proc(i:int):UiDescription = host(text(keys[i])),
+        rowHeight=20,overscan=0)
+    expect UiError: discard source(@["","雪",""])
+    currentList = source(@["","雪","gone"])
+    let rt = newRuntime(componentApplication(component(ListOwner,0),"reorder"))
+    defer: rt.closeRuntime()
+    discard rt.materialize("items",0,3)
+    currentList = source(@["雪","new",""])
+    check rt.refresh()
+    let rows = rt.find("items").children
+    require rows.len == 2
+    check rows[0].listIndex == 0 and rows[0].node.text == "雪"
+    check rows[1].listIndex == 2 and rows[1].node.text == ""
+    currentList = source(@[])
+    check rt.refresh()
+    check rt.find("items").children.len == 0
+    check rt.materialize("items",0,0).len == 0
+
+  test "key payload and compact reverse index both count towards the tree limit":
+    proc list(keys:seq[string]):UiDescription =
+      componentList("items",keys,proc(i:int):UiDescription = host(text($i)))
+    let empty = newRuntime(componentApplication(list(@[]),"limit"))
+    let overhead = empty.stats.treeBytes
+    empty.closeRuntime()
+    var keys:seq[string]
+    for i in 0..<16: keys.add(repeat(char(ord('a')+i), MaxStringBytes))
+    discard list(keys)
+    expect UiError: discard list(keys & @["x"])
+    keys[^1].setLen(MaxStringBytes - overhead - 16*16 - 32*sizeof(int32))
+    let exact = newRuntime(componentApplication(list(keys),"limit"))
+    check exact.stats.treeBytes == MaxTreeBytes
+    exact.closeRuntime()
+    keys[^1].add('x')
+    expect UiError: discard newRuntime(componentApplication(list(keys),"limit"))
+
+  when defined(leafProtocolProbes):
+    test "prebuilt sources read only active keys on refresh and replacement":
+      currentList = listRoot()
+      let rt = newRuntime(componentApplication(component(ListOwner,0),"source reads"))
+      defer: rt.closeRuntime()
+      discard rt.materialize("items",99,102)
+      let bytes = rt.stats.treeBytes
+      for replacement in [false,true]:
+        if replacement: currentList = listRoot()
+        sourceKeyReadCalls = 0
+        check rt.refresh()
+        if replacement: check sourceKeyReadCalls <= 9
+        else: check sourceKeyReadCalls == 0
+        check rt.stats.treeBytes == bytes
+        check rt.find("items").children[0].listIndex == 99
+
   test "new source rebuilds row owners and failed replacement preserves old rows":
     initializedRows=0;handles.clear();failAt= -1
     currentList=listRoot()

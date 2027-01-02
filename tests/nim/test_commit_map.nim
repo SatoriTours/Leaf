@@ -130,6 +130,36 @@ suite "commit map geometry":
       check map.len == 20
       check map.getOrDefault(7'u64, -1) == round * 100 + 7
 
+  test "monotonic keys stay bounded across rejected and competing preparations":
+    var map = initCommitMap[int, int]()
+    var outside = initCommitMap[int, int]()
+    for i in 0..<50:
+      map.putOutsideCommit(i, i)
+      outside.putOutsideCommit(i, i)
+    for page in 1..2000:
+      let first = page * 50
+      var removals: seq[int]
+      var entries: seq[(int, int)]
+      for key in first..<first+50:
+        removals.add(key-50)
+        entries.add((key, key))
+        outside.removeOutsideCommit(key-50)
+        outside.putOutsideCommit(key, key)
+      let other = map.preparePatch(@[first-50], @[(first, first)], 50)
+      let patch = map.preparePatch(removals, entries, 50)
+      map.validatePrepared(other)
+      discardPrepared(other)
+      doAssert map.hasKey(first-50) and not map.hasKey(first)
+      map.publishChecked(patch)
+      finishPublished(patch)
+    for key in 100000..<100050:
+      check map.getOrDefault(key) == key
+      check outside.getOrDefault(key) == key
+    check map.len == 50
+    check outside.len == 50
+    check map.capacity == commitCapacity(50)
+    check outside.capacity == commitCapacity(50)
+
   test "capacity arithmetic rejects overflow instead of wrapping":
     expect UiError: discard commitCapacity(high(int))
     expect UiError: discard commitCapacity(high(int) div 2)

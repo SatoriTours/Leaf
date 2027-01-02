@@ -1,5 +1,6 @@
 import std/[unittest,tables]
 import leaf/[core,widgets,components,backend,host_session,native_host_adapter,backend_session]
+from leaf/managed_runtime import useNativePolicy
 var state:State[int]
 let Counter=defineComponent[int,State[int]]("CompatCounter",
   proc(ctx:MountContext,p:int):State[int]=
@@ -88,6 +89,28 @@ let Colored=defineComponent[int,State[int]]("CapabilityCounter",
     host(button($n,key="change",styles=(if n==0:default(Styles) else:style({"color":"#ff0000"})),
       onClick=proc(e:Event)=s.set(1))))
 suite "managed native capability updates":
+  test "only strictly normalized static hosts are reused and callbacks still swap":
+    var version, observed: int
+    let Root = defineComponent[int,int]("StaticStrict",
+      proc(ctx:MountContext,p:int):int = p,
+      proc(ctx:ComponentContext,p,m:int):UiDescription =
+        let captured = version
+        var nodes = @[host(button("click",key="go",onClick=proc(e:Event)=observed=captured))]
+        for i in 0..<100: nodes.add(host(text($i)))
+        hostShell(column(@[]),nodes))
+    let rt = newRuntime(componentApplication(component(Root,0),"strict reuse"))
+    defer: rt.closeRuntime()
+    discard rt.useNativePolicy(fullCapabilities())
+    let before = rt.updateStats()
+    check rt.refresh()
+    let strictPass = rt.updateStats()
+    check strictPass.normalizedHosts - before.normalizedHosts == 102
+    version = 2
+    check rt.refresh()
+    check rt.updateStats().normalizedHosts - strictPass.normalizedHosts == 1
+    discard rt.dispatch("go",Event(kind:click))
+    check observed == 2
+
   test "strict rejects changed unsupported decorations before backend prepare":
     var prepared=0
     var caps=fullCapabilities();caps.decorations.excl(dfColor)

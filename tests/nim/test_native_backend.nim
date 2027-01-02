@@ -401,7 +401,7 @@ suite "Recording backend sessions":
   test "named navigation containers require the exact role, kind and viewport mode":
     for mode in [compatible,strict]:
       for role in [UiRole.galleryStepperRail,UiRole.galleryTabPanel,UiRole.galleryStatusBar,UiRole.galleryToolbar,UiRole.scrollArea]:
-        let kind=if role in {UiRole.galleryStatusBar,UiRole.galleryToolbar}:row else:column
+        let kind=if role in {UiRole.galleryStatusBar,UiRole.galleryToolbar}:NodeKind.row else:NodeKind.column
         var p=normalizeProps(ui(kind,text="导航",styles=style({"height":"96"}),attributes=style({"ui_role": $role})))
         var caps=fullCapabilities()
         caps.controls.incl(cfGalleryNavigation)

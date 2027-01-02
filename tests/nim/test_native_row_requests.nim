@@ -8,6 +8,7 @@ import std/[unittest, algorithm]
 import ../fixture_app
 import leaf/[core, widgets, backend, backend_session, host_protocol]
 import leaf/backends/headless
+when defined(leafProtocolProbes): from leaf/managed_runtime import managedNodeExports
 
 proc app(render: proc(): Node): Application =
   fixtureApplication(render, "rows", 800, 600)
@@ -104,8 +105,11 @@ suite "queued row viewports":
     check rowBuilds == 0
     check session.pendingRowRequests == 1
     check rt.find("list").children.len == 0
-    when defined(leafProtocolProbes): sourceKeyReadCalls = 0
+    when defined(leafProtocolProbes):
+      sourceKeyReadCalls = 0
+      managedNodeExports = 0
     check session.drainRowRequests() == 1
+    when defined(leafProtocolProbes): check managedNodeExports == 0
     # Managed rows need keys for reconciliation and the typed row binding.
     # No third pass should copy them for a snapshot driver's preparer.
     when defined(leafProtocolProbes): check sourceKeyReadCalls <= 10'u64
@@ -116,7 +120,13 @@ suite "queued row viewports":
     check session.drainRowRequests() == 0
     when defined(leafProtocolProbes):
       sourceKeyReadCalls = 0
-      discard session.requestRows(handle, source.generation, 5, 10)
+      managedNodeExports = 0
+      check session.queueRows(request(session, handle, source, 0, 5))
+      check session.drainRowRequests() == 1
+      check managedNodeExports == 0
+      sourceKeyReadCalls = 0
+      check session.requestRows(handle, source.generation, 5, 10).len == 5
+      check managedNodeExports > 0
       check sourceKeyReadCalls <= 10'u64
     session.dispose()
 

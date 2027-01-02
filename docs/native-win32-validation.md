@@ -87,7 +87,7 @@ NIM=/path/to/nim /path/to/nim c -r scripts/test.nim
 
 Canvas 内容变化在事务提交前绘制。内容变化本身无需重排，窗口尺寸、DPI 和滚动仍走几何路径。提交期间到达的重入重绘在普通处理阶段重新失效。同一 Canvas 的已接受场景和候选场景可共享数据与填充规则相同的不可变路径资源，资源仍计入既有预算。`test_canvas` 检查绘制与重排次数、资源数量、拒绝后的命中场景和设备重建。固定帧 CPU 对照使用现有 [Canvas 性能诊断](../benchmarks/CANVAS_PERFORMANCE.md#固定工作量诊断非正式性能基线)。
 
-隐藏或最小化窗口暂停托管动画。显示后按可见时钟恢复。`test_win32_skeleton` 与 `test_win32_spinner` 覆盖生命周期，Spinner 角度更新仅重绘，名称未变时无需刷新对应的 UIA 语义。
+隐藏或最小化窗口暂停托管动画，显示后按可见时钟恢复。窗口没有待处理的布局、弹层发布或恢复工作时，若增量仅改变 Spinner、indeterminateProgress 的角度或 Skeleton 的透明度，Win32 只更新对应控件的绘制属性并请求重绘，保留已接受的布局和 UIA 语义。混合更新和结构变化仍走完整预检。`test_win32_spinner` 检查预检次数、滚动与裁剪、编辑状态和失败回滚，`test_win32_skeleton` 检查脉冲绘制。
 
 ## 真人验收清单（H 门）
 

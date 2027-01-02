@@ -68,7 +68,7 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
     var checkVisible = visibleAccepted.len > 0
     candidateFills = acceptedFills
     var surfaceTopologyChanged = false
-    var created:HashSet[NodeHandle]
+    var created,removedSet:HashSet[NodeHandle]
     for op in wire.ops:
       case op.kind
       of HostOpKind.create,HostOpKind.update:
@@ -142,7 +142,9 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
         edits[op.handle]=entity
         if op.kind==HostOpKind.create:created.incl(op.handle)
       of HostOpKind.setChildren:pendingOrders.add(HostChildOrder(parent:op.handle,children:op.children))
-      of HostOpKind.remove:removed.add(op.handle)
+      of HostOpKind.remove:
+        removed.add(op.handle)
+        removedSet.incl(op.handle)
       else:discard
     for order in pendingOrders:
       for index,handle in order.children:
@@ -165,7 +167,7 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
         var fills: seq[MountedEntity]
         if surfaceTopologyChanged:
           for h, e in entities.pairs:
-            if e.requestedPageFill.isSome and h notin edits and h notin removed: fills.add(e)
+            if e.requestedPageFill.isSome and h notin edits and h notin removedSet: fills.add(e)
         for e in edits.values:
           if e.requestedPageFill.isSome: fills.add(e)
         for e in fills:
@@ -225,100 +227,111 @@ proc nativeHostConsumer*(backend:Backend,sessionId=0'u64,
     # Candidate-only row gate on `entities + edits - removals`. A raw wire is not
     # trusted: the shared shape rules and per-list slots are applied to the whole
     # candidate child set, not only to the edited rows.
-    var childOrder:Table[NodeHandle,seq[NodeHandle]]
-    for order in pendingOrders:childOrder[order.parent]=order.children
-    var acceptedChildren:Table[NodeHandle,seq[NodeHandle]]
-    var acceptedChildrenBuilt=false
-    proc acceptedChildrenOf(parent:NodeHandle):seq[NodeHandle]=
-      if not acceptedChildrenBuilt:
-        acceptedChildrenBuilt=true
-        var indexed:Table[NodeHandle,seq[tuple[index:int,handle:NodeHandle]]]
-        for handle,entity in entities.pairs:
-          if handle in removed: continue
-          indexed.mgetOrPut(entity.parent,@[]).add((entity.index,handle))
-        for parentHandle,siblings in indexed.mpairs:
-          siblings.sort(proc(a,b:tuple[index:int,handle:NodeHandle]):int=cmp(a.index,b.index))
-          for item in siblings:acceptedChildren.mgetOrPut(parentHandle,@[]).add(item.handle)
-      acceptedChildren.getOrDefault(parent)
-    proc candidateEntity(handle:NodeHandle):MountedEntity=
-      if handle==NoHandle or handle in removed:return
-      if edits.hasKey(handle):edits.getOrDefault(handle) else:entities.getOrDefault(handle)
-    proc candidateChildren(parent:NodeHandle):seq[NodeHandle]=
-      if childOrder.hasKey(parent):return childOrder[parent]
-      for handle in acceptedChildrenOf(parent):
-        let current=candidateEntity(handle)
-        if current.handle!=NoHandle and current.parent==parent:result.add(handle)
-    var touched:HashSet[NodeHandle]
+    var childOrder:Table[NodeHandle,int]
+    var touched, pendingRows:HashSet[NodeHandle]
+    for index,order in pendingOrders:
+      if order.parent in childOrder: fail("duplicate native child order")
+      childOrder[order.parent]=index
+      touched.incl(order.parent)
     for handle,entity in edits:
-      if entity.kind==virtualList:touched.incl(handle)
-      else:touched.incl(entity.parent)
-      if entity.row.isSome:touched.incl(entity.row.get.listHandle)
-      let accepted=entities.getOrDefault(handle)
-      if accepted.row.isSome:touched.incl(accepted.row.get.listHandle)
-    for parent in childOrder.keys:touched.incl(parent)
-    var navigationTouched = touched
-    for handle, entity in edits:
-      navigationTouched.incl(handle)
-      navigationTouched.incl(entity.parent)
-      let old = entities.getOrDefault(handle)
-      if old.handle != NoHandle: navigationTouched.incl(old.parent)
+      if handle in removedSet: fail("native edit of removed host")
+      if entity.kind in {NodeKind.virtualList, NodeKind.navigation}: touched.incl(handle)
+      touched.incl(entity.parent)
+      if entity.row.isSome: pendingRows.incl(handle)
+      let old=entities.getOrDefault(handle)
+      if old.handle!=NoHandle: touched.incl(old.parent)
     for handle in removed:
-      let old = entities.getOrDefault(handle)
-      if old.handle != NoHandle: navigationTouched.incl(old.parent)
-    for handle in navigationTouched:
-      let entity = candidateEntity(handle)
-      if entity.handle != NoHandle and entity.kind == NodeKind.navigation:
-        let children = candidateChildren(handle)
-        if children.len != 1:
-          fail("navigation host requires exactly one active page")
-        let child = candidateEntity(children[0])
-        if children[0] == handle or child.handle == NoHandle or child.parent != handle:
-          fail("navigation host active page has an invalid parent")
-    # 1. Every edited binding against the candidate list.
-    for handle,entity in edits:
-      if entity.row.isNone: continue
-      let binding=entity.row.get
-      let listEntity=candidateEntity(binding.listHandle)
-      if listEntity.handle==NoHandle or listEntity.kind!=virtualList:
-        fail("native row binding has no virtual list")
-      if listEntity.list.isNone: fail("native row binding list has no metadata")
-      let reason=rowBindingReason(binding,listEntity.list.get,entity.parent,handle)
-      if reason.len!=0: fail("native row binding rejected: " & reason)
-      var member=false
-      for child in candidateChildren(binding.listHandle):
-        if child==handle: member=true;break
-      if not member: fail("native row root is not in the list's final children")
-    # 2. Whole candidate child set of every affected list.
+      let old=entities.getOrDefault(handle)
+      touched.incl(old.parent)
+      if old.kind==NodeKind.virtualList: touched.incl(handle)
+
+    proc candidateEntity(handle:NodeHandle):MountedEntity=
+      if handle==NoHandle or handle in removedSet:return
+      if edits.hasKey(handle):edits.getOrDefault(handle) else:entities.getOrDefault(handle)
+
+    var rawChildren:Table[NodeHandle,tuple[members:seq[NodeHandle],changed:bool]]
+    var rawIndexed=false
+    proc candidateChildren(parent:NodeHandle):seq[NodeHandle]=
+      let order=childOrder.getOrDefault(parent,-1)
+      if self.acceptedChildrenInternal(parent,result):
+        # The reconciler already checked explicit orders against the overlay.
+        if order>=0: return pendingOrders[order].children
+        var kept=0
+        for child in result:
+          if child in removedSet or (child in edits and edits[child].parent!=parent): continue
+          result[kept]=child
+          inc kept
+        result.setLen(kept)
+        return
+
+      # A raw order cannot establish membership. Keep unchanged edges and
+      # mark both ends of a move, just like a removal followed by an insert.
+      if not rawIndexed:
+        rawIndexed=true
+        for handle,entity in entities.pairs:
+          if entity.parent notin touched: continue
+          if handle in removedSet or (handle in edits and edits[handle].parent!=entity.parent):
+            rawChildren.mgetOrPut(entity.parent).changed=true
+          else:
+            rawChildren.mgetOrPut(entity.parent).members.add(handle)
+        for handle,entity in edits:
+          if entities.getOrDefault(handle).parent!=entity.parent:
+            let dest=addr rawChildren.mgetOrPut(entity.parent)
+            dest.changed=true
+            dest.members.add(handle)
+      let group=rawChildren.getOrDefault(parent)
+      result=group.members
+      if parent in removedSet:
+        if result.len!=0: fail("removed virtual list has surviving children")
+        return
+      if order<0:
+        if group.changed: fail("native membership changed without a final order")
+        return
+      # Indices were assigned from the wire above. Matching each member to
+      # its slot also catches a repeated handle hiding an omitted sibling.
+      let children=pendingOrders[order].children
+      if children.len!=result.len: fail("incomplete native child order")
+      for child in result:
+        let index=candidateEntity(child).index
+        if index<0 or index>=children.len or children[index]!=child:
+          fail("native child missing from final order")
+
+    # Check membership and reserve slots in the same pass. A bound edit
+    # absent from the final order (including a missing list) stays pending.
     var slots:RowSlotTable
-    for listHandle in touched:
-      let listEntity=candidateEntity(listHandle)
-      if listEntity.handle==NoHandle: continue
-      if listEntity.kind!=virtualList: continue
-      if listEntity.list.isNone: continue
-      let meta=listEntity.list.get
-      let children=candidateChildren(listHandle)
-      var typedAfter=false
-      for child in children:
-        let childEntity=candidateEntity(child)
-        if childEntity.handle!=NoHandle and childEntity.row.isSome: typedAfter=true;break
-      for child in children:
-        let childEntity=candidateEntity(child)
-        if childEntity.handle==NoHandle: fail("native list has an unknown child")
-        let childRow=childEntity.row
-        if childRow.isNone:
-          if typedAfter: fail("native changed list child has no row binding")
-          continue
-        let binding=childRow.get
-        let reason=rowBindingReason(binding,meta,childEntity.parent,child)
-        if reason.len!=0: fail("native row binding rejected: " & reason)
-        let slotReason=reserveRowSlot(slots,binding)
-        if slotReason.len!=0: fail("native row binding rejected: " & slotReason)
-      if typedAfter: continue
-      for child in acceptedChildrenOf(listHandle):
-        let acceptedChild=entities.getOrDefault(child)
-        if acceptedChild.handle==NoHandle or acceptedChild.row.isNone: continue
-        for current in children:
-          if current==child: fail("native typed list kept an unbound row")
+    for parent in touched:
+      let entity=candidateEntity(parent)
+      if entity.handle==NoHandle:
+        if parent in removedSet and entities.getOrDefault(parent).kind==NodeKind.virtualList:
+          discard candidateChildren(parent)
+        continue
+      if entity.kind==NodeKind.navigation:
+        let children=candidateChildren(parent)
+        if children.len!=1: fail("navigation host requires exactly one active page")
+        let child=candidateEntity(children[0])
+        if children[0]==parent or child.handle==NoHandle or child.parent!=parent:
+          fail("navigation host active page has an invalid parent")
+      elif entity.kind==virtualList:
+        let children=candidateChildren(parent)
+        var bound=0
+        for child in children:
+          let current=candidateEntity(child)
+          if current.handle==NoHandle or current.parent!=parent:
+            fail("native list has an invalid child")
+          if current.row.isNone:
+            let old=entities.getOrDefault(child)
+            if old.parent==parent and old.row.isSome: fail("native typed list kept an unbound row")
+            continue
+          inc bound
+          if entity.list.isNone: fail("native row binding list has no metadata")
+          let binding=current.row.get
+          let reason=rowBindingReason(binding,entity.list.get,parent,child)
+          if reason.len!=0: fail("native row binding rejected: " & reason)
+          let slotReason=reserveRowSlot(slots,binding)
+          if slotReason.len!=0: fail("native row binding rejected: " & slotReason)
+          pendingRows.excl(child)
+        if bound!=0 and bound!=children.len: fail("native changed list child has no row binding")
+    if pendingRows.len!=0: fail("native row root is not in the list's final children")
     # Prepare the accepted entity/id deltas here. `accept` moves these values
     # into pre-sized maps; it never grows a table or builds a sequence.
     var idRemovals:seq[string]

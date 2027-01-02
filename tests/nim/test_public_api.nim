@@ -1,6 +1,12 @@
 import std/unittest
 import leaf
 
+static:
+  doAssert declared(materialize) and declared(itemKey)
+  doAssert not declared(keyStorageBytesInternal)
+  doAssert not declared(itemIndexInternal)
+  doAssert not declared(stageRowsInternal)
+
 suite "public application facade":
   test "app is the default application constructor":
     let root = componentView:

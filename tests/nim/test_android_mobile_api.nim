@@ -2,6 +2,12 @@
 import leaf
 import leaf/components
 import leaf/mobile
+static:
+  doAssert declared(materialize) and declared(itemKey)
+  doAssert not declared(keyStorageBytesInternal)
+  doAssert not declared(itemIndexInternal)
+  doAssert not declared(stageRowsInternal)
+
 let Root=defineComponent[int,int]("MobileApiProbe",
   proc(ctx:MountContext,p:int):int=p,
   proc(ctx:ComponentContext,p:int,m:int):UiDescription=host(text("移动 中文😀")))

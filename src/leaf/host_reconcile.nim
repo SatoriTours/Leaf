@@ -1,6 +1,6 @@
 ## Backend-neutral host identity and candidate overlays. Snapshot planning is a
 ## compatibility path; delta planning never materializes the accepted tree.
-import std/[tables, sets, options, unicode]
+import std/[tables, sets, options]
 import ./[core, backend, host_protocol, commit_map, graphics]
 export host_protocol
 
@@ -88,6 +88,14 @@ proc reusableStaticHost*(r: HostReconciler, handle, parent: NodeHandle,
     stored.record.nodeId==nodeId and stored.record.kind==kind and
     stored.record.boundaryId==boundaryId and stored.record.row.isNone and
     stored.record.props.eventMask==0
+proc hasRowAtInternal*(r: HostReconciler, handle, parent: NodeHandle,
+    generation: uint64, index: int): bool =
+  # An immutable source's generation and index already determine its key.
+  let stored = r.records.getOrDefault(handle)
+  if stored == nil or stored.record.row.isNone: return false
+  let binding = stored.record.row.get
+  binding.listHandle == parent and binding.sourceGeneration == generation and
+    binding.itemIndex == index
 proc bindAcceptedRow*(r: HostReconciler, handle: NodeHandle,
     binding: NativeRowBinding, record: var HostRecord): bool =
   let stored=r.records.getOrDefault(handle)
@@ -351,64 +359,39 @@ proc validateRowBindings(r: HostReconciler, c: HostCandidate) =
       touched.incl(accepted.record.row.get.listHandle)
     if stored == nil: continue
     if stored.record.kind == virtualList: touched.incl(id)
-    if stored.record.row.isSome: touched.incl(stored.record.row.get.listHandle)
+    if stored.record.row.isSome:
+      # planDelta already proved membership for new, moved and reordered
+      # children. An unchanged parent/order preserves accepted membership.
+      let parent = stored.record.parent
+      let list = r.lookup(c, parent)
+      if list == nil or list.record.kind != virtualList or list.record.props.list.isNone:
+        fail("row binding has no virtual list metadata")
+      touched.incl(parent)
   for parent in c.orders.keys:
     let current=r.lookup(c,parent)
     if current != nil and current.record.kind==virtualList: touched.incl(parent)
-  # 1. Scalar consistency for every edited binding, including membership.
-  for id, stored in c.edits:
-    if stored == nil: continue
-    let record = stored.record
-    if record.row.isNone: continue
-    let binding = record.row.get
-    let listStored = r.lookup(c, binding.listHandle)
-    if listStored == nil: fail("row binding references an unknown list")
-    if listStored.record.kind != virtualList:
-      fail("row binding parent is not a virtual list")
-    let listProps = listStored.record.props.list
-    if listProps.isNone: fail("row binding list has no list metadata")
-    let reason = rowBindingReason(binding, listProps.get, record.parent, id)
-    if reason.len != 0: fail(reason)
-    var member = false
-    for child in listStored.children:
-      if child == id: member = true; break
-    if not member: fail("row root is not in the list's final children")
-  # 2. Full candidate children of every affected list: uniqueness and no mixed
-  #    bound/unbound rows; a typed list may only lose its rows by membership
-  #    removal, reparenting or removal of the list itself.
   var slots: RowSlotTable
   for listHandle in touched:
-    let listStored = r.lookup(c, listHandle)
-    if listStored == nil: continue
-    if listStored.record.kind != virtualList: continue
-    let listProps = listStored.record.props.list
-    if listProps.isNone: continue
-    let meta = listProps.get
-    var typedAfter = false
-    for child in listStored.children:
-      let childStored = r.lookup(c, child)
-      if childStored != nil and childStored.record.row.isSome:
-        typedAfter = true
-        break
-    for child in listStored.children:
-      let childStored = r.lookup(c, child)
-      if childStored == nil: fail("changed list has an unknown child")
-      let childRow = childStored.record.row
-      if childRow.isNone:
-        if typedAfter: fail("changed list child has no row binding")
+    let list = r.lookup(c, listHandle)
+    if list == nil: continue
+    var bound = 0
+    for child in list.children:
+      let current = r.lookup(c, child)
+      if current == nil: fail("changed list has an unknown child")
+      if current.record.row.isNone:
+        let old = r.records.getOrDefault(child)
+        if old != nil and old.record.parent == listHandle and old.record.row.isSome:
+          fail("typed list kept an unbound row " & $child)
         continue
-      let binding = childRow.get
-      let reason = rowBindingReason(binding, meta, childStored.record.parent, child)
+      inc bound
+      if list.record.props.list.isNone: fail("row binding list has no list metadata")
+      let binding = current.record.row.get
+      let reason = rowBindingReason(binding, list.record.props.list.get, current.record.parent, child)
       if reason.len != 0: fail(reason)
       let slotReason = reserveRowSlot(slots, binding)
       if slotReason.len != 0: fail(slotReason)
-    if typedAfter: continue
-    for child in r.children(listHandle):
-      let acceptedChild = r.record(child)
-      if acceptedChild.isNone or acceptedChild.get.row.isNone: continue
-      for current in listStored.children:
-        if current == child:
-          fail("typed list kept an unbound row " & $child)
+    if bound != 0 and bound != list.children.len:
+      fail("changed list child has no row binding")
 
 proc sealDelta(r: HostReconciler,c: HostCandidate) =
   ## Prepare the accepted-map delta. Every allocation, including the possible

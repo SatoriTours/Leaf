@@ -195,13 +195,12 @@ proc restoreViewports(session: BackendSession, candidate: Runtime) =
     if target == nil: continue
     let source = target.node.listSource
     if source == nil or source.len == 0: continue
-    var indexByKey: Table[string, int]
-    for index in 0..<source.len: indexByKey[source.itemKey(index)] = index
     var active: seq[int]
     for key in viewport.keys:
-      if key in indexByKey: active.add(indexByKey[key])
+      let index = source.itemIndexInternal(key)
+      if index >= 0: active.add(index)
     if active.len > 0:
-      discard candidate.materialize(nodeId, 0, 0, active)
+      candidate.stageRowsInternal(nodeId, 0, 0, active)
 
 proc attachBackendImpl(runtime: Runtime, backend: Backend, host: HostContext,
                        mode: CapabilityMode,
@@ -517,12 +516,11 @@ proc process(session: BackendSession, envelope: EventEnvelope) =
     if fact.isNone: return
     let context = session.navigationContext(envelope.handle,envelope.bindingGeneration,envelope.observedRevision)
     if context.isNone or fact.get.backFactReason(context.get, MaxNodes).len != 0: return
-  var mounted: MountedNode
+  var node: Node
   try:
-    mounted = session.runtime.find(entity.nodeId)
+    node = session.runtime.acceptedNodeInternal(entity.nodeId)
   except UiError:
     return
-  let node = mounted.node
   var event = envelope.event
   if event.kind == EventKind.canvasInput and event.canvas.needsProjectionInternal:
     if session.backend.projectCanvasInput == nil: fail("Canvas native input projector is unavailable")
@@ -570,10 +568,13 @@ proc drainEvents*(session: BackendSession, canDeliver: DeliveryGate = nil) =
 
 proc applyRowViewport(session: BackendSession, entity: MountedEntity,
                       source: ListSource, first, finish: int,
-                      protected: seq[int]): seq[MountedNode] =
+                      protected: seq[int], collectRows: bool): seq[MountedNode] =
   ## Single materialization seam: stage the viewport through the Runtime commit
   ## gate, then replace the tracked viewport only after the candidate published.
-  result = session.runtime.materialize(entity.nodeId, first, finish, protected)
+  if collectRows:
+    result = session.runtime.materialize(entity.nodeId, first, finish, protected)
+  else:
+    session.runtime.stageRowsInternal(entity.nodeId, first, finish, protected)
   # Managed runtimes already own their row bindings and viewport keys.
   if session.preparerToken == 0 or session.runtime.preparerOwner != session.preparerToken: return
   var keys: seq[string]
@@ -591,11 +592,10 @@ proc liveRowSource(session: BackendSession, listHandle: NodeHandle,
   ## Accepted-only list lookup. Returns nil when the handle is gone, is no
   ## longer a virtual list, or its node has disappeared from the accepted tree.
   ## Never materializes rows and never consults a candidate.
-  if not session.hasAcceptedEntity(listHandle): return nil
   entity = session.acceptedEntity(listHandle)
-  if entity.kind != virtualList: return nil
+  if entity.handle == NoHandle or entity.kind != virtualList: return nil
   try:
-    result = session.runtime.find(entity.nodeId).node.listSource
+    result = session.runtime.acceptedNodeInternal(entity.nodeId).listSource
   except CatchableError:
     return nil
 
@@ -658,7 +658,7 @@ proc requestRows*(session: BackendSession, listHandle: NodeHandle,
   if source == nil: fail("list has no source")
   if source.generation != sourceGeneration:
     fail("obsolete list source generation")
-  result = session.applyRowViewport(entity, source, first, finish, protected)
+  result = session.applyRowViewport(entity, source, first, finish, protected, true)
 
 proc queueRows*(session: BackendSession, request: RowViewportRequest): bool =
   ## UI-thread fact recording for the next safe turn. Never renders, materializes
@@ -747,7 +747,7 @@ proc drainRowRequests*(session: BackendSession, canDeliver: DeliveryGate = nil):
       if not session.rowRequestLive(fact.request, entity, source): continue
       try:
         discard session.applyRowViewport(entity, source, fact.request.first,
-          fact.request.finish, fact.request.protected)
+          fact.request.finish, fact.request.protected, false)
         inc result
       except CatchableError:
         # Keep every unattempted fact (superseded ones already have a newer

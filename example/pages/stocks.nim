@@ -1,3 +1,4 @@
+from std/sequtils import delete
 import ../ui
 
 type
@@ -35,6 +36,10 @@ type
     color: string
   BucketInfo = object
     bucket, firstId, lastId, high, low: int
+  ChartProps = object
+    stocks: Stocks
+    highest, lowest: int
+    buckets: seq[BucketInfo]
   BucketGroupProps = object
     stocks: Stocks
     bucket, firstId, lastId, high, low, highest, lowest, range: int
@@ -94,31 +99,26 @@ let VolumeView = memo(defineComponent[VolumeProps, int]("StockVolume",
   ), proc(a, b: VolumeProps): bool =
     a.id == b.id and a.volume == b.volume and a.color == b.color)
 
-proc visibleExtremes(state: Stocks): (int, int) =
-  if state.candles.len == 0 or state.windowSize <= 0: return (0, 0)
-  let first = max(state.candles.len - state.windowSize, 0)
-  var maxHigh = low(int)
-  var minLow = high(int)
-  for i in first ..< state.candles.len:
-    let candle = state.candles[i]
-    maxHigh = max(maxHigh, candle.high)
-    minLow = min(minLow, candle.low)
-  (maxHigh + 50, minLow - 50)
-
-proc visibleBuckets(state: Stocks): seq[BucketInfo] =
+proc visibleChart(state: Stocks): ChartProps =
+  result.stocks = state
   if state.candles.len == 0 or state.windowSize <= 0: return
   let first = max(state.candles.len - state.windowSize, 0)
+  result.highest = low(int)
+  result.lowest = high(int)
   for i in first ..< state.candles.len:
     let candle = state.candles[i]
+    result.highest = max(result.highest, candle.high)
+    result.lowest = min(result.lowest, candle.low)
     let bucket = (candle.id - 1) div BucketSize
-    if result.len == 0 or result[^1].bucket != bucket:
-      result.add BucketInfo(bucket: bucket, firstId: candle.id,
+    if result.buckets.len == 0 or result.buckets[^1].bucket != bucket:
+      result.buckets.add BucketInfo(bucket: bucket, firstId: candle.id,
         lastId: candle.id, high: candle.high, low: candle.low)
     else:
-      let last = result.len - 1
-      result[last].lastId = candle.id
-      if candle.high > result[last].high: result[last].high = candle.high
-      if candle.low < result[last].low: result[last].low = candle.low
+      result.buckets[^1].lastId = candle.id
+      result.buckets[^1].high = max(result.buckets[^1].high, candle.high)
+      result.buckets[^1].low = min(result.buckets[^1].low, candle.low)
+  result.highest += 50
+  result.lowest -= 50
 
 let BucketGroupView = memo(defineComponent[BucketGroupProps, int]("StockBucketGroup",
   proc(ctx: MountContext, p: BucketGroupProps): int = p.bucket,
@@ -236,18 +236,16 @@ let StockHint = memo(defineComponent[int, int]("StockHint",
     host(label("切换数量可观察细柱密集排列；推进时保留最近 240 根。"))
   ), proc(a, b: int): bool = true)
 
-let ChartView = memo(defineComponent[Stocks, int]("StockChart",
-  proc(ctx: MountContext, p: Stocks): int = p.frame,
-  proc(ctx: ComponentContext, p: Stocks, m: int): UiDescription =
-    let first = p.candles.len - p.windowSize
-    let (highest, lowest) = visibleExtremes(p)
+let ChartView = memo(defineComponent[ChartProps, int]("StockChart",
+  proc(ctx: MountContext, chart: ChartProps): int = chart.stocks.frame,
+  proc(ctx: ComponentContext, chart: ChartProps, m: int): UiDescription =
+    let p = chart.stocks
+    let (highest, lowest) = (chart.highest, chart.lowest)
     let priceRange = highest - lowest
     let latest = p.candles[^1]
-    let visible = p.candles[first .. ^1]
     var candleItems, volumeItems: seq[UiDescription]
-    let buckets = visibleBuckets(p)
-    for index, info in buckets:
-      let isLast = index == buckets.len - 1
+    for index, info in chart.buckets:
+      let isLast = index == chart.buckets.high
       candleItems.add(component(BucketGroupView, BucketGroupProps(
         stocks: p, bucket: info.bucket, firstId: info.firstId,
         lastId: info.lastId, high: info.high, low: info.low,
@@ -260,8 +258,8 @@ let ChartView = memo(defineComponent[Stocks, int]("StockChart",
     var averages: seq[Node]
     for period in [5, 20]:
       var sum = 0
-      for candle in p.candles[^period .. ^1]:
-        sum += candle.closing
+      for i in 1 .. period:
+        sum += p.candles[^i].closing
       let averageLabel = view:
         label("MA" & $period & "  " & decimal(sum div period))
       averages.add(averageLabel)
@@ -271,12 +269,13 @@ let ChartView = memo(defineComponent[Stocks, int]("StockChart",
     stack(@[
       line(@[axisStack, candlesRow]),
       line(@[host(label("VOL")), volumesRow]),
-      host(line(@[label("帧 " & $visible[0].id), label($visible.len & " 根 K 线"),
+      host(line(@[label("帧 " & $p.candles[^p.windowSize].id), label($p.windowSize & " 根 K 线"),
         label("帧 " & $latest.id)])),
       host(separator()),
       host(line(averages))
     ])
-  ), proc(a, b: Stocks): bool =
+  ), proc(left, right: ChartProps): bool =
+    let (a, b) = (left.stocks, right.stocks)
     a.frame == b.frame and a.windowSize == b.windowSize and
       a.layoutVersion == b.layoutVersion and a.symbolIndex == b.symbolIndex and
       a.model == b.model)
@@ -313,7 +312,7 @@ proc advanceInto(state: var Stocks; count: int) =
     let last = state.candles[^1]
     state.candles.add(state.makeCandle(last.id + 1, last.closing))
   if state.candles.len > 240:
-    state.candles = state.candles[^240 .. ^1]
+    state.candles.delete(0 ..< state.candles.len - 240)
   state.frame += count
 
 proc advance(state: Stocks; count: int) =
@@ -337,11 +336,11 @@ proc windowButton(state: Stocks; count: int): Node =
 
 proc render*(state: Stocks): UiDescription =
   let latest = state.candles[^1]
-  let (highest, lowest) = visibleExtremes(state)
+  let chart = visibleChart(state)
   var quotes: seq[Node]
   for i, pair in [("最新价", decimal(latest.closing)),
-                  ("区间最高", decimal(highest - 50)),
-                  ("区间最低", decimal(lowest + 50)),
+                  ("区间最高", decimal(chart.highest - 50)),
+                  ("区间最低", decimal(chart.lowest + 50)),
                   ("本帧成交量", $latest.volume)]:
     let quoteCard = view:
       card:
@@ -385,7 +384,7 @@ proc render*(state: Stocks): UiDescription =
     host(label("开 " & decimal(latest.opening) & "  高 " & decimal(latest.high) &
       "  低 " & decimal(latest.low) & "  收 " & decimal(latest.closing), "stock_ohlc")),
     host(separator()),
-    component(ChartView, state, key = "chart_" & $state.windowSize & "_" & $state.layoutVersion),
+    component(ChartView, chart, key = "chart_" & $state.windowSize & "_" & $state.layoutVersion),
     component(StockHint, 0, key = "chart_hint")
   ]
   let chartCard = card(chartChildren, "stock_chart", grow())

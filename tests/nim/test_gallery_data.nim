@@ -278,6 +278,22 @@ suite "Seven-page Nim market and report data behavior":
     check rt.stats.mountedNodes < 1000
     check rt.value("report_matches") == "1000"
     check rt.find("report_next").node.disabled
+  test "paged and virtual orders keep the same keys, cells and styles":
+    let rt = newRuntime(galleryApp("reports"))
+    defer: rt.closeRuntime()
+    let paged = rt.keyed("record_")[0]
+    rt.checked("report_full", true)
+    discard rt.materialize("report_rows", 0, 1)
+    let virtual = rt.keyed("record_")[0]
+    check virtual.node.key == paged.node.key
+    check virtual.node.styles == paged.node.styles
+    require virtual.children.len == 6 and paged.children.len == 6
+    for i, cell in virtual.children:
+      let other = paged.children[i].node
+      check cell.node.kind == other.kind
+      check cell.node.text == other.text
+      check cell.node.styles == other.styles
+      check cell.node.attributes == other.attributes
   test "pagination and empty filtering reset range":
     let rt = newRuntime(galleryApp("reports"))
     rt.click("report_next")

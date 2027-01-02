@@ -374,11 +374,11 @@ proc setStandardUi*(window: HWND, props: Option[StandardUiProps]): BOOL {.raises
   if SetPropW(window, unsafeAddr UiVariantName[0], cast[HANDLE](variant)) == 0: return 0
   if SetPropW(window, unsafeAddr UiStateName[0], cast[HANDLE](flags))==0:return 0
   if props.isSome and props.get.opacityPermille.isSome:
-    discard SetPropW(window,unsafeAddr UiOpacityName[0],cast[HANDLE](props.get.opacityPermille.get))
+    if SetPropW(window,unsafeAddr UiOpacityName[0],cast[HANDLE](props.get.opacityPermille.get)) == 0: return 0
   else:
     discard RemovePropW(window,unsafeAddr UiOpacityName[0])
   if props.isSome and props.get.angleDegrees.isSome:
-    discard SetPropW(window,unsafeAddr UiAngleName[0],cast[HANDLE](props.get.angleDegrees.get))
+    if SetPropW(window,unsafeAddr UiAngleName[0],cast[HANDLE](props.get.angleDegrees.get)) == 0: return 0
   else:
     discard RemovePropW(window,unsafeAddr UiAngleName[0])
   1

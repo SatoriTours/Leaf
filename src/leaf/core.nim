@@ -1,6 +1,6 @@
 ## Immutable UI descriptions. Application state belongs to native Nim objects;
 ## callbacks are published only after a complete, validated render succeeds.
-import std/[tables, sets, json, math, unicode, algorithm, options]
+import std/[tables, hashes, json, math, unicode, options]
 import ./diagnostics
 import ./task_report
 import ./navigation_protocol
@@ -83,6 +83,7 @@ type
   ListSource* = ref object
     generation: uint64
     itemKeys: seq[string]
+    keySlots: seq[int32]  # 1-based indexes into itemKeys, zero means empty
     keyBytes: int
     builder: RowBuilder
     uniformHeight, estimate: float64
@@ -280,6 +281,21 @@ when defined(leafProtocolProbes):
 proc itemKey*(source: ListSource, index: int): string =
   when defined(leafProtocolProbes):inc sourceKeyReadCalls
   source.itemKeys[index]
+proc keyStorageBytesInternal*(source: ListSource): int =
+  source.keyBytes + source.len * 16 + source.keySlots.len * sizeof(int32)
+
+proc keySlot(slots: openArray[int32], keys: openArray[string], key: string): int =
+  let mask = slots.high
+  result = hash(key) and mask
+  while slots[result] != 0:
+    if keys[slots[result] - 1] == key: break
+    result = (result + 1) and mask
+
+proc itemIndexInternal*(source: ListSource, key: string): int =
+  if source.len == 0: return -1
+  let slot = keySlot(source.keySlots, source.itemKeys, key)
+  int(source.keySlots[slot]) - 1
+
 proc rowHeight*(source: ListSource): float64 = source.uniformHeight
 proc estimatedHeight*(source: ListSource): float64 = source.estimate
 proc overscan*(source: ListSource): int = source.extraRows
@@ -360,18 +376,24 @@ proc virtualList*(key: string, keys: seq[string], builder: RowBuilder,
       rowHeight < 0 or rowHeight > 1_000_000:
     fail("row height must be zero or finite and positive")
   if overscan < 0 or overscan > 32: fail("invalid list overscan")
-  var seen: HashSet[string]
+  var slots: seq[int32]
   var bytes = 0
-  for item in keys:
+  # The uniqueness check builds the immutable reverse index without owning
+  # another copy of each key. Keep at least one empty slot for failed lookups.
+  if keys.len > 0:
+    slots = newSeq[int32](nextPowerOfTwo(keys.len + keys.len div 2 + 1))
+  for index, item in keys:
     validString(item)
     bytes += item.len
     if bytes > MaxTreeBytes: fail("list keys exceed 16 MiB")
-    if item in seen: fail("duplicate list key: " & item)
-    seen.incl(item)
+    let slot = keySlot(slots, keys, item)
+    if slots[slot] != 0: fail("duplicate list key: " & item)
+    slots[slot] = int32(index + 1)
   result = ui(NodeKind.virtualList, key=key,text=label,styles=styles,attributes=attributes)
   inc listGeneration
   result.source = ListSource(generation: listGeneration, itemKeys: keys, builder: builder,
-    keyBytes: bytes, uniformHeight: rowHeight, estimate: estimatedHeight, extraRows: overscan)
+    keyBytes: bytes, keySlots: move(slots), uniformHeight: rowHeight,
+    estimate: estimatedHeight, extraRows: overscan)
 
 proc segment(key: string, index: int): string =
   if key.len == 0: "i:" & $index else: "k:" & $key.len & ":" & key
@@ -938,55 +960,28 @@ proc dispatch*(runtime: Runtime, key: string, event: Event): bool =
   inExecutionScope(runtime): completed = runtime.dispatchImpl(key, event)
   completed
 
-proc materializeInto(runtime: Runtime, key: string, first, finish: int,
-                  protected: seq[int]): seq[MountedNode] =
-  ## Apply a complete list viewport to a staging runtime. Only visible/protected
-  ## rows are mounted; up to 128 rows stay warm, without live event handlers.
-  if runtime.driver!=nil:
-    if runtime.inUpdate:fail("reentrant list request")
-    if runtime.isCandidate:
-      runtime.driver=runtime.driver.stageViewport(key,first,finish,protected)
-      runtime.markStaged()
-      for row in runtime.driver.find(key).children:
-        if row.listIndex>=first and row.listIndex<finish:result.add(row)
-      return
-    runtime.inUpdate=true
-    var staged:RuntimeDriver
-    try:
-      staged=runtime.driver.stageViewport(key,first,finish,protected)
-      let candidate=runtime.candidateFrom()
-      candidate.driver=staged
-      candidate.markStaged()
-      if runtime.validator!=nil:runtime.validator(staged.exportSnapshot())
-      for row in staged.find(key).children:
-        if row.listIndex>=first and row.listIndex<finish:result.add(row)
-      runtime.gateAndPublish(candidate)
-    except CatchableError:
-      if staged!=nil:staged.reject()
-      raise
-    finally:runtime.inUpdate=false
-    return
-  fail("runtime has no managed driver")
-
 proc materializeImpl(runtime: Runtime, key: string, first, finish: int,
-                  protected: seq[int] = @[]): seq[MountedNode] =
-  ## The accepted viewport travels through the same commit gate as refresh and
-  ## prepare; a rejected list candidate leaves accepted rows and stats intact.
-  ## Preparing an isolated candidate is allowed and only stages its own state.
+                     protected: seq[int], collectRows: bool): seq[MountedNode] =
+  ## Nested viewport edits stay in the same candidate. Only a direct request
+  ## owns validation, rejection and the single publication boundary.
   if runtime.runtimeClosedInternal: fail("Runtime is closed")
   if runtime.inUpdate: fail("reentrant list request")
-  if runtime.isCandidate:
-    result = materializeInto(runtime, key, first, finish, protected)
-    runtime.markStaged()
-    return
-  var candidate = runtime.candidateFrom()
+  if runtime.driver == nil: fail("runtime has no managed driver")
+  let candidate = if runtime.isCandidate: runtime else: runtime.candidateFrom()
   runtime.inUpdate = true
   try:
-    result = materializeInto(candidate, key, first, finish, protected)
-    runtime.gateAndPublish(candidate)
-    runtime.safeDump()
+    candidate.driver = candidate.driver.stageViewport(key, first, finish, protected)
+    candidate.markStaged()
+    if not runtime.isCandidate and runtime.validator != nil:
+      runtime.validator(candidate.driver.exportSnapshot())
+    if collectRows and first < finish:
+      for row in candidate.driver.find(key).children:
+        if row.listIndex >= first and row.listIndex < finish: result.add(row)
+    if not runtime.isCandidate:
+      runtime.gateAndPublish(candidate)
+      runtime.safeDump()
   except CatchableError:
-    if candidate.driver != nil and candidate.driver != runtime.driver:
+    if not runtime.isCandidate and candidate.driver != nil and candidate.driver != runtime.driver:
       candidate.driver.reject()
     raise
   finally:
@@ -995,8 +990,13 @@ proc materializeImpl(runtime: Runtime, key: string, first, finish: int,
 proc materialize*(runtime: Runtime, key: string, first, finish: int,
                   protected: seq[int] = @[]): seq[MountedNode] =
   var rows: seq[MountedNode]
-  inExecutionScope(runtime): rows = runtime.materializeImpl(key, first, finish, protected)
+  inExecutionScope(runtime): rows = runtime.materializeImpl(key, first, finish, protected, true)
   rows
+
+proc stageRowsInternal*(runtime: Runtime, key: string, first, finish: int,
+                        protected: seq[int]) =
+  inExecutionScope(runtime):
+    discard runtime.materializeImpl(key, first, finish, protected, false)
 
 proc kindName*(kind: NodeKind): string =
   case kind

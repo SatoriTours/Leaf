@@ -50,6 +50,7 @@ const
   Variants = ["success", "warning", "danger"]
 const
   PageSize = 50
+  ColumnWidths = [110, 80, 60, 126, 88, 110]
 proc recordCode(id: int): string = "ORD-" & align($id, 5, '0')
 proc recordCustomer(id: int): string = Customers[id mod 5]
 proc recordRegion(id: int): string = Regions[id mod 4]
@@ -140,7 +141,7 @@ proc recordView(record: Record): Node =
       for i, value in [recordCode(record.id), recordCustomer(record.id),
         recordRegion(record.id), "¥" & decimal(record.amount),
         StatusLabels[ord(record.status)], "2026-07-" & align($recordDay(record.id), 2, '0')]:
-        let cellStyle = style({"width": $[110, 80, 60, 126, 88, 110][i], "font_size": "12"})
+        let cellStyle = style({"width": $ColumnWidths[i], "font_size": "12"})
         if i == 4:
           tag value:
             variant: Variants[ord(record.status)]
@@ -154,22 +155,7 @@ component ReportRowsView:
   view:
     list records, key = "report_rows", rowHeight = 40,
         styles = style({"height": "330", "width": "full"}):
-      row:
-        key: "record_" & $item.id
-        styles: {"min_height": "36", "gap": "10", "width": "full"}
-        text(recordCode(item.id)):
-          styles: {"width": "110", "font_size": "12"}
-        text(recordCustomer(item.id)):
-          styles: {"width": "80", "font_size": "12"}
-        text(recordRegion(item.id)):
-          styles: {"width": "60", "font_size": "12"}
-        text("¥" & decimal(item.amount)):
-          styles: {"width": "126", "font_size": "12"}
-        tag(StatusLabels[ord(item.status)]):
-          variant: Variants[ord(item.status)]
-          styles: {"width": "88", "font_size": "12"}
-        text("2026-07-" & align($recordDay(item.id), 2, '0')):
-          styles: {"width": "110", "font_size": "12"}
+      recordView(item)
 
 let ReportsHeader = memo(defineComponent[int, int]("ReportsHeader",
   proc(ctx: MountContext, p: int): int = p,
@@ -347,7 +333,7 @@ let ReportsHeaders = memo(defineComponent[int, int]("ReportsHeaders",
     for i, label in ["订单", "客户", "地区", "金额", "状态", "日期"]:
       let header = view:
         text(label):
-          styles: {"width": $[110, 80, 60, 126, 88, 110][i], "font_size": "12", "color": Muted}
+          styles: {"width": $ColumnWidths[i], "font_size": "12", "color": Muted}
       headers.add(header)
     host(line(headers))
   ), proc(a, b: int): bool = true)

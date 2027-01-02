@@ -1,11 +1,24 @@
 ## Pure Win32 invalidation policy, shared by commit classification and tests.
 ## Lists keep their transactional geometry path; containers are not opaque leaves.
-import std/options
+import std/[options, tables]
 import ../../[core, styles, backend, visual_change]
 
 proc revisionOnly*(batch: UpdateBatch): bool =
   ## A full batch and a child order both carry work even without property edits.
   batch.isDelta and batch.ops.len == 0 and batch.finalOrders.len == 0
+
+proc visualOnlyDelta*(batch: UpdateBatch, current, candidate: Table[NodeHandle, MountedEntity]): bool =
+  # The delta candidate contains one entry per touched handle. Reject repeated
+  # writes even if the last update masks an earlier non-visual change.
+  if not batch.isDelta or batch.finalOrders.len != 0 or batch.ops.len == 0 or
+      candidate.len != batch.ops.len: return false
+  for op in batch.ops:
+    if op.kind != opUpdate or op.nodeKind != NodeKind.tag: return false
+    let old = current.getOrDefault(op.handle)
+    if old.handle != op.handle or old.kind != op.nodeKind or old.nodeId != op.nodeId or
+        old.parent != op.parent or old.index != op.index or
+        not pureVisualChange(old, candidate.getOrDefault(op.handle)): return false
+  true
 
 proc fixedLeaf*(entity: MountedEntity): bool =
   entity.kind notin {NodeKind.column, NodeKind.row, NodeKind.navigation,

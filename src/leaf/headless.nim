@@ -67,7 +67,7 @@ proc runHeadless*(app: Application, args: seq[string], cleanupOwner: ptr Runtime
           let key = next()
           let first = parseInt(next())
           let finish = parseInt(next())
-          discard runtime.materialize(key, first, finish)
+          runtime.stageRowsInternal(key, first, finish, @[])
         else: fail("unknown application option: " & args[i])
         inc i
       var tree = runtime.snapshot.toJson()

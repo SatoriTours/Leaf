@@ -25,6 +25,7 @@ type
   Win32Diagnostics* = object
     creates*, destroys*, setTexts*, measures*, layouts*, callbackErrors*: uint64
     when defined(leafProtocolProbes):
+      navigationPreflights*, standardUiPreflights*, overlayPreflights*: uint64
       revisionOnlyBatches*, turnOrderVisits*, turnWorkVisits*, commandEditorVisits*: uint64
     liveWindows*, liveFonts*, liveSubclasses*, liveRoots*: int
     liveOverlays*, overlayShows*, overlayDismissRequests*: int
@@ -157,6 +158,7 @@ type
     moved:bool
     caption:string
 
+  PreparedWork = enum fullWork, revisionWork, visualWork
   Win32Backend* = ref object
     host: Win32Host
     theme, initialTheme, preparedTheme: NativeTheme
@@ -176,7 +178,8 @@ type
     protocol: Backend
     session: BackendSession
     closed, rebound, bound, dirty, fontDirty: bool
-    preparedRevisionOnly, preparedCanvas: bool
+    preparedWork: PreparedWork
+    preparedCanvas: bool
     canvasesNeedAllPresent: bool
     retiredMeasures: seq[NativeMeasure]
     depth: int
@@ -3694,6 +3697,7 @@ proc prepareOverlays(win: Win32Backend, removed: HashSet[NodeHandle] = initHashS
   ## disabled or focused: depth budget, hidden native windows, measured content
   ## height per level and the work-area fit rule. A rejection here leaves the
   ## previously accepted layout completely untouched.
+  when defined(leafProtocolProbes): inc win.stats.overlayPreflights
   win.preparePopoverBodies(removed)
   win.overlayPlans.clear()
   var merged = win.mergedEntities()
@@ -6009,6 +6013,13 @@ func pageMember(e: MountedEntity): uint =
       e.props.control.variant.get(variantDefault) == variantDefault and e.props.control.readingRole == ReadingRole.none: 2
   else: 0
 
+proc setStandardPaint(win: Win32Backend, control: NativeControl,
+    visual: Option[StandardUiProps], pulseOnly: bool) =
+  if setStandardUi(control.window, visual) == 0:
+    nativeError("SetPropW standard UI metadata")
+  if pulseOnly and win.calls.invalidate(control.window, nil, 0) == 0:
+    nativeError("InvalidateRect animated control")
+
 proc properties(win: Win32Backend, control: NativeControl, entity: MountedEntity, installing = false) =
   let old = control.entity
   var complete=false
@@ -6106,16 +6117,14 @@ proc properties(win: Win32Backend, control: NativeControl, entity: MountedEntity
     else: entity.props.standardUi
   if old.props.standardUi != entity.props.standardUi or
       standardRole(control.window) != (if visual.isSome: some(visual.get.role) else: none(UiRole)):
-    if setStandardUi(control.window,visual)==0:
-      nativeError("SetPropW standard UI metadata")
     let pulseOnly=old.props.standardUi.isSome and entity.props.standardUi.isSome and
       old.props.standardUi.get.role==entity.props.standardUi.get.role and
       entity.props.standardUi.get.role in UiAnimatedRoles
-    if not pulseOnly and (entity.props.standardUi.isNone or entity.props.standardUi.get.role != UiRole.theme):
-      win.installFont(control, entity, 1)
-    if pulseOnly:
-      if win.calls.invalidate(control.window,nil,0)==0:nativeError("InvalidateRect Skeleton pulse")
-    else:discard refreshSkin(control.window)
+    win.setStandardPaint(control, visual, pulseOnly)
+    if not pulseOnly:
+      if entity.props.standardUi.isNone or entity.props.standardUi.get.role != UiRole.theme:
+        win.installFont(control, entity, 1)
+      discard refreshSkin(control.window)
     if entity.kind==NodeKind.input:
       let group=inputGroupOf(control.window)
       if group!=nil and invalidateInputGroup(group)==0:nativeError("InvalidateRect input group")
@@ -7424,7 +7433,7 @@ proc prepareModels(win: Win32Backend) =
     win.preparedModels[handle] = prepareModelAccept(control.editor, entity.value)
 
 proc discardPrepared(win: Win32Backend) =
-  win.preparedRevisionOnly = false
+  win.preparedWork = fullWork
   win.discardContainerLayout()
   for control in win.workControls(livePublish): control.live.discardStage()
   for control in win.workControls(canvasOwner): control.canvas.discardPrepared()
@@ -7461,13 +7470,10 @@ iterator navigationCandidates(win: Win32Backend, delta: bool,
   for handle, entity in win.candidate:
     if handle notin removed: yield entity
 
-proc validateNavigation(win: Win32Backend, batch: UpdateBatch) =
+proc validateNavigation(win: Win32Backend, batch: UpdateBatch, removed: HashSet[NodeHandle]) =
+  when defined(leafProtocolProbes): inc win.stats.navigationPreflights
   # Candidate checks run before any HWND is created. This transient count table
   # is preparation work; accepted publication only copies scalar metadata.
-  var removed: HashSet[NodeHandle]
-  if batch.isDelta:
-    for op in batch.ops:
-      if op.kind == opRemove: removed.incl(op.handle)
   var visible, scrolling: bool
   win.preparedVisibleBranch.clear()
   var children: Table[NodeHandle, int]
@@ -7595,24 +7601,21 @@ proc passiveScrollableContent(entity: MountedEntity): bool =
        UiRole.cardFooter,UiRole.cardTitle,UiRole.cardDescription,UiRole.label,
        UiRole.fieldDescription,UiRole.separator})
 
-proc prepareStandardUi(win: Win32Backend,batch:UpdateBatch) =
+proc prepareStandardUi(win: Win32Backend, batch: UpdateBatch, removed: HashSet[NodeHandle]) =
+  when defined(leafProtocolProbes): inc win.stats.standardUiPreflights
   win.preparedFields.clear()
   win.preparedPassiveScrolls.clear()
   win.preparedTheme=win.initialTheme
   # Legacy windows do not acquire a new full-tree pass. Their capabilities
   # already reject all required standard roles, including a theme root.
   if not win.initialTheme.hasRuntimeUiTheme:return
-  var removed:HashSet[NodeHandle]
-  if batch.isDelta:
-    for op in batch.ops:
-      if op.kind==opRemove:removed.incl(op.handle)
   var entities:Table[NodeHandle,MountedEntity]
   for entity in win.navigationCandidates(batch.isDelta,removed):entities[entity.handle]=entity
-  var scrollMembers: Table[NodeHandle, seq[MountedEntity]]
+  var members: Table[NodeHandle, seq[MountedEntity]]
   for entity in entities.values:
-    scrollMembers.mgetOrPut(entity.parent, @[]).add(entity)
+    members.mgetOrPut(entity.parent, @[]).add(entity)
   proc passiveChildren(parent:NodeHandle):bool =
-    for child in scrollMembers.getOrDefault(parent):
+    for child in members.getOrDefault(parent):
       if not child.passiveScrollableContent or not passiveChildren(child.handle):return false
     true
   for entity in entities.values:
@@ -7653,14 +7656,14 @@ proc prepareStandardUi(win: Win32Backend,batch:UpdateBatch) =
           fail("scroll area requires fixed height")
         let reason = scrollAreaHeightReason(entity.props.layout.height.get.value)
         if reason.len != 0: fail(reason)
-        let children = scrollMembers.getOrDefault(entity.handle)
+        let children = members.getOrDefault(entity.handle)
         if children.len != 1 or not children[0].isScrollRole(UiRole.scrollAreaContent):
           fail("scroll area requires exactly one content child")
         if entity.isGalleryScrollable and passiveChildren(entity.handle):
           win.preparedPassiveScrolls.incl(entity.handle)
         let toolbarCount=entity.props.standardUi.get.toolbarCount
         if entity.props.standardUi.get.messageTail.isSome:
-          let rows=scrollMembers.getOrDefault(children[0].handle)
+          let rows=members.getOrDefault(children[0].handle)
           if toolbarCount>0 or rows.len notin 1..MaxMessages:
             fail("invalid message scroll content size")
           var messageIds:HashSet[string]
@@ -7672,10 +7675,10 @@ proc prepareStandardUi(win: Win32Backend,batch:UpdateBatch) =
               if id in messageIds:fail("duplicate message row ID")
               messageIds.incl(id)
         if toolbarCount>0:
-          let body=scrollMembers.getOrDefault(children[0].handle)
+          let body=members.getOrDefault(children[0].handle)
           if body.len!=1 or not body[0].uiRoleIs(UiRole.galleryToolbar):
             fail("Toolbar viewport requires exactly one toolbar row")
-          let actions=scrollMembers.getOrDefault(body[0].handle)
+          let actions=members.getOrDefault(body[0].handle)
           if actions.len!=toolbarCount or actions.anyIt(it.kind notin {NodeKind.button,NodeKind.checkbox}):
             fail("Toolbar viewport requires matching action count")
         var ancestor = entity.parent
@@ -7688,7 +7691,7 @@ proc prepareStandardUi(win: Win32Backend,batch:UpdateBatch) =
       else:
         if not entities.getOrDefault(entity.parent).isScrollRole(UiRole.scrollArea):
           fail("scroll area content requires its viewport parent")
-        if scrollMembers.getOrDefault(entity.handle).len == 0:
+        if members.getOrDefault(entity.handle).len == 0:
           fail("scroll area requires non-empty content")
   for entity in entities.values:
     if entity.carouselButton.isSome:
@@ -7707,7 +7710,7 @@ proc prepareStandardUi(win: Win32Backend,batch:UpdateBatch) =
     if entity.parent==NoHandle or parent.kind!=NodeKind.row:
       fail("RichEdit gutter requires its editor row")
     var partners=0
-    for child in scrollMembers.getOrDefault(parent.handle):
+    for child in members.getOrDefault(parent.handle):
       if child.document.isSome and child.document.get.mode==DocumentMode.editor:inc partners
     if partners!=1:fail("RichEdit gutter requires one editor sibling")
   win.preflightScrollGeometry(entities)
@@ -7759,8 +7762,6 @@ proc prepareStandardUi(win: Win32Backend,batch:UpdateBatch) =
       if i == 0: size = child.props.standardUi.get.size
       elif child.props.standardUi.get.size != size:
         fail("button group requires equal button sizes")
-  var members:Table[NodeHandle,seq[MountedEntity]]
-  for entity in entities.values:members.mgetOrPut(entity.parent,@[]).add(entity)
   var speechParts:Table[NodeHandle,set[SpeechAction]]
   var speechStatus:CountTable[NodeHandle]
   for entity in entities.values:
@@ -7971,14 +7972,29 @@ proc applyFields(win:Win32Backend) =
   win.annotations.retain(fields)
   for window,field in fields:win.annotations.annotate(window,field)
 
+proc updateCandidate(entity: var MountedEntity, op: UpdateOp) =
+  discard checkedWide(op.props.control.label.get(""))
+  discard checkedWide(op.props.control.value.get(""))
+  if entity.kind == NodeKind.input and
+      entity.props.control.multiline.get(false) != op.props.control.multiline.get(false):
+    fail("changing input multiline mode requires a new key")
+  entity.surfaceBoundary = op.surfaceBoundary
+  entity.props = op.props
+  entity.list = op.list
+  entity.row = op.row
+  entity.navigation = op.navigation
+  entity.canvas = op.canvas
+  entity.overlay = op.overlay
+  entity.select = op.select
+  entity.popover = op.popover
+
 proc prepare(win: Win32Backend, batch: UpdateBatch) =
   win.checkLive()
   win.preparedCanvas = false
   if win.prepared.len != 0: win.discardPrepared()
-  # Keep the accept gate for callback swaps and revision settlement. An empty
-  # delta has no native work on a clean host. Never elide restoration, pending
-  # geometry or a workspace drag whose lease must end at a commit.
-  win.preparedRevisionOnly = batch.revisionOnly and win.current.len > 0 and
+  win.preparedWork = fullWork
+  # Never elide pending geometry, restoration or a drag lease ending at commit.
+  let clean = batch.isDelta and win.current.len > 0 and
     not (win.restoring or win.dirty or win.fontDirty or win.listDirty or
          win.overlayDirty or win.overlayPublishPending or win.hasStagedContainers) and
     win.workspaceDrag == nil and win.pendingFrames.len == 0 and win.pendingError == nil
@@ -8002,7 +8018,8 @@ proc prepare(win: Win32Backend, batch: UpdateBatch) =
           list.acceptedFrame, list.desiredOffset, list.intentGeneration))
   # A later participant can still reject after apply, even for an empty delta.
   # Keep the ordinary rollback pins until accept settles the transaction.
-  if win.preparedRevisionOnly:
+  if clean and batch.revisionOnly:
+    win.preparedWork = revisionWork
     reset(win.preparedModels)
     return
   if batch.isDelta:
@@ -8027,18 +8044,7 @@ proc prepare(win: Win32Backend, batch: UpdateBatch) =
         if op.handle notin win.current:fail("unknown native handle")
         var entity=win.candidate.getOrDefault(op.handle,win.current.getOrDefault(op.handle))
         if op.kind==opUpdate:
-          discard checkedWide(op.props.control.label.get(""))
-          discard checkedWide(op.props.control.value.get(""))
-          if entity.kind == NodeKind.input and
-              entity.props.control.multiline.get(false) != op.props.control.multiline.get(false):
-            fail("changing input multiline mode requires a new key")
-          entity.surfaceBoundary=op.surfaceBoundary
-          entity.props=op.props;entity.list=op.list;entity.row=op.row
-          entity.navigation=op.navigation
-          entity.canvas=op.canvas
-          entity.overlay=op.overlay
-          entity.select=op.select
-          entity.popover=op.popover
+          entity.updateCandidate(op)
         else:
           entity.parent=op.parent;entity.index=op.index
           if op.row.isSome:entity.row=op.row
@@ -8046,10 +8052,15 @@ proc prepare(win: Win32Backend, batch: UpdateBatch) =
       of opRemove:
         if op.handle notin win.current:fail("unknown native handle")
         removedHandles.incl(op.handle)
+    if clean and win.theme.hasRuntimeUiTheme and win.retiring.len == 0 and
+        batch.visualOnlyDelta(win.current, win.candidate):
+      win.prepareModels()
+      win.preparedWork = visualWork
+      return
     # Pass 2: create windows; a direct row root first tries to reuse a parked
     # subtree with the same structural signature.
-    win.validateNavigation(batch)
-    win.prepareStandardUi(batch)
+    win.validateNavigation(batch, removedHandles)
+    win.prepareStandardUi(batch, removedHandles)
     for op in batch.ops:
       if op.kind != opCreate: continue
       let entity=win.candidate[op.handle]
@@ -8096,20 +8107,7 @@ proc prepare(win: Win32Backend, batch: UpdateBatch) =
         win.candidate[op.handle].index = op.index
     of opUpdate:
       if op.handle notin win.candidate: fail("update of absent native control")
-      discard checkedWide(op.props.control.label.get(""))
-      discard checkedWide(op.props.control.value.get(""))
-      if win.candidate[op.handle].kind == NodeKind.input and
-          win.candidate[op.handle].props.control.multiline.get(false) != op.props.control.multiline.get(false):
-        fail("changing input multiline mode requires a new key")
-      win.candidate[op.handle].surfaceBoundary = op.surfaceBoundary
-      win.candidate[op.handle].props = op.props
-      win.candidate[op.handle].list = op.list
-      win.candidate[op.handle].row = op.row
-      win.candidate[op.handle].navigation = op.navigation
-      win.candidate[op.handle].canvas = op.canvas
-      win.candidate[op.handle].overlay = op.overlay
-      win.candidate[op.handle].select = op.select
-      win.candidate[op.handle].popover = op.popover
+      win.candidate[op.handle].updateCandidate(op)
     of opRemove:
       when defined(leafProtocolProbes):
         echo "REMOVE op handle=", uint64(op.handle), " inCandidate=",
@@ -8120,8 +8118,9 @@ proc prepare(win: Win32Backend, batch: UpdateBatch) =
       for handle, entity in win.candidate.mpairs:
         if entity.parent == old.parent and entity.index > old.index: dec entity.index
   if win.candidate.len > MaxNodes: fail("native entity budget exceeded")
-  win.validateNavigation(batch)
-  win.prepareStandardUi(batch)
+  let removed = default(HashSet[NodeHandle])
+  win.validateNavigation(batch, removed)
+  win.prepareStandardUi(batch, removed)
   for op in batch.ops:
     if op.kind == opCreate: discard win.makeControl(win.candidate[op.handle])
   win.prepareCanvases()
@@ -8160,9 +8159,27 @@ proc settleScrollableTabs(win:Win32Backend) =
 
 proc apply(win: Win32Backend, batch: UpdateBatch) =
   win.checkLive()
-  if win.preparedRevisionOnly:
-    win.preparedRevisionOnly = false
+  let work = win.preparedWork
+  win.preparedWork = fullWork
+  if work == revisionWork:
     when defined(leafProtocolProbes): inc win.stats.revisionOnlyBatches
+    return
+  inc win.depth
+  defer: dec win.depth
+  if work == visualWork:
+    # No full preflight ran. Keep accepted branches, theme, fields, scrolling
+    # and modal geometry intact, including after a discarded full candidate.
+    for op in batch.ops:
+      let control = win.controls.getOrDefault(op.handle)
+      if control == nil or control.window == nil: fail("missing animated native control")
+      inc control.setterDepth
+      defer: dec control.setterDepth
+      win.setStandardPaint(control, win.candidate[op.handle].props.standardUi, true)
+    win.reportError()
+    for handle, entity in win.candidate:
+      win.controls[handle].entity = entity
+      win.current[handle] = entity
+    reset(win.candidate)
     return
   var needsLayout = win.dirty or win.fontDirty
   for op in batch.ops:
@@ -8171,8 +8188,6 @@ proc apply(win: Win32Backend, batch: UpdateBatch) =
     elif win.current.hasKey(op.handle) and
         layoutAffected(win.current[op.handle], win.candidate[op.handle]):
       needsLayout = true
-  inc win.depth
-  defer: dec win.depth
   if win.workspaceDrag!=nil:win.cancelWorkspace(true)
   if win.hasWorkspace:
     var stale:HashSet[NodeHandle]

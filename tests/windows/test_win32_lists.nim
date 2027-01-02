@@ -109,8 +109,8 @@ suite "T2 batch 1: native list viewport and scroll":
 ## `take(signature, slot) -> bool` moves ownership out of the pool in one step.
 suite "row pool claim semantics":
   test "single-line and multiline editors cannot claim each other parked windows":
-    let single = rowSignature([row, input], [-1, 0], [false, false])
-    let multi = rowSignature([row, input], [-1, 0], [false, true])
+    let single = rowSignature([NodeKind.row, NodeKind.input], [-1, 0], [false, false])
+    let multi = rowSignature([NodeKind.row, NodeKind.input], [-1, 0], [false, true])
     check single != multi
     var pool: RowPool
     check pool.park(RowSlot(owner: 1, signature: single, root: cast[HWND](0x51),
@@ -121,7 +121,7 @@ suite "row pool claim semantics":
 
   test "a single parked slot is claimed exactly once and keeps its windows":
     var pool: RowPool
-    var parked = RowSlot(owner: 1'u64, signature: rowSignature([row, text], [-1, 0]),
+    var parked = RowSlot(owner: 1'u64, signature: rowSignature([NodeKind.row, NodeKind.text], [-1, 0]),
       root: cast[HWND](0x11), windows: @[cast[HWND](0x11), cast[HWND](0x12)], parents: @[-1, 0])
     check pool.park(parked)
     check pool.len == 1
@@ -138,23 +138,23 @@ suite "row pool claim semantics":
 
   test "multiple slots claim only their own signature":
     var pool: RowPool
-    check pool.park(RowSlot(owner: 1'u64, signature: rowSignature([row, text], [-1, 0]),
+    check pool.park(RowSlot(owner: 1'u64, signature: rowSignature([NodeKind.row, NodeKind.text], [-1, 0]),
       root: cast[HWND](0x21), windows: @[cast[HWND](0x21), cast[HWND](0x22)], parents: @[-1, 0]))
-    check pool.park(RowSlot(owner: 2'u64, signature: rowSignature([row, column, text], [-1, 0, 1]),
+    check pool.park(RowSlot(owner: 2'u64, signature: rowSignature([NodeKind.row, NodeKind.column, NodeKind.text], [-1, 0, 1]),
       root: cast[HWND](0x31), windows: @[cast[HWND](0x31), cast[HWND](0x32), cast[HWND](0x33)],
       parents: @[-1, 0, 1]))
     var taken: RowSlot
-    check pool.take(2'u64, rowSignature([row, column, text], [-1, 0, 1]), taken)
+    check pool.take(2'u64, rowSignature([NodeKind.row, NodeKind.column, NodeKind.text], [-1, 0, 1]), taken)
     check taken.windows == @[cast[HWND](0x31), cast[HWND](0x32), cast[HWND](0x33)]
     check pool.len == 1
-    check pool.take(1'u64, rowSignature([row, text], [-1, 0]), taken)
+    check pool.take(1'u64, rowSignature([NodeKind.row, NodeKind.text], [-1, 0]), taken)
     check taken.windows == @[cast[HWND](0x21), cast[HWND](0x22)]
     check pool.len == 0
-    check not pool.take(1'u64, rowSignature([row, text], [-1, 0]), taken)
+    check not pool.take(1'u64, rowSignature([NodeKind.row, NodeKind.text], [-1, 0]), taken)
 
   test "same kind sequence with a different topology is not reusable":
-    let flat = rowSignature([row, column, text, text], [-1, 0, 1, 0])
-    let chain = rowSignature([row, column, text, text], [-1, 0, 1, 1])
+    let flat = rowSignature([NodeKind.row, NodeKind.column, NodeKind.text, NodeKind.text], [-1, 0, 1, 0])
+    let chain = rowSignature([NodeKind.row, NodeKind.column, NodeKind.text, NodeKind.text], [-1, 0, 1, 1])
     check flat.len > 0
     check flat != chain
     var pool: RowPool
@@ -171,7 +171,7 @@ suite "row pool claim semantics":
 
   test "slots are claimed only by their owning list and clearOwner returns them":
     var pool: RowPool
-    let shape = rowSignature([row, text], [-1, 0])
+    let shape = rowSignature([NodeKind.row, NodeKind.text], [-1, 0])
     check pool.park(RowSlot(owner: 7'u64, signature: shape,
       root: cast[HWND](0x51), windows: @[cast[HWND](0x51), cast[HWND](0x52)],
       parents: @[-1, 0]))

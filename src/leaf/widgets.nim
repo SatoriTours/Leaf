@@ -3,7 +3,8 @@ import std/[math, tables]
 import ./core
 import ./graphics
 from ./styles import ButtonIcon
-export core, ButtonIcon
+export core except keyStorageBytesInternal, itemIndexInternal, stageRowsInternal
+export ButtonIcon
 
 proc canvasNodeInternal*(frame: CanvasFrame, key = "", styles: Styles = default(Styles)): Node =
   ui(NodeKind.canvasHost, key = key, styles = styles, canvas = some(frame))

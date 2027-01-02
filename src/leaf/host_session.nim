@@ -28,6 +28,7 @@ type
     acceptAcceptedMetadata*: proc() {.closure,raises:[].}
     discardAcceptedMetadata*: proc() {.closure,raises:[].}
     lease: uint64
+    preparingTree: HostReconciler
   HostSession* = ref object
     runtime*: Runtime
     reconciler: HostReconciler
@@ -73,6 +74,13 @@ proc acceptPending(session:HostSession) {.raises:[].} =
     session.reconciler.finishPublish(session.pendingSnapshot)
     session.pendingSnapshot=nil
   session.pendingRevision=0
+proc acceptedChildrenInternal*(consumer: HostConsumer, parent: NodeHandle,
+                               children: var seq[NodeHandle]): bool =
+  ## Available only during session prepare. A standalone wire has no producer.
+  if consumer.preparingTree == nil: return false
+  children = consumer.preparingTree.children(parent)
+  true
+
 proc commit(session:HostSession,accepted,candidate:Runtime)=
   if not session.alive:fail("host session is closing")
   var wire:HostBatch
@@ -93,7 +101,9 @@ proc commit(session:HostSession,accepted,candidate:Runtime)=
     session.pendingSnapshot=plan
   session.pendingRevision=wire.nextRevision
   try:
-    session.consumer.prepare(wire)
+    session.consumer.preparingTree = session.reconciler
+    try: session.consumer.prepare(wire)
+    finally: session.consumer.preparingTree = nil
     if not session.alive:fail("host session closed after prepare")
     session.consumer.apply()
     if not session.alive:fail("host session closed after apply")

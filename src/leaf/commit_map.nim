@@ -164,10 +164,10 @@ iterator values*[K, V](map: CommitMap[K, V]): V =
     if map.slots[index].state == slotUsed:
       yield map.slots[index].value
 
-proc grow[K, V](map: var CommitMap[K, V], target: int) =
+proc rebuild[K, V](map: var CommitMap[K, V], target: int) =
   ## Prepare-only O(N) rebuild. Accepted logical content is unchanged; a
   ## rejected candidate may keep the enlarged physical capacity.
-  if target <= map.slots.len: return
+  doAssert target >= map.slots.len
   var slots = newSeq[MapSlot[K, V]](target)
   let mask = target - 1
   for index in 0..<map.slots.len:
@@ -181,11 +181,25 @@ proc grow[K, V](map: var CommitMap[K, V], target: int) =
   map.slots = move(slots)
   map.tombstones = 0
 
-proc insertScratch[K, V](map: var CommitMap[K, V], key: K, value: V) =
-  ## Prepare-only scratch insertion for duplicate/membership accounting.
-  let occupied = map.count + map.tombstones
-  if map.slots.len == 0 or (occupied + 1) * 2 > map.slots.len:
-    map.grow(commitCapacity(occupied + 1))
+proc reserveInsertions[K, V](map: var CommitMap[K, V], target, added: int) =
+  # Rehash in prepare only. Retain enough empty probes for *all* insertions
+  # even if none hit tombstones. Another sealed patch may still be published,
+  # so a rebuild must never shrink the table or change its generation.
+  var capacity = max(target, map.slots.len)
+  if added > capacity - map.count:
+    if capacity > high(int) div 2: fail("commit map capacity arithmetic overflow")
+    capacity *= 2
+  if capacity > map.slots.len or
+      map.tombstones > capacity - map.count - added or
+      (map.tombstones > 0 and map.count + map.tombstones >= capacity - capacity div 8):
+    map.rebuild(capacity)
+
+proc putOutsideCommit*[K, V](map: var CommitMap[K, V], key: K, value: V) =
+  ## Initialization and prepare-only scratch indexes. Never runs in publication.
+  if map.count >= map.slots.len div 2:
+    map.reserveInsertions(commitCapacity(map.count + 1), 1)
+  elif map.tombstones > 0:
+    map.reserveInsertions(map.slots.len, 1)
   let location = map.locate(key)
   if location.usedIndex >= 0:
     map.slots[location.usedIndex].value = value
@@ -233,7 +247,7 @@ proc preparePatch*[K, V](map: var CommitMap[K, V], removals: sink seq[K],
   if not small:
     for key in removals:
       if removalIndex.hasKey(key): fail("duplicate commit map removal")
-      removalIndex.insertScratch(key, 0)
+      removalIndex.putOutsideCommit(key, 0)
   else:
     for index in 0..<removals.len:
       if duplicateRemoval(removals, index): fail("duplicate commit map removal")
@@ -258,7 +272,7 @@ proc preparePatch*[K, V](map: var CommitMap[K, V], removals: sink seq[K],
     for entry in upserts:
       let key = entry[0]
       if upsertIndex.hasKey(key): fail("duplicate commit map upsert")
-      upsertIndex.insertScratch(key, 0)
+      upsertIndex.putOutsideCommit(key, 0)
       let present = map.hasKey(key)
       if removalIndex.hasKey(key) or not present:
         inc added
@@ -270,14 +284,7 @@ proc preparePatch*[K, V](map: var CommitMap[K, V], removals: sink seq[K],
   # removals never need a new bucket, so a no-growth delta leaves the accepted
   # geometry untouched regardless of the map's current load.
   if added > 0:
-    var target = commitCapacity(peak)
-    # Tombstones occupy probe slots even though they are not accepted entries.
-    if peak + map.tombstones > target:
-      target = commitCapacity(peak + map.tombstones)
-    # A patch cannot need more physical room than occupied + its insertions.
-    if map.count + map.tombstones + added > target:
-      target = commitCapacity(map.count + map.tombstones + added)
-    if target > map.slots.len: map.grow(target)
+    map.reserveInsertions(commitCapacity(peak), added)
     doAssert map.slots.len > 0
     doAssert map.count + map.tombstones + added <= map.slots.len
   let retireCapacity = removals.len + upserts.len
@@ -412,26 +419,6 @@ proc discardPrepared*[K, V](patch: PreparedMapPatch[K, V]) {.raises: [].} =
   patch.inlineUsed = false
   patch.retiredCount = 0
   patch.status = patchDiscarded
-
-proc putOutsideCommit*[K, V](map: var CommitMap[K, V], key: K, value: V) =
-  ## Initialization/owner-setup mutation outside any publication window. May
-  ## allocate; accepted publication never calls this.
-  let occupied = map.count + map.tombstones
-  if map.slots.len == 0 or (occupied + 1) * 2 > map.slots.len:
-    map.grow(commitCapacity(occupied + 1))
-  let location = map.locate(key)
-  if location.usedIndex >= 0:
-    map.slots[location.usedIndex].value = value
-    inc map.generation
-    return
-  doAssert location.insertIndex >= 0
-  let slot = addr map.slots[location.insertIndex]
-  if slot.state == slotTombstone: dec map.tombstones
-  slot.state = slotUsed
-  slot.key = key
-  slot.value = value
-  inc map.count
-  inc map.generation
 
 proc removeOutsideCommit*[K, V](map: var CommitMap[K, V], key: K) {.raises: [].} =
   ## Teardown mutation outside any publication window: destroys the value here.

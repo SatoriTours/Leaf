@@ -302,13 +302,11 @@ proc rowBindingReason*(binding: NativeRowBinding, meta: HostListProps,
 proc reserveRowSlot*(slots: var RowSlotTable, binding: NativeRowBinding): string =
   ## Reserve one (index, key) pair inside its list. Returns "" when it is free,
   ## otherwise the structured reason; shared by both candidate gates.
-  var entry = slots.mgetOrPut(binding.listHandle,
-    (initHashSet[int](), initHashSet[string]()))
+  let entry = addr slots.mgetOrPut(binding.listHandle)
   if binding.itemIndex in entry.indexes: return "duplicate row index in one list"
   if binding.itemKey in entry.keys: return "duplicate row key in one list"
   entry.indexes.incl(binding.itemIndex)
   entry.keys.incl(binding.itemKey)
-  slots[binding.listHandle] = entry
   ""
 
 proc canvasMetadataReason*(kind: NodeKind, frame: Option[CanvasFrame]): string =

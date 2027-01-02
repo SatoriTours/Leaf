@@ -208,7 +208,7 @@ proc projectDialog(candidate: PreparedFrame) =
     if owner.hasKey(entity.handle):
       members.incl(entity.handle)
       let dialog=owner.getOrDefault(entity.handle)
-      if entity.kind in {virtualList,NodeKind.navigation} or entity.list.isSome or entity.row.isSome or
+      if entity.kind in {NodeKind.virtualList,NodeKind.navigation} or entity.list.isSome or entity.row.isSome or
           role in AndroidActionRoles:
         fail("Android Dialog does not host typed lists, navigation or action popups")
       if role==UiRole.dialogClose:
@@ -273,7 +273,7 @@ proc projectPopover(candidate: PreparedFrame) =
   for original in sortedEntities(candidate.entities):
     var entity=original
     if entity.handle==content or entity.parent in body:
-      if not candidate.page.hasKey(entity.handle) or entity.kind in {virtualList,NodeKind.navigation} or
+      if not candidate.page.hasKey(entity.handle) or entity.kind in {NodeKind.virtualList,NodeKind.navigation} or
           entity.row.isSome or entity.list.isSome or entity.overlay.isSome or
           entity.role in AndroidActionRoles+{UiRole.popover,UiRole.popoverTrigger} or
           (entity.role==UiRole.popoverContent and entity.handle!=content):
